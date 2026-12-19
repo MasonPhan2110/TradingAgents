@@ -8,7 +8,9 @@ Các unit systemd giả định repo nằm ở `~/TradingAgents` (xem mục "Đ�
 
 ## Cài đặt
 
-1. Cài Raspberry Pi OS 64-bit lên SSD USB (không dùng thẻ SD) và bật SSH.
+1. Cài Raspberry Pi OS Lite (64-bit) bằng Raspberry Pi Imager. Trong **Edit settings**: đặt hostname, người dùng,
+   múi giờ `Asia/Ho_Chi_Minh`, bật SSH chỉ với public key. Nên dùng SSD qua USB 3; nếu chỉ có thẻ SD thì dùng
+   thẻ loại High Endurance và làm thêm mục "Giảm ghi lên thẻ SD" bên dưới.
 2. Cài gói và Node 22:
 
    ```bash
@@ -34,12 +36,21 @@ Các unit systemd giả định repo nằm ở `~/TradingAgents` (xem mục "Đ�
    `tradingagents ui` thoát lỗi và `tradingagents-ui.service` chạy lại liên tục. Lần `pip install -e .` của deploy
    về sau giữ nguyên các extra đã cài.
 
-5. Chép `.env` vào `~/TradingAgents/.env` (khoá API, token Telegram, ...). Không commit file này.
+5. Chép `.env` vào `~/TradingAgents/.env` (khoá API, token Telegram, ...), rồi `chmod 600 ~/TradingAgents/.env`.
+   Không commit file này. `.env` chép từ Mac có thể còn đường dẫn kiểu `/Users/...`: sửa
+   `TRADINGAGENTS_FINAL_REPORTS_DIR` thành `/home/<user>/.tradingagents/final_reports`, và comment
+   `TRADINGAGENTS_DOCGRAPH_URL`/`TRADINGAGENTS_DOCGRAPH_DIR` cho đến khi có máy DocGraph (khi đó chỉ đặt URL).
 
 ## Đăng nhập TCBS
 
-Đăng nhập TCBS một lần trên Pi (chạy lệnh đăng nhập của `tradingagents`, cần `chromium`) để lưu phiên;
-làm lại khi phiên hết hạn.
+Đăng nhập TCBS một lần trên Pi bằng API key + OTP (không cần trình duyệt), hoặc trên giao diện web; làm lại khi
+phiên hết hạn:
+
+```bash
+cd ~/TradingAgents && .venv/bin/tradingagents login tcbs
+```
+
+Nếu trên Mac dùng `tradingagents login claude`/`chatgpt` thay vì khoá trong `.env`, có thể phải đăng nhập lại trên Pi.
 
 ## Chép dữ liệu từ Mac
 
@@ -61,20 +72,28 @@ Rồi tắt các lịch (launchd/cron) của morning, evening, rank-watch trên 
 
 ## Cloudflare Tunnel
 
+Làm mục "Cloudflare Access" bên dưới **trước**, để tên miền không lúc nào mở ra mà chưa có Access.
+
+Tạo tunnel trên dashboard (Zero Trust → Networks → Tunnels → Create → Cloudflared, ví dụ tên `ta-pi`), rồi trên Pi:
+
 ```bash
-cloudflared tunnel login
-cloudflared tunnel create tradingagents
-cloudflared tunnel route dns tradingagents ta.example.com
+sudo mkdir -p --mode=0755 /usr/share/keyrings
+curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg | sudo tee /usr/share/keyrings/cloudflare-main.gpg >/dev/null
+echo 'deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main' \
+  | sudo tee /etc/apt/sources.list.d/cloudflared.list
+sudo apt update && sudo apt install -y cloudflared
+sudo cloudflared service install <token-từ-dashboard>
 ```
 
-Cấu hình `~/.cloudflared/config.yml` để chuyển `ta.example.com` về `http://127.0.0.1:8700`, rồi chạy
-`sudo cloudflared service install`. Server giao diện chỉ nghe trên `127.0.0.1`; chỉ tunnel mới ra ngoài được.
+Token là secret: không commit, không dán vào chat. Ở tab **Public Hostname** của tunnel, trỏ `ta.example.com` về
+service `HTTP` `127.0.0.1:8700`. Server giao diện chỉ nghe trên `127.0.0.1`; chỉ tunnel mới ra ngoài được.
 
 ## Cloudflare Access
 
-1. Trong Zero Trust, tạo Access application cho `ta.example.com`.
-2. Policy: **Allow** chỉ đúng email của bạn; không thêm quy tắc nào khác.
-3. Chép team name và AUD tag của application vào `.env`:
+1. Trong Zero Trust (Access → Applications → Add → Self-hosted), tạo Access application cho `ta.example.com`.
+2. Policy: **Allow**, Include → Emails = đúng email của bạn; không thêm quy tắc nào khác.
+3. Chép team name (phần `<team>` của `<team>.cloudflareaccess.com`) và AUD tag (trang Overview của application)
+   vào `.env`:
 
    ```
    TRADINGAGENTS_UI_ALLOWED_HOSTS=ta.example.com
@@ -82,7 +101,12 @@ Cấu hình `~/.cloudflared/config.yml` để chuyển `ta.example.com` về `ht
    TRADINGAGENTS_CF_ACCESS_AUD=<aud-tag>
    ```
 
-Với tên miền công khai, app kiểm JWT của Access; thiếu hoặc sai JWT sẽ bị trả 403.
+Với tên miền công khai, app kiểm JWT của Access; thiếu hoặc sai JWT sẽ bị trả 403. Kiểm nhanh trên Pi sau khi bật unit:
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8700/                          # 200
+curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: ta.example.com' http://127.0.0.1:8700/  # 403
+```
 
 ## Bật unit
 
@@ -94,6 +118,36 @@ systemctl --user daemon-reload
 systemctl --user enable --now tradingagents-telegram.service tradingagents-ui.service \
   tradingagents-deploy.timer tradingagents-morning.timer tradingagents-evening.timer \
   tradingagents-rank-watch.timer
+```
+
+## Giảm ghi lên thẻ SD
+
+Chỉ cần khi chạy trên thẻ SD. Log hệ thống và cache dữ liệu là phần ghi nhiều nhất; đưa chúng lên RAM:
+
+```bash
+# journald trên RAM (mất log cũ khi reboot; deploy.log và báo cáo vẫn trên thẻ)
+sudo mkdir -p /etc/systemd/journald.conf.d
+printf '[Journal]\nStorage=volatile\nRuntimeMaxUse=64M\n' | sudo tee /etc/systemd/journald.conf.d/ram.conf
+sudo systemctl restart systemd-journald
+
+# swap: nếu `swapon --show` có /var/swap thì chuyển sang zram
+sudo systemctl disable --now dphys-swapfile 2>/dev/null; sudo apt install -y zram-tools
+
+# kiểm tra: / có noatime, /tmp là tmpfs
+grep ' / ' /etc/fstab; findmnt /tmp
+```
+
+Cache dữ liệu lên RAM (`/run/user/<uid>` là tmpfs, có sau `loginctl enable-linger`; xem uid bằng `id -u`), thêm vào `.env`:
+
+```
+TRADINGAGENTS_CACHE_DIR=/run/user/1000/ta-cache
+```
+
+Thẻ SD sớm muộn cũng hỏng: sao lưu định kỳ từ Mac (code đã có trên GitHub, chỉ cần dữ liệu và `.env`):
+
+```bash
+rsync -av --exclude 'cache/' <user>@ta-pi.local:~/.tradingagents/ ~/pi-backup/tradingagents/
+scp <user>@ta-pi.local:~/TradingAgents/.env ~/pi-backup/
 ```
 
 ## Xem log

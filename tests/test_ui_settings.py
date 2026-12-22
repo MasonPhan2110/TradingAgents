@@ -11,8 +11,8 @@ from tradingagents.ui.cf_access import AccessVerifier  # noqa: E402
 from .test_ui_cf_access import AUD, KEY, NOW, TEAM, jwk, token  # noqa: E402
 
 PUB = "ta.example.com"
-SECRET_ENV = "sk-envsecret-1234567890abcd"
-SECRET_STORE = "sk-storesecret-ZYXWVUTSRQ9876"
+SECRET_ENV = "sk-Qz7Kp3Wm8Xv2Lr9Tn1abcd"
+SECRET_STORE = "sk-Hy4Bd6Jf0Gc5Ue8Vo9876"
 
 
 @pytest.fixture(autouse=True)

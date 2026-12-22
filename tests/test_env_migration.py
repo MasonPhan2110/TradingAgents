@@ -250,3 +250,77 @@ def test_env_backups_are_git_ignored():
         ["git", "check-ignore", "--no-index", *names], cwd=root, capture_output=True, text=True
     )
     assert done.stdout.split() == names
+
+
+def test_enterprise_reference_to_an_env_line_keeps_the_name(home):
+    # AC-18(d): a fresh load reads .env first, so ${BACKUP_KEY} is non-blank there.
+    path = write_env(home, "BACKUP_KEY=other\nFRED_API_KEY=fred\n")
+    (home / ".env.enterprise").write_text("FRED_API_KEY=${BACKUP_KEY}\n")
+    planned = em.plan(str(path))
+    assert moves(planned) == {}
+    assert "FRED_API_KEY" in stays(planned)
+
+
+def test_names_that_stay_keep_their_lines_and_do_not_stop_the_others(home):
+    kept = (
+        "TRADINGAGENTS_MAX_DEBATE_ROUNDS=abc\n"
+        'GROQ_API_KEY="line1\\nline2"\n'
+        "MISTRAL_API_KEY=a\0b\n"
+        "TRADINGAGENTS_DATA_DIR=/data\n"
+        "OPENAI_API_KEY=sk-kept-1234567890\n"
+        "MINE=${OPENAI_API_KEY}\n"
+    )
+    path = write_env(home, kept + "XAI_API_KEY=x\n")
+    planned = em.plan(str(path))
+    assert moves(planned) == {"XAI_API_KEY": "x"}
+    reasons = stays(planned)
+    assert set(reasons) == {
+        "TRADINGAGENTS_MAX_DEBATE_ROUNDS",
+        "GROQ_API_KEY",
+        "MISTRAL_API_KEY",
+        "TRADINGAGENTS_DATA_DIR",
+        "OPENAI_API_KEY",
+    }
+    assert all(reasons.values())
+    assert not any(v in r for r in reasons.values() for v in ("sk-kept", "line1"))
+    em.apply(planned)
+    assert path.read_bytes().startswith(kept.encode())
+    assert ss._read_store() == {"XAI_API_KEY": "x"}
+
+
+def test_backup_precedes_storing_and_rewrite_follows_it(home, monkeypatch):
+    original = "OPENAI_API_KEY=a\nXAI_API_KEY=b\n"
+    path = write_env(home, original)
+    (home / ".env.bak").write_text("older")
+    real = ss.set_value
+    seen = []
+
+    def spy(name, value, origin):
+        seen.append(((home / ".env.bak.1").read_text(), path.read_text(), origin))
+        real(name, value, origin)
+
+    monkeypatch.setattr(ss, "set_value", spy)
+    result = em.apply(em.plan(str(path)))
+    assert result.backup == str(path) + ".bak.1"
+    assert seen == [(original, original, "cli")] * 2
+    assert (home / ".env.bak").read_text() == "older"
+
+
+def test_rewrite_failure_leaves_env_whole(home, monkeypatch):
+    original = "OPENAI_API_KEY=a\n"
+    path = write_env(home, original)
+    planned = em.plan(str(path))
+    real = os.replace
+
+    def fail(src, dst):
+        if os.path.basename(dst) == ".env":
+            raise OSError("boom")
+        real(src, dst)
+
+    monkeypatch.setattr(os, "replace", fail)
+    with pytest.raises(em.MigrationError, match="giữ nguyên") as e:
+        em.apply(planned)
+    assert e.value.backup == str(path) + ".bak"
+    assert path.read_text() == original
+    assert not list(home.glob("*.tmp"))
+    assert ss._read_store() == {"OPENAI_API_KEY": "a"}

@@ -7,6 +7,7 @@ import { activeHref, NAV, redirectOf } from "./nav";
 import PageSearch from "./PageSearch";
 import Replay from "./Replay";
 import RunStrip from "./RunStrip";
+import Settings from "./Settings";
 import { StatusProvider } from "./status";
 import StatusLine from "./StatusLine";
 import SystemBanners from "./SystemBanners";
@@ -57,6 +58,7 @@ function Screens() {
           : route === "#/account" ? <Account />
           : route === "#/control" ? <Control />
           : route === "#/replay" ? <Replay />
+          : route === "#/settings" ? <Settings />
           : <Today />}
       </ErrorBoundary>
     </Shell>

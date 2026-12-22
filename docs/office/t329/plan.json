@@ -1,0 +1,28 @@
+{
+  "streams": [
+    {
+      "id": "s1",
+      "title": "redact() helper in settings_store",
+      "description": "Add `redact(text: str) -> str` to `tradingagents/settings_store.py`, reusing `SETTINGS` (entries with `secret=True`) and `mask()`. On every call, read the current value of each secret registry key from `os.environ` (not at import time), strip surrounding whitespace, ignore values shorter than 8 characters, sort the remaining values by length descending (longer first, so a value containing another is fully masked) and replace every occurrence with `mask(value)`. Return '' for '' and the text unchanged when no secret applies. Never raise for any str input (wrap in try/except and fall back to returning the text). Must not open/read/decrypt `settings.enc` or the key file, must not write to the audit log, and must not import cryptography, dotenv or tradingagents.dataflows.files. Must be idempotent (mask output of a value must not itself be re-matched; the masked form is shorter/different, verify with a test). Non-secret registry keys and env vars outside the registry are never replaced. Do not change `mask()`, the registry or which keys are secret. Add tests to `tests/test_settings_store.py` covering AC-1..AC-13 using `monkeypatch.setenv`/`delenv` and fake values; for AC-12 also assert the store/key file are not touched (e.g. monkeypatch the decrypt/load functions to fail) and the audit log is not written.",
+      "acceptance": ["AC-1", "AC-2", "AC-3", "AC-4", "AC-5", "AC-6", "AC-7", "AC-8", "AC-9", "AC-10", "AC-11", "AC-12", "AC-13"],
+      "depends_on": [],
+      "files_hint": ["tradingagents/settings_store.py", "tests/test_settings_store.py"]
+    },
+    {
+      "id": "s2",
+      "title": "Redact the UI runner log and status",
+      "description": "In `tradingagents/ui/runner.py`, pass every line that enters `CommandRunner`'s log deque and the `error` string of `status()` through `tradingagents.settings_store.redact`. In `_LogWriter.write`, redact whole lines after `_partial` is split on '\\n' (not raw chunks), so a secret split across several `write()` calls is still caught; also redact the trailing partial line flushed by `_LogWriter.close()`. In `_DequeHandler.emit`, redact the formatted record (including the traceback from `logger.exception`), keeping its existing exception suppression. Redact the lines the runner appends directly to `self._log_lines` that can carry external text (the `say` progress callback, the TCBS account warning 'Không đọc được tài khoản TCBS' in `_load_book`, the start line, heartbeat if relevant) and the stored `_error` text. Keep existing ANSI stripping, trailing-space trimming and Vietnamese wording. Add tests to `tests/test_ui_runner.py` with fake `OPENAI_API_KEY`/`TCBS_TOKEN` values via monkeypatch: stdout line (AC-14), stderr and split writes (AC-15), trailing line without newline (AC-16), logging record (AC-17), raised exception -> status error and traceback masked (AC-18), tcbs.portfolio() error masked (AC-19), and lines without secrets unchanged with existing tests passing (AC-20).",
+      "acceptance": ["AC-14", "AC-15", "AC-16", "AC-17", "AC-18", "AC-19", "AC-20"],
+      "depends_on": ["s1"],
+      "files_hint": ["tradingagents/ui/runner.py", "tests/test_ui_runner.py"]
+    },
+    {
+      "id": "s3",
+      "title": "Redact scan loop errors and warning",
+      "description": "In `tradingagents/ui/scanloop.py`, extend the existing `_redact` (keep the name) so it first calls `tradingagents.settings_store.redact(text)` and then applies the existing `_IDENTIFIERS` substitution, so an all-digit secret of 8+ chars is still hidden and account identifiers keep showing `***`. `LoopState.error` and `LoopState.book_error` already go through `_redact`; make sure the `logger.warning` on a failed scan (\"The UI's scan failed ...\") receives the redacted text instead of the raw exception (no raw exc/exc_info that would carry the secret). Keep message wording. Add tests to `tests/test_ui_scanloop.py` with a fake `TCBS_TOKEN` via monkeypatch: scan run raising `RuntimeError(f\"401 token={T}\")` -> state.error masked and failures +1 (AC-21); read_book raising error with T -> book_error masked (AC-22); custody code/8+ digit identifiers still masked, combined secret+identifier both hidden, all-digit secret hidden (AC-23); caplog finds no record containing T (AC-24); errors without secrets/identifiers unchanged and existing tests pass (AC-25).",
+      "acceptance": ["AC-21", "AC-22", "AC-23", "AC-24", "AC-25"],
+      "depends_on": ["s1"],
+      "files_hint": ["tradingagents/ui/scanloop.py", "tests/test_ui_scanloop.py"]
+    }
+  ]
+}

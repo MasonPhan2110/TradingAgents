@@ -15,6 +15,7 @@ vi.mock("./Chart", () => ({ default: ({ symbol, back }: { symbol: string; back: 
   if (symbol === "BOOM") throw new Error("boom");
   return <><h1>{symbol}</h1><a href={back.href}>← {back.label}</a></>;
 } }));
+vi.mock("./Settings", () => ({ default: () => <div>Settings screen</div> }));
 
 const answer = () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(status) } as Response);
 
@@ -35,7 +36,7 @@ test("menu: the items in order, with a short label for the phone menu", () => {
   expect(NAV.map((i) => [i.href, i.label, i.short])).toEqual([
     ["#/", "Hôm nay", "Hôm nay"], ["#/account", "Tài khoản", "Tài khoản"],
     ["#/control?section=reports", "Báo cáo", "Báo cáo"], ["#/replay", "Backtest", "Backtest"],
-    ["#/control", "Tác vụ và hệ thống", "Tác vụ"]]);
+    ["#/control", "Tác vụ và hệ thống", "Tác vụ"], ["#/settings", "Cài đặt", "Cài đặt"]]);
   render(<App />);
   const links = within(nav()).getAllByRole("link");
   expect(links.map((l) => l.getAttribute("href"))).toEqual(NAV.map((i) => i.href));
@@ -54,6 +55,8 @@ test.each([
   ["#/control?section=login", "Control screen", "Tác vụ và hệ thống"],
   ["#/control?section=reports", "Control screen", "Báo cáo"], ["#/control?report=a.md", "Control screen", "Báo cáo"],
   ["#/control?report=%E0", "Control screen", "Báo cáo"], ["#/control?filter=research", "Control screen", "Báo cáo"],
+  ["#/settings", "Settings screen", "Cài đặt"], ["#/settings?x=1", "Settings screen", "Cài đặt"],
+  ["#/settingsx", "Today screen", "Hôm nay"], ["#/settings/x", "Today screen", "Hôm nay"],
 ])("hash %j shows %s and marks only %s", (hash, text, label) => {
   window.location.hash = hash;
   render(<App />);

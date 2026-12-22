@@ -58,6 +58,8 @@ Spec `specs/2026-12-22-ui-redesign-2-today-design.md`, plan `plans/2026-12-22-ui
 
 ### Việc còn lại
 
+- **Màn Cài đặt** (`#/settings`, PR #1) đã gộp vào khung mới: mục thứ 6 của menu, nội dung giữ như cũ, chưa thiết kế lại.
+
 - **Phần 3, Tài khoản:** màn `#/account` theo `docs/design/`, dùng cùng quy tắc cắt lỗ và việc của mã ở trên.
 - **Phần 4, Tác vụ và hệ thống:** API trạng thái từng bước/agent, kết luận Hold, lượt tranh luận. Trả lại ba thứ đã mất tạm cùng Văn phòng AI: danh sách agent, dải "Đang diễn ra", số mã nghiêng mua/bán theo phân tích hôm nay (`views._debate_rooms` cũ đọc từ `final_reports`; lấy lại từ lịch sử git).
 - **Phần 5, Báo cáo + Backtest.**

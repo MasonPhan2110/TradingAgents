@@ -17,6 +17,7 @@ vi.mock("./Control", () => ({ default: () => <div>Control screen</div> }));
 vi.mock("./Replay", () => ({ default: () => <div>Backtest screen</div> }));
 vi.mock("./Account", () => ({ default: () => <div>Account screen</div> }));
 vi.mock("./Chart", () => ({ default: ({ symbol }: { symbol: string }) => <h1>Chart of {symbol}</h1> }));
+vi.mock("./Settings", () => ({ default: () => <div>Settings screen</div> }));
 
 const ok = (body: unknown) =>
   Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) } as Response);
@@ -40,7 +41,7 @@ test.each(["", "#/", "#/control", "#/replay", "#/account", "#/chart/TCB"])(
   "menu, search, theme button and status line are on %j", (hash) => {
     window.location.hash = hash;
     render(<App />);
-    expect(within(nav()).getAllByRole("link")).toHaveLength(5);
+    expect(within(nav()).getAllByRole("link")).toHaveLength(6);
     expect(screen.getByRole("button", { name: "Tìm màn, mã" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^Giao diện:/ })).toBeInTheDocument();
     expect(screen.getByRole("main").querySelector(".status-line")).not.toBeNull();

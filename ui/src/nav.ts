@@ -9,6 +9,7 @@ export const NAV: { href: string; label: string; short: string }[] = [
   { href: REPORTS, label: "Báo cáo", short: "Báo cáo" },
   { href: "#/replay", label: "Backtest", short: "Backtest" },
   { href: "#/control", label: "Tác vụ và hệ thống", short: "Tác vụ" },
+  { href: "#/settings", label: "Cài đặt", short: "Cài đặt" },
 ];
 
 /** The menu item a hash belongs to; a chart, an empty or an unknown address is Hôm nay. */

@@ -221,6 +221,31 @@ def mask(value: str | None) -> str:
     return PLACEHOLDER + value[-_MASK_TAIL:]
 
 
+_REDACT_MIN_LEN = 8
+
+
+def redact(text: str) -> str:
+    """Replace every current secret value found in os.environ by its masked form.
+
+    Reads only os.environ at call time; never touches the store, key file or audit log.
+    """
+    try:
+        if not text:
+            return text
+        values = set()
+        for name, setting in SETTINGS.items():
+            if not setting.secret:
+                continue
+            v = (os.environ.get(name) or "").strip()
+            if len(v) >= _REDACT_MIN_LEN:
+                values.add(v)
+        for v in sorted(values, key=len, reverse=True):
+            text = text.replace(v, mask(v))
+        return text
+    except Exception:
+        return text
+
+
 # --- encrypted store (stream s2) ---------------------------------------------
 
 ORIGINS = ("ui", "cli")

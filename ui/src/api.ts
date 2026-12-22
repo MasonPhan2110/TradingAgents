@@ -303,3 +303,52 @@ export function useOverview() {
   }, []);
   return { data, error };
 }
+
+export type SettingSource = "env" | "dotenv" | "store" | "none";
+export type Setting = {
+  name: string; description: string; secret: boolean; source: SettingSource; is_set: boolean; value: string;
+};
+export type SettingGroup = { group: string; settings: Setting[] };
+export type SettingsResponse = { groups: SettingGroup[] };
+export type SettingWriteResult = Pick<Setting, "name" | "source" | "is_set" | "value"> & { restart_required: boolean };
+
+export function getSettings(): Promise<SettingsResponse> {
+  return getJSON("/api/settings");
+}
+
+/** PUT with a value, DELETE without. The client's error texts are fixed so that none can quote the submitted value. */
+async function writeSetting(name: string, value?: string): Promise<SettingWriteResult> {
+  const put = value !== undefined;
+  const headers: Record<string, string> = { "X-TradingAgents-Settings": "1" };
+  if (put) headers["Content-Type"] = "application/json";
+  let response: Response;
+  try {
+    response = await fetch(`/api/settings/${encodeURIComponent(name)}`, {
+      method: put ? "PUT" : "DELETE",
+      headers,
+      body: put ? JSON.stringify({ value }) : undefined,
+    });
+  } catch {
+    throw new Error("Không gửi được yêu cầu. Kiểm tra tradingagents ui còn chạy không.");
+  }
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as { detail?: unknown } | null;
+    if (typeof body?.detail === "string") throw new Error(body.detail);
+    throw new Error(response.status === 403
+      ? "Chỉ sửa được khi mở giao diện trên máy, 127.0.0.1"
+      : `Máy chủ báo lỗi ${response.status}.`);
+  }
+  try {
+    return (await response.json()) as SettingWriteResult;
+  } catch {
+    throw new Error("Không đọc được trả lời của máy chủ. Tải lại trang để xem giá trị hiện tại.");
+  }
+}
+
+export function putSetting(name: string, value: string): Promise<SettingWriteResult> {
+  return writeSetting(name, value);
+}
+
+export function deleteSetting(name: string): Promise<SettingWriteResult> {
+  return writeSetting(name);
+}

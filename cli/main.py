@@ -724,7 +724,7 @@ def paper_status(basket: Annotated[str, typer.Option("--basket", help="VN30")] =
                   f"{len(state['pending'])} lệnh đang chờ phiên.")
 
 
-settings_app = typer.Typer(help="Xem, đặt và xóa các cài đặt trong kho mã hóa (khóa API, mô hình, đường dẫn).")
+settings_app = typer.Typer(help="Xem, đặt, xóa và chuyển từ .env các cài đặt trong kho mã hóa (khóa API, mô hình, đường dẫn).")
 app.add_typer(settings_app, name="settings")
 
 _SOURCE_LABELS = {"env": "Biến môi trường", "dotenv": ".env", "store": "Đã lưu mã hóa", "none": "Chưa đặt"}
@@ -807,6 +807,66 @@ def settings_unset(name: Annotated[str, typer.Argument(help="Tên cài đặt, v
     if remaining != "none":
         where = "biến môi trường" if remaining == "env" else "tệp .env"
         console.print(f"[yellow]{name} vẫn được đặt bởi {where}.[/yellow]", soft_wrap=True, highlight=False)
+
+
+@settings_app.command("migrate")
+def settings_migrate():
+    """Chuyển cài đặt trong .env vào kho mã hóa (hỏi xác nhận, sao lưu .env trước)."""
+    from dotenv import find_dotenv
+
+    from cli import env_migration
+
+    # Plain text: whatever comes from the file is printed literally.
+    plain = {"markup": False, "emoji": False, "highlight": False, "soft_wrap": True}
+    path = find_dotenv(usecwd=True)
+    if not path:
+        console.print("Không tìm thấy tệp .env; không có gì để chuyển.", **plain)
+        return
+    unchanged = f"{path} được giữ nguyên."
+    try:
+        planned = env_migration.plan(path)
+    except env_migration.MigrationError as exc:
+        _refuse(f"{exc} {unchanged}")
+    except Exception as exc:  # noqa: BLE001 — one line, and no text that may hold a value
+        _refuse(f"Không chuyển được ({type(exc).__name__}); {unchanged}")
+
+    console.print(f"Tệp .env: {path}", **plain)
+    if planned.moves:
+        console.print("Sẽ chuyển vào kho mã hóa:", style="bold", **plain)
+        for move in planned.moves:
+            note = "  (thay giá trị đang lưu trong kho)" if move.replaces else ""
+            console.print(f"  {move.name}  {_display_value(move.name, move.value)}{note}", **plain)
+    if planned.stays:
+        console.print("Ở lại trong .env:", style="bold", **plain)
+        for stay in planned.stays:
+            console.print(f"  {stay.name}: {stay.reason}", **plain)
+    if not planned.moves:
+        console.print("Không có cài đặt nào để chuyển.", **plain)
+        return
+    if os.path.exists(os.path.join(os.path.dirname(path), "docker-compose.yml")):
+        console.print("Cảnh báo: cạnh .env có docker-compose.yml. Container lấy cài đặt từ .env và sẽ "
+                      "không thấy các cài đặt đã chuyển đi.", style="yellow", **plain)
+
+    # No or Enter leaves with 0; Ctrl-C and end of input abort with 1.
+    if not typer.confirm("Chuyển các cài đặt này vào kho mã hóa?", default=False):
+        console.print("Đã hủy; không có gì thay đổi.", **plain)
+        return
+    try:
+        result = env_migration.apply(planned)
+    except env_migration.MigrationError as exc:
+        _refuse(str(exc))
+    except Exception as exc:  # noqa: BLE001
+        _refuse(f"Không chuyển được ({type(exc).__name__}); {unchanged}")
+
+    console.print("Đã chuyển vào kho mã hóa:", style="green", **plain)
+    for move in planned.moves:
+        console.print(f"  {move.name}", **plain)
+    console.print(f"Bản sao lưu: {result.backup}", **plain)
+    console.print("Bản sao lưu vẫn chứa các giá trị ở dạng văn bản thường; hãy xóa nó khi mọi thứ đã chạy ổn.",
+                  style="yellow", **plain)
+    console.print("Nếu `tradingagents ui` hoặc bot đang chạy, hãy khởi động lại.", **plain)
+    for warning in result.warnings:
+        console.print(warning, style="yellow", **plain)
 
 
 @app.command()

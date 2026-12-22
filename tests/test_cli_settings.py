@@ -719,3 +719,54 @@ def test_key_prompt_saves_to_the_store(home, tmp_path, monkeypatch):
     assert os.environ["OPENAI_API_KEY"] == KEY
     assert [(a["name"], a["origin"]) for a in audit(home)] == [("OPENAI_API_KEY", "cli")]
     assert (tmp_path / "work" / ".env").read_bytes() == b""
+
+
+@pytest.mark.parametrize("error,message", [
+    (OSError("disk full"), "OSError"),
+    (RuntimeError("Kho đang bận."), "Kho đang bận."),
+])
+def test_migrate_store_write_failure_refused(home, tmp_path, monkeypatch, error, message):
+    env_file = write_env(tmp_path)
+
+    def fail(values):
+        raise error
+
+    monkeypatch.setattr(ss, "_write_store", fail)
+    result = migrate()
+
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)
+    last = result.output.strip().splitlines()[-1]
+    assert message in last and "được giữ nguyên" in last
+    assert KEY not in result.output and OTHER not in result.output
+    assert env_file.read_bytes() == DOTENV.encode("utf-8")
+    assert not (home / "settings.enc").exists()
+    assert audit(home) == []
+
+
+def test_migrate_lists_reasons_for_names_that_stay(home, tmp_path):
+    write_env(tmp_path, f"OPENAI_API_KEY={KEY}\nOTHER_URL=http://${{OPENAI_API_KEY}}\n"
+                        "TRADINGAGENTS_MAX_DEBATE_ROUNDS=abc\nTRADINGAGENTS_DATA_DIR=/srv/data\n")
+
+    result = migrate("")
+
+    assert result.exit_code == 0, result.output
+    assert "OPENAI_API_KEY: dòng OTHER_URL trong .env đang tham chiếu tới nó." in result.output
+    assert "TRADINGAGENTS_MAX_DEBATE_ROUNDS: TRADINGAGENTS_MAX_DEBATE_ROUNDS: giá trị không hợp lệ" in result.output
+    assert "TRADINGAGENTS_DATA_DIR: docker-compose.yml đọc thẳng từ .env." in result.output
+    assert KEY not in result.output
+
+
+@pytest.mark.parametrize("text", ["", "# only a comment\nXAI_API_KEY=\nNOT_A_SETTING=keep\n"],
+                         ids=["empty", "no-registry-value"])
+def test_migrate_first_run_with_nothing_to_move(home, tmp_path, text):
+    env_file = write_env(tmp_path, text)
+
+    result = migrate("")
+
+    assert result.exit_code == 0, result.output
+    assert "Không có cài đặt nào để chuyển" in result.output
+    assert "[y/N]" not in result.output
+    assert env_file.read_bytes() == text.encode("utf-8")
+    assert not home.exists()
+    assert sorted(p.name for p in env_file.parent.iterdir()) == [".env", ".env.enterprise"]

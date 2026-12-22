@@ -71,14 +71,14 @@ Every class (with its public methods) and top-level function: `L<line>` and its 
 - L1102 `def evening(basket, portfolio, holdings, deep, as_of, open_page, reports)` After the close (before TCBS's overnight processing): the basket screened on the day's closes, its breadth re…
 - L1180 `def research_ingest(inbox, url, reread, only)` Read the brokers' research reports (PDF, markdown or text), from the inbox or by link, into notes the ranking…
 - L1227 `def ui(basket, port, open_page)` The web UI on this machine: the overview, the real account's profit and loss, and the system's state, with a…
-- L1286 `def screen_backtest(basket, start, end, every, top, csv)` Score the basket at each grid date as that day could have, and measure what the top and bottom picks returned…
-- L1337 `def portfolio(ticker)` Show the TCBS account's stock holdings and cash (needs `login tcbs`); pass `--portfolio tcbs` to a run to hav…
-- L1419 `def tickers(basket, plain)` List the Vietnamese tickers in a TCBS basket with today's quote (needs `login tcbs`).
-- L1456 `def docgraph_sync(url, replace)` Index every saved analysis under results_dir into DocGraph, for later runs to recall.
-- L1481 `def _login_tcbs()` Exchange a TCInvest API key and a Smart OTP for the JWT the TCBS vendor sends.
-- L1505 `def _login_claude()` Sign in to Anthropic through the Anthropic CLI (`ant auth login`).
-- L1519 `def login(plan)` Sign in with your ChatGPT Plus or Pro plan (chatgpt), your Anthropic account (claude), or to the TCBS data AP…
-- L1541 `def logout(plan)` Sign out of your ChatGPT plan (revoke this machine's access and forget it), or forget the TCBS token.
+- L1287 `def screen_backtest(basket, start, end, every, top, csv)` Score the basket at each grid date as that day could have, and measure what the top and bottom picks returned…
+- L1338 `def portfolio(ticker)` Show the TCBS account's stock holdings and cash (needs `login tcbs`); pass `--portfolio tcbs` to a run to hav…
+- L1420 `def tickers(basket, plain)` List the Vietnamese tickers in a TCBS basket with today's quote (needs `login tcbs`).
+- L1457 `def docgraph_sync(url, replace)` Index every saved analysis under results_dir into DocGraph, for later runs to recall.
+- L1482 `def _login_tcbs()` Exchange a TCInvest API key and a Smart OTP for the JWT the TCBS vendor sends.
+- L1506 `def _login_claude()` Sign in to Anthropic through the Anthropic CLI (`ant auth login`).
+- L1520 `def login(plan)` Sign in with your ChatGPT Plus or Pro plan (chatgpt), your Anthropic account (claude), or to the TCBS data AP…
+- L1542 `def logout(plan)` Sign out of your ChatGPT plan (revoke this machine's access and forget it), or forget the TCBS token.
 
 ## cli/models.py
 
@@ -276,7 +276,7 @@ Every class (with its public methods) and top-level function: `L<line>` and its 
 
 - L46 `def _coerce(value, reference)` Coerce env-var string to the type of the existing default value.
 - L69 `def _apply_env_overrides(config)` Apply TRADINGAGENTS_* env vars to the config dict in-place.
-- L82 `def build_default_config()` The built-in defaults with the TRADINGAGENTS_* environment folded in.
+- L86 `def build_default_config()` The built-in defaults with the TRADINGAGENTS_* environment folded in.
 
 ## tradingagents/executions.py
 
@@ -1353,11 +1353,15 @@ Every class (with its public methods) and top-level function: `L<line>` and its 
 
 ## tradingagents/ui/app.py
 
-- L32 `def parse_moves(params)` ``all=<pct>``, ``pct.<CODE>=<pct>``, ``price.<CODE>=<VND>`` as ``views.account``'s moves; anything else, or a…
-- L58 `def sse_stream(version, build, disconnected, sleep, poll_s, keepalive_s)` The overview each time the loop's ``version`` moves, and a comment now and then so that nothing between the b…
-- L90 `def _sse_with_replay(version, build, disconnected, poll_s, keepalive_s)`
-- L127 `class _AccessGate` Pure ASGI middleware: a request on a public host name needs a valid Cloudflare Access JWT.
-- L166 `def create_app(config, basket, loop, now, dist, allowed_hosts, replay, runner, public_hosts, access)`
+- L37 `def parse_moves(params)` ``all=<pct>``, ``pct.<CODE>=<pct>``, ``price.<CODE>=<VND>`` as ``views.account``'s moves; anything else, or a…
+- L63 `def sse_stream(version, build, disconnected, sleep, poll_s, keepalive_s)` The overview each time the loop's ``version`` moves, and a comment now and then so that nothing between the b…
+- L95 `def _sse_with_replay(version, build, disconnected, poll_s, keepalive_s)`
+- L132 `class _AccessGate` Pure ASGI middleware: a request on a public host name needs a valid Cloudflare Access JWT.
+- L171 `def _setting_view(name)` One setting as the API shows it: a secret only masked, a blank value as not set.
+- L187 `def _request_host(raw)`
+- L196 `def settings_write_guard(request)` Refuse a settings write unless it is local, carries the guard header and a matching Origin (403).
+- L211 `def settings_write_result(name)` The body of a successful settings write.
+- L218 `def create_app(config, basket, loop, now, dist, allowed_hosts, replay, runner, public_hosts, access, settings_remote_writes)`
 
 ## tradingagents/ui/cf_access.py
 

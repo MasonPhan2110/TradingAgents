@@ -446,7 +446,7 @@ File sao lưu gồm: nhật ký, tài khoản ảo, các lần xếp hạng, log
 
 ## 3m. Giao diện web: `ui`
 
-Một trang web chạy trên máy bạn, chỉ đọc, không đặt lệnh.
+Một trang web chạy trên máy bạn, không đặt lệnh; chỉ đọc, trừ màn **Cài đặt** (lưu và xóa giá trị cài đặt).
 
 ```bash
 uv pip install --python .venv/bin/python -e ".[ui]"     # một lần
@@ -456,9 +456,26 @@ tradingagents ui --open                                 # http://127.0.0.1:8700
 
 Mở trang không kèm đường dẫn (hoặc đường dẫn lạ) thì vào **Văn phòng AI**.
 
+**Cài đặt qua web** (`GET`, `PUT`, `DELETE /api/settings`): đọc thì masked (khóa bí mật chỉ hiện dạng che, không bao giờ rõ). Ghi (`PUT`/`DELETE /api/settings/<TÊN>`) chỉ được từ chính máy chạy dịch vụ (127.0.0.1 / localhost), kèm header `X-TradingAgents-Settings: 1`; qua tên miền công khai (kể cả đã qua Cloudflare Access) sẽ bị từ chối 403. Muốn cho phép ghi từ xa phải đặt rõ `TRADINGAGENTS_UI_SETTINGS_REMOTE_WRITES` (mặc định tắt). Khóa đang được đặt trong `.env` hoặc biến môi trường thì không sửa được từ web (409): hãy xóa nó khỏi `.env` (hoặc môi trường) trước.
+
+**Màn Cài đặt** (`#/settings`, hoặc gõ "cai" ở ô Tìm trang) liệt kê mọi cài đặt theo nhóm. Mỗi dòng có mô tả, tên biến, nhãn nguồn và giá trị đang dùng (nếu đã đặt). Bốn nguồn:
+
+| Nhãn | Nghĩa | Sửa trên trang |
+|---|---|---|
+| `Biến môi trường` | đặt bằng biến môi trường | không, chỉ đọc |
+| `.env` | có trong file `.env` | không, chỉ đọc |
+| `Đã lưu mã hóa` | nằm trong kho mã hóa (mục 3n) | thay hoặc xóa |
+| `Chưa đặt` | chưa có giá trị | thêm mới |
+
+- **Dòng chỉ đọc**: muốn sửa trên trang, xóa dòng của cài đặt khỏi `.env` (hoặc xóa biến môi trường) rồi khởi động lại `tradingagents ui`.
+- **Khóa bí mật** chỉ hiện dạng che (ví dụ `••••abcd`). Ô nhập luôn để trống và không có nút xem: chỉ thay được bằng giá trị mới hoặc xóa.
+- Nhập giá trị rồi bấm **Lưu** (hoặc Enter). **Xóa** chỉ có ở dòng `Đã lưu mã hóa` và hỏi xác nhận trước; đã xóa thì không hoàn tác được.
+- **Chỉ ghi được khi mở giao diện trên máy, 127.0.0.1** (hoặc localhost). Mở qua tên miền công khai, lưu hoặc xóa sẽ bị từ chối và dòng đó hiện lỗi của máy chủ.
+- Khi dòng báo **cần khởi động lại**, dừng rồi chạy lại `tradingagents ui` để thay đổi có hiệu lực.
+
 ### Khung trang
 
-- **Sidebar** bên trái, chia nhóm: `TỔNG QUAN` gồm "Văn phòng AI" (`#/office`) và "Dashboard" (`#/`); `GIAO DỊCH` gồm "Điều khiển" (`#/control`), "Backtest" (`#/replay`), "Tài khoản" (`#/account`). Màn đang xem được tô sáng; ở trang biểu đồ mã không mục nào được tô. Màn hẹp dưới 900px thì sidebar ẩn, bấm nút ☰ ("Mở menu") để mở; chọn một mục, bấm ra ngoài, bấm ✕ hoặc Escape thì đóng.
+- **Sidebar** bên trái, chia nhóm: `TỔNG QUAN` gồm "Văn phòng AI" (`#/office`) và "Dashboard" (`#/`); `GIAO DỊCH` gồm "Điều khiển" (`#/control`), "Backtest" (`#/replay`), "Tài khoản" (`#/account`); `HỆ THỐNG` gồm "Cài đặt" (`#/settings`). Màn đang xem được tô sáng; ở trang biểu đồ mã không mục nào được tô. Màn hẹp dưới 900px thì sidebar ẩn, bấm nút ☰ ("Mở menu") để mở; chọn một mục, bấm ra ngoài, bấm ✕ hoặc Escape thì đóng.
 - **Tìm trang** (ô trên thanh trên cùng): nhấn **Ctrl+K** (macOS: **⌘K**) từ bất kỳ đâu. Gõ tên trang, không cần dấu và không phân biệt hoa thường ("dieu" ra "Điều khiển"). Gõ 2–5 chữ hoặc số thì có thêm gợi ý "Chart <MÃ>" mở biểu đồ mã đó. Mũi tên lên/xuống để chọn, Enter để mở gợi ý đang chọn (mặc định là gợi ý đầu), Escape để xóa ô. Không khớp gì thì hiện "Không tìm thấy".
 - **Nhãn LLM**: `LLM: <provider>` theo cấu hình; rê chuột để xem model deep và quick. Chưa đọc được thì hiện `LLM: —`. Cạnh đó là nhãn máy chủ `127.0.0.1 · trên máy này` (ẩn trên màn rất hẹp).
 - **Nút giao diện**: bấm để xoay vòng **Tối → Sáng → Theo hệ thống → Tối**. Lần đầu là Tối; lựa chọn được trình duyệt nhớ lại.
@@ -557,7 +574,7 @@ Trong phiên (09:00–15:00, thứ Hai đến thứ Sáu), giao diện tự ch�
 
 ## 3n. Kho cài đặt mã hóa
 
-Ngoài `.env`, các cài đặt có thể được lưu trong một kho mã hóa (Fernet), để giao diện web sửa sau này. Các tệp nằm trong `~/.tradingagents` (hoặc thư mục `TRADINGAGENTS_SETTINGS_DIR`):
+Ngoài `.env`, các cài đặt có thể được lưu trong một kho mã hóa (Fernet); giao diện web lưu và xóa các giá trị này ở màn Cài đặt (mục 3m). Các tệp nằm trong `~/.tradingagents` (hoặc thư mục `TRADINGAGENTS_SETTINGS_DIR`):
 
 - `settings.enc`: các giá trị đã mã hóa.
 - `settings.key`: khóa mã hóa (chỉ dùng khi máy không có keyring của hệ điều hành; trên macOS khóa nằm trong Keychain).

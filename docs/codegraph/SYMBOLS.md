@@ -574,6 +574,19 @@ Every class (with its public methods) and top-level function: `L<line>` and its 
 - L255 `def tcbs_expiry(now, claims)` ``(signed in, how long the TCBS sign-in has left)``, from the token on this machine: no request.
 - L270 `def free_disk(config)` ``(free bytes on the disk holding the records, whether that is low)``.
 
+## tradingagents/settings_store.py
+
+- L30 `def _resolve_dir()`
+- L48 `def _fail(name, what)`
+- L52 `def _integer(name)`
+- L59 `def _number(name)`
+- L68 `def _url(name)`
+- L81 `def _int_list(name)`
+- L93 `def _host_list(name)`
+- L101 `def _boolean(name)`
+- L117 `class Setting`
+- L210 `def mask(value)` Masked form of a value: never more than its last 4 characters.
+
 ## tradingagents/telegram_bot.py
 
 - L70 `def allowed_users(text)`

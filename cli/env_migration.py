@@ -37,6 +37,7 @@ import re
 from dataclasses import dataclass, field
 
 from dotenv import dotenv_values, find_dotenv
+from dotenv.main import DotEnv
 from dotenv.parser import parse_stream
 from dotenv.variables import Variable, parse_variables
 
@@ -113,6 +114,19 @@ def _values(text: str) -> dict[str, str | None]:
     return dotenv_values(stream=io.StringIO(text, newline=None))
 
 
+def _enterprise_values(text: str, env: dict[str, str | None], moving: dict[str, str]) -> dict[str, str | None]:
+    """.env.enterprise as loaded after the migration: the .env lines that stay
+    are in the environment first and win over it (``override=False``)."""
+    kept = {k: v for k, v in env.items() if k not in moving and v is not None and "\0" not in k + v}
+    added = set(kept) - set(os.environ)
+    os.environ.update(kept)
+    try:
+        return DotEnv(None, stream=io.StringIO(text, newline=None), override=False).dict()
+    finally:
+        for name in added:
+            os.environ.pop(name, None)
+
+
 def _refusal(name: str, value: str) -> str | None:
     """Why the value itself cannot be stored, or None."""
     if any(c in value for c in "\n\r\0"):
@@ -133,39 +147,38 @@ def plan(env_path: str) -> Plan:
     enterprise_path = find_dotenv(".env.enterprise", usecwd=True)
     enterprise_text = _read(enterprise_path)[1] if enterprise_path else ""
 
+    stays: dict[str, str] = {}
+    moving: dict[str, str] = {}
     hidden = {b.key for b in bindings if b.key} | set(settings_store._provided)
     with _fresh_environ(hidden):
         values = _values(text)
-        enterprise = _values(enterprise_text)
-
-    stays: dict[str, str] = {}
-    moving: dict[str, str] = {}
-    for name in settings_store.SETTINGS:
-        value = values.get(name) or ""
-        if not value.strip():
-            continue
-        if name == _KEPT_FOR_DOCKER:
-            stays[name] = "docker-compose.yml đọc thẳng từ .env."
-        elif reason := _refusal(name, value):
-            stays[name] = reason
-        elif (enterprise.get(name) or "").strip():
-            stays[name] = ".env.enterprise cũng đặt tên này và sẽ thay thế nếu dòng trong .env mất đi."
-        else:
-            moving[name] = value.strip()
-
-    # A line that stays may refer to a moving name, which then stays and may
-    # itself refer to another one: repeat until nothing changes.
-    changed = True
-    while changed:
-        changed = False
-        for binding in bindings:
-            if not binding.key or binding.key in moving or not binding.value:
+        for name in settings_store.SETTINGS:
+            value = values.get(name) or ""
+            if not value.strip():
                 continue
-            for atom in parse_variables(binding.value):
-                if isinstance(atom, Variable) and atom.name in moving:
-                    del moving[atom.name]
-                    stays[atom.name] = f"dòng {binding.key} trong .env đang tham chiếu tới nó."
-                    changed = True
+            if name == _KEPT_FOR_DOCKER:
+                stays[name] = "docker-compose.yml đọc thẳng từ .env."
+            elif reason := _refusal(name, value):
+                stays[name] = reason
+            else:
+                moving[name] = value.strip()
+
+        # Keeping a name can change what another line resolves to, which keeps
+        # more names: repeat until nothing changes.
+        count = -1
+        while count != len(moving):
+            count = len(moving)
+            for binding in bindings:
+                if not binding.key or binding.key in moving or not binding.value:
+                    continue
+                for atom in parse_variables(binding.value):
+                    if isinstance(atom, Variable) and atom.name in moving:
+                        del moving[atom.name]
+                        stays[atom.name] = f"dòng {binding.key} trong .env đang tham chiếu tới nó."
+            enterprise = _enterprise_values(enterprise_text, values, moving)
+            for name in [n for n in moving if (enterprise.get(n) or "").strip()]:
+                del moving[name]
+                stays[name] = ".env.enterprise cũng đặt tên này và sẽ thay thế nếu dòng trong .env mất đi."
 
     try:
         stored = set(settings_store._read_store_or_raise())

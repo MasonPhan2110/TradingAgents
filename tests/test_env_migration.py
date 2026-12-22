@@ -261,6 +261,32 @@ def test_enterprise_reference_to_an_env_line_keeps_the_name(home):
     assert "FRED_API_KEY" in stays(planned)
 
 
+@pytest.mark.parametrize(
+    "env, enterprise",
+    [
+        # refers to a name that itself stays only because of the same rule
+        ("XAI_API_KEY=x\nFRED_API_KEY=fred\n", "XAI_API_KEY=y\nFRED_API_KEY=${XAI_API_KEY}\n"),
+        # .env wins over the enterprise file's own earlier line, as in a real load
+        ("BACKUP_KEY=other\nFRED_API_KEY=fred\n", "BACKUP_KEY=\nFRED_API_KEY=${BACKUP_KEY}\n"),
+        # refers to a name that moves, so the default applies afterwards
+        ("GROQ_API_KEY=g\nFRED_API_KEY=fred\n", "FRED_API_KEY=${GROQ_API_KEY:-dflt}\n"),
+    ],
+)
+def test_enterprise_reference_is_read_as_after_the_migration(home, env, enterprise):
+    path = write_env(home, env)
+    (home / ".env.enterprise").write_text(enterprise)
+    before = dict(os.environ)
+    planned = em.plan(str(path))
+    assert ".env.enterprise" in stays(planned)["FRED_API_KEY"]
+    assert dict(os.environ) == before
+
+
+def test_enterprise_reference_to_a_moving_name_reads_blank(home):
+    path = write_env(home, "GROQ_API_KEY=g\nFRED_API_KEY=fred\n")
+    (home / ".env.enterprise").write_text("FRED_API_KEY=${GROQ_API_KEY}\n")
+    assert set(moves(em.plan(str(path)))) == {"GROQ_API_KEY", "FRED_API_KEY"}
+
+
 def test_names_that_stay_keep_their_lines_and_do_not_stop_the_others(home):
     kept = (
         "TRADINGAGENTS_MAX_DEBATE_ROUNDS=abc\n"

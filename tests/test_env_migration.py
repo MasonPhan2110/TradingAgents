@@ -1,10 +1,12 @@
 """cli/env_migration.py: plan, back up, store and rewrite .env."""
 
+import io
 import os
 import stat
 import subprocess
 from pathlib import Path
 
+import dotenv.parser
 import pytest
 from dotenv import dotenv_values
 
@@ -350,3 +352,32 @@ def test_rewrite_failure_leaves_env_whole(home, monkeypatch):
     assert path.read_text() == original
     assert not list(home.glob("*.tmp"))
     assert ss._read_store() == {"OPENAI_API_KEY": "a"}
+
+
+@pytest.fixture
+def stripping_parser(monkeypatch):
+    """A python-dotenv that drops a byte order mark, as newer versions do."""
+    real = dotenv.parser.Reader.__init__
+
+    def init(self, stream):
+        real(self, io.StringIO(stream.read().removeprefix("﻿")))
+
+    monkeypatch.setattr(dotenv.parser.Reader, "__init__", init)
+
+
+@pytest.mark.parametrize("first", [b"# header\n", b""])
+def test_byte_order_mark_is_kept(home, stripping_parser, first):
+    path = home / ".env"
+    path.write_bytes(b"\xef\xbb\xbf" + first + b"OPENAI_API_KEY=sk-a\nOTHER=1\n")
+    em.apply(em.plan(str(path)))
+    comment = "# OPENAI_API_KEY: đã chuyển vào kho cài đặt mã hóa.\n".encode()
+    assert path.read_bytes() == b"\xef\xbb\xbf" + first + comment + b"OTHER=1\n"
+
+
+def test_byte_order_mark_is_not_doubled_by_the_installed_parser(home):
+    path = home / ".env"
+    path.write_bytes(b"\xef\xbb\xbf# header\nOPENAI_API_KEY=sk-a\n")
+    em.apply(em.plan(str(path)))
+    data = path.read_bytes()
+    assert data.startswith(b"\xef\xbb\xbf# header\n")
+    assert data.count(b"\xef\xbb\xbf") == 1

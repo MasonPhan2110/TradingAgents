@@ -202,7 +202,8 @@ def _rewrite(planned: Plan) -> tuple[bytes, list[str]]:
     moved = {m.name for m in planned.moves}
     secrets = {m.name: {m.value} for m in planned.moves if m.secret}
     parts: list[str] = []
-    for binding in _bindings(planned.original.decode("utf-8")):
+    original = planned.original.decode("utf-8")
+    for binding in _bindings(original):
         chunk = binding.original.string
         if binding.key not in moved:
             parts.append(chunk)
@@ -214,6 +215,9 @@ def _rewrite(planned: Plan) -> tuple[bytes, list[str]]:
         ending = re.search(r"(?:\r\n|\n|\r)?\Z", chunk).group(0)
         parts.append(f"{lead}# {binding.key}: đã chuyển vào kho cài đặt mã hóa.{ending}")
     text = "".join(parts)
+    # python-dotenv's parser may drop a byte order mark; the file keeps it.
+    if original.startswith("﻿") and not text.startswith("﻿"):
+        text = "﻿" + text
 
     warnings = []
     for number, line in enumerate(re.split(r"\r\n|\n|\r", text), start=1):

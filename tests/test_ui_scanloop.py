@@ -185,3 +185,71 @@ def test_errors_shown_to_the_screens_carry_no_account_numbers():
     for text in (loop.state.book_error, loop.state.error):
         assert "0001L42929" not in text and "105C123456" not in text and "123456789012" not in text
     assert "***" in loop.state.book_error and "806003" in loop.state.book_error
+
+
+# --- secrets in errors (t329 s3) ---------------------------------------------
+
+SECRET = "tcbs-secret-token-ABCDEF"
+
+
+def _secret_loop(clock, scan_exc=None, book_exc=None):
+    def run(config, basket, portfolio, **kw):
+        if scan_exc:
+            raise scan_exc
+        return SimpleNamespace(day=clock().date().isoformat(), indices={"VN30": {"date": "2026-11-09"}}, quotes={})
+
+    def read_book():
+        if book_exc:
+            raise book_exc
+        return BOOK
+
+    return ScanLoop({"results_dir": "/unused"}, "VN30", now=clock, run=run, read_book=read_book, matches=lambda: [])
+
+
+@pytest.mark.unit
+def test_a_scan_error_with_a_secret_is_masked(monkeypatch):
+    from tradingagents import settings_store
+    monkeypatch.setenv("TCBS_TOKEN", SECRET)
+    loop = _secret_loop(Clock(MONDAY), scan_exc=RuntimeError(f"401 token={SECRET}"))
+    loop.tick()
+    assert SECRET not in loop.state.error and settings_store.mask(SECRET) in loop.state.error
+    assert loop.state.error.startswith("401 token=") and loop.state.failures == 1
+
+
+@pytest.mark.unit
+def test_a_book_error_with_a_secret_is_masked(monkeypatch):
+    from tradingagents import settings_store
+    monkeypatch.setenv("TCBS_TOKEN", SECRET)
+    loop = _secret_loop(Clock(MONDAY), book_exc=RuntimeError(f"bad {SECRET}"))
+    loop.tick()
+    assert SECRET not in loop.state.book_error and settings_store.mask(SECRET) in loop.state.book_error
+
+
+@pytest.mark.unit
+def test_identifiers_and_all_digit_secrets_are_hidden_together(monkeypatch):
+    digits = "98765432101"
+    monkeypatch.setenv("TCBS_TOKEN", SECRET)
+    monkeypatch.setenv("OPENAI_API_KEY", digits)
+    loop = _secret_loop(Clock(MONDAY), scan_exc=RuntimeError(f"{SECRET} 105C123456 {digits} 0001L42929"))
+    loop.tick()
+    text = loop.state.error
+    for hidden in (SECRET, "105C123456", digits, "0001L42929"):
+        assert hidden not in text
+    assert "***" in text
+
+
+@pytest.mark.unit
+def test_the_warning_log_carries_no_secret(monkeypatch, caplog):
+    monkeypatch.setenv("TCBS_TOKEN", SECRET)
+    loop = _secret_loop(Clock(MONDAY), scan_exc=RuntimeError(f"401 token={SECRET}"))
+    with caplog.at_level("DEBUG"):
+        loop.tick()
+    assert caplog.records and all(SECRET not in r.getMessage() and not r.exc_info for r in caplog.records)
+
+
+@pytest.mark.unit
+def test_errors_without_secrets_are_unchanged(monkeypatch):
+    monkeypatch.setenv("TCBS_TOKEN", SECRET)
+    loop = _secret_loop(Clock(MONDAY), scan_exc=RuntimeError("TCBS 500 plain"))
+    loop.tick()
+    assert loop.state.error == "TCBS 500 plain"

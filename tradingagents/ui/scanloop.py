@@ -16,7 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 
-from tradingagents import rank
+from tradingagents import rank, settings_store
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +48,7 @@ _IDENTIFIERS = re.compile(r"\b\d{3}C\w+\b|\b\d{4}[A-Z]\d{5,}\b|\d{8,}")
 
 def _redact(text: str) -> str:
     """Error text goes to the screens: custody codes, account numbers and long digit runs become ``***``."""
-    return _IDENTIFIERS.sub("***", text)
+    return _IDENTIFIERS.sub("***", settings_store.redact(text))
 
 
 def _no_session(result, day: str) -> bool:
@@ -119,7 +119,7 @@ class ScanLoop:
                                    capture=self._matches if portfolio is not None else None)
             except Exception as exc:  # noqa: BLE001 — kept and tried again at the next beat
                 s.failures, s.error = s.failures + 1, _redact(str(exc))
-                logger.warning("The UI's scan failed (%d in a row): %s", s.failures, exc)
+                logger.warning("The UI's scan failed (%d in a row): %s", s.failures, s.error)
             else:
                 s.failures, s.error, s.last_ok, s.result = 0, "", now, result
                 day = now.date().isoformat()

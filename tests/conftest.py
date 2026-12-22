@@ -180,9 +180,11 @@ def _isolate_config():
 
 @pytest.fixture(autouse=True)
 def _no_tcbs_sign_in(tmp_path, monkeypatch):
-    """Tests never read the user's TCBS sign-in; a test of the sign-in sets its own."""
+    """Tests never read or write the user's TCBS sign-in; a test of the sign-in sets its own."""
     from tradingagents.dataflows.vendors import tcbs
 
     monkeypatch.setattr(tcbs, "AUTH_FILE", tmp_path / "tcbs-auth.json")
     monkeypatch.delenv("TCBS_TOKEN", raising=False)
     monkeypatch.setattr(tcbs, "_vnstock_session", lambda: (None, 0))
+    # a test's sign-in would otherwise overwrite the real token in vnstock's own store
+    monkeypatch.setattr(tcbs, "_share_to_vnstock", lambda *a: None)

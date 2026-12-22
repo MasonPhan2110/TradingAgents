@@ -248,7 +248,7 @@ def token() -> str | None:
     own_token, own_at = own.get("token"), float(own.get("signed_in_at", 0))
     vn_token, vn_at = _vnstock_session()
     if vn_token and vn_at > own_at:
-        _write_auth({"token": vn_token, "signed_in_at": vn_at})
+        _write_auth({**own, "token": vn_token, "signed_in_at": vn_at})
         return vn_token
     return own_token or vn_token
 

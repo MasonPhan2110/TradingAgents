@@ -644,3 +644,17 @@ def test_sign_in_saves_api_key(tmp_path, monkeypatch):
     saved = json.loads(auth.read_text())
     assert saved["api_key"] == "my_api_key"
     assert saved["token"] == "jwt123"
+
+
+@pytest.mark.unit
+def test_a_newer_vnstock_token_keeps_the_stored_api_key(tmp_path, monkeypatch):
+    monkeypatch.delenv("TCBS_TOKEN")
+    auth = tmp_path / "shared-auth.json"
+    auth.write_text(json.dumps({"token": "old", "signed_in_at": 1000, "api_key": "key-1",
+                                "api_key_expires": "2027-01-01"}))
+    monkeypatch.setattr(tcbs, "AUTH_FILE", auth)
+    monkeypatch.setattr(tcbs, "_vnstock_session", lambda: ("jwt-new", 2000))
+    assert tcbs.token() == "jwt-new"
+    assert json.loads(auth.read_text()) == {"token": "jwt-new", "signed_in_at": 2000, "api_key": "key-1",
+                                            "api_key_expires": "2027-01-01"}
+    assert tcbs.stored_api_key() == "key-1"

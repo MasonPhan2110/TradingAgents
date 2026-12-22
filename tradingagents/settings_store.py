@@ -6,10 +6,13 @@ Nothing here returns a stored plaintext value.
 
 from __future__ import annotations
 
+import contextlib
+import json
 import os
 import re
+import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable, Optional
 from urllib.parse import urlparse
 
 G_LLM = "Nhà cung cấp LLM"
@@ -119,7 +122,7 @@ class Setting:
     group: str
     secret: bool
     description: str
-    validator: Optional[Validator] = None
+    validator: Validator | None = None
 
 
 _SECRET_EXTRA = frozenset(
@@ -207,7 +210,7 @@ SETTINGS: dict[str, Setting] = {
 
 # --- masking ----------------------------------------------------------------
 
-def mask(value: Optional[str]) -> str:
+def mask(value: str | None) -> str:
     """Masked form of a value: never more than its last 4 characters."""
     if not value:
         return ""
@@ -218,15 +221,12 @@ def mask(value: Optional[str]) -> str:
 
 # --- encrypted store (stream s2) ---------------------------------------------
 
-import json  # noqa: E402
-import uuid  # noqa: E402
-
 ORIGINS = ("ui", "cli")
 SCHEMA_VERSION = 1
 KEYRING_SERVICE = "tradingagents"
 KEYRING_USER = "settings"
 
-_key_cache: Optional[bytes] = None
+_key_cache: bytes | None = None
 
 
 class StoreError(Exception):
@@ -243,10 +243,8 @@ def _write_atomic(path: str, data: bytes) -> None:
             handle.write(data)
         os.replace(temp, path)
     except BaseException:
-        try:
+        with contextlib.suppress(FileNotFoundError):
             os.unlink(temp)
-        except FileNotFoundError:
-            pass
         raise
 
 
@@ -271,7 +269,7 @@ def _load_key() -> bytes:
         return _key_cache
     from cryptography.fernet import Fernet
 
-    key: Optional[bytes] = None
+    key: bytes | None = None
     kr = _keyring()
     if kr is not None:
         try:
@@ -341,11 +339,11 @@ def set_value(name: str, value: str, origin: str) -> None:
         raise ValueError(f"{name}: tên cài đặt không được hỗ trợ.")
     if not isinstance(value, str):
         raise ValueError(f"{name}: giá trị phải là chuỗi.")
+    if any(c in value for c in "\n\r\0"):
+        raise ValueError(f"{name}: giá trị không được chứa ký tự xuống dòng hoặc NUL.")
     value = value.strip()
     if not value:
         raise ValueError(f"{name}: giá trị trống; dùng unset để xóa.")
-    if any(c in value for c in "\n\r\0"):
-        raise ValueError(f"{name}: giá trị không được chứa ký tự xuống dòng hoặc NUL.")
     if setting.validator is not None:
         setting.validator(value)
 

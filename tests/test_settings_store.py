@@ -1,4 +1,6 @@
+import os
 import re
+import stat
 from pathlib import Path
 
 import pytest
@@ -123,16 +125,11 @@ def test_settings_dir_resolution(monkeypatch, tmp_path):
 
 def test_module_imports_no_default_config():
     src = (ROOT / "tradingagents" / "settings_store.py").read_text(encoding="utf-8")
-    assert "default_config" not in src.replace("default_config.", "") or "import" not in [
-        l for l in src.splitlines() if "default_config" in l and l.lstrip().startswith(("import", "from"))
-    ]
+    imports = [ln for ln in src.splitlines() if ln.lstrip().startswith(("import", "from"))]
+    assert not [ln for ln in imports if "default_config" in ln]
 
 
 # --- stream s2: encrypted store ------------------------------------------------
-
-import os  # noqa: E402
-import stat  # noqa: E402
-
 
 @pytest.fixture
 def home(tmp_path, monkeypatch):
@@ -180,7 +177,7 @@ def test_unknown_refused(home, name):
     assert not home.exists()
 
 
-@pytest.mark.parametrize("value", ["", "   ", "a\nb", "a\rb", "a\0b"])
+@pytest.mark.parametrize("value", ["", "   ", "a\nb", "a\rb", "a\0b", "abc\n", "\nabc", "abc\r"])
 def test_blank_and_control_refused(home, value):
     with pytest.raises(ValueError):
         ss.set_value("FRED_API_KEY", value, "cli")

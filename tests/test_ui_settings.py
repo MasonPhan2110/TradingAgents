@@ -349,6 +349,16 @@ def test_delete_env_key_unchanged(client, monkeypatch):
     assert os.environ["OPENAI_API_KEY"] == SECRET_ENV and SECRET_ENV not in r.text
 
 
+def test_delete_env_key_removes_stored_copy(client, monkeypatch):
+    put(client)
+    assert ss.source("OPENAI_API_KEY") == "store"
+    monkeypatch.setenv("OPENAI_API_KEY", SECRET_ENV)
+    r = delete(client)
+    assert r.status_code == 200 and r.json()["source"] == "env"
+    monkeypatch.delenv("OPENAI_API_KEY")
+    assert ss.source("OPENAI_API_KEY") == "none"
+
+
 def test_delete_runtime_error_503(client, monkeypatch):
     def boom(*_a):
         raise RuntimeError("Kho cài đặt không đọc được.")

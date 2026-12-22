@@ -60,6 +60,18 @@ test("null action renders stop only", () => {
   expect(screen.getByText(/23.000/)).toBeInTheDocument();
 });
 
+test("system troubles are left to the shell's banners; only the unreadable account stays", () => {
+  const noisy: Overview = { ...OVERVIEW,
+    scan: { running: true, red: true, failures: 3, error: "timeout", stale: true, no_session: true },
+    tcbs: { ...OVERVIEW.tcbs, expired: true } };
+  const { rerender } = render(<DashboardView overview={noisy} accountRows={[]} />);
+  expect(document.querySelector(".banner")).toBeNull();
+  rerender(<DashboardView overview={{ ...noisy, tcbs: { ...OVERVIEW.tcbs, seconds_left: 600 } }} accountRows={[]} />);
+  expect(document.querySelector(".banner")).toBeNull();
+  rerender(<DashboardView overview={{ ...noisy, scan: { running: true, book_error: "403" } }} accountRows={[]} />);
+  expect(screen.getByText(/Không đọc được tài khoản \(403\)/)).toBeInTheDocument();
+});
+
 // ---- deep links (t39) ----
 let mockState: { data: Overview | null; error: string | null } = { data: null, error: null };
 vi.mock("./api", async (orig) => {
@@ -103,7 +115,32 @@ test("markup: data attributes, labels, no default tabindex", async () => {
   expect(document.querySelector(".dashboard-alerts")).toHaveAttribute("data-section", "alerts");
   expect(document.querySelector(".dashboard-market")).toHaveAttribute("data-section", "market");
   expect(document.querySelector("tr[data-symbol='FPT']")).not.toBeNull();
-  expect(document.querySelector("[tabindex]")).toBeNull();
+  expect(document.querySelector("[data-section][tabindex], tr[tabindex]")).toBeNull();
+});
+
+test("a lost connection is left to the shell once the numbers are up", async () => {
+  const lost = "Mất kết nối, đang kết nối lại…";
+  const r = await show("#/", OV2, lost);
+  expect(screen.queryByText(lost)).toBeNull();
+  r.unmount();
+  const other = await show("#/", OV2, "/api/overview: 500");
+  expect(screen.getByText("/api/overview: 500")).toBeInTheDocument();
+  other.unmount();
+  await show("#/", null, lost);
+  expect(screen.getByText(`Không đọc được dữ liệu: ${lost}`)).toBeInTheDocument();
+});
+
+test("the unreadable account links to the sign-in block", async () => {
+  await show("#/", { ...OV2, scan: { running: true, book_error: "403" } });
+  expect(screen.getByRole("link", { name: "Đăng nhập lại" })).toHaveAttribute("href", "#/control?section=login");
+});
+
+test("the wide holdings table scrolls inside its own box, reachable by keyboard", async () => {
+  await show("#/");
+  const box = screen.getByRole("region", { name: "Cuộn bảng danh mục" });
+  expect(box).toHaveClass("tablewrap");
+  expect(box).toHaveAttribute("tabindex", "0");
+  expect(box).toContainElement(document.querySelector<HTMLElement>(".dashboard-table"));
 });
 
 test.each([["holdings", ".dashboard-table"], ["alerts", ".dashboard-alerts"], ["market", ".dashboard-market"]])(

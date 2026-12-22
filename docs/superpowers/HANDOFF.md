@@ -1,18 +1,40 @@
 # Bàn giao: giao diện web TradingAgents
 
-Cập nhật: 2026-11-12 · Nhánh `vn-market` · **Chưa commit**
+Cập nhật: 22/12/2026 · Nhánh `vn-market` · **Chưa commit**
 
 ## Mở lại ở phiên Claude mới
 
-Dán câu sau, thay `<B|C|D|E>` bằng dự án con muốn làm:
+Dán câu sau:
 
-> Đọc `docs/superpowers/HANDOFF.md`, spec và plan của dự án A trong `docs/superpowers/`, rồi bắt đầu dự án con <B|C|D|E> theo quy trình superpowers (brainstorming → spec → writing-plans → subagent-driven-development), dùng React + FastAPI như dự án A.
+> Đọc `docs/superpowers/HANDOFF.md` (mục "Thiết kế lại giao diện"), spec và plan phần 1 trong `docs/superpowers/` cùng `docs/design/`, rồi bắt đầu phần 2 (Hôm nay + Chi tiết một mã) theo quy trình superpowers (brainstorming → spec → writing-plans → subagent-driven-development).
 
 Các skill của superpowers 5.0.7 đã cài và bật, nhưng có thể không hiện trong danh sách skill của phiên. Khi đó, đọc trực tiếp các file sau:
 
 - `~/.claude/plugins/cache/superpowers-marketplace/superpowers/5.0.7/skills/brainstorming/SKILL.md` (kèm `visual-companion.md`)
 - `.../skills/writing-plans/SKILL.md`
 - `.../skills/subagent-driven-development/SKILL.md` (kèm `implementer-prompt.md`, `spec-reviewer-prompt.md`, `code-quality-reviewer-prompt.md`)
+
+## Thiết kế lại giao diện
+
+Đang làm, ưu tiên hơn các dự án con B–G bên dưới. Thiết kế: `docs/design/`. Spec phần 1: `docs/superpowers/specs/2026-12-22-ui-redesign-1-shell-design.md`. Plan phần 1: `docs/superpowers/plans/2026-12-22-ui-redesign-1-shell.md`.
+
+| Phần | Nội dung | Trạng thái |
+|---|---|---|
+| 1 | Nền và khung | xong, chưa commit |
+| 2 | Hôm nay + Chi tiết một mã, bỏ Văn phòng AI và Dashboard | tiếp theo |
+| 3 | Tài khoản | chưa làm |
+| 4 | Tác vụ và hệ thống, gồm API trạng thái từng bước/agent, kết luận Hold, lượt tranh luận | chưa làm |
+| 5 | Báo cáo + Backtest | chưa làm |
+
+- `/api/status` là chỗ đọc dùng chung duy nhất của khung (ngày, phiên, giá, TCBS, KILL, quét, lệnh đang chạy).
+- `StatusProvider` (`ui/src/status.tsx`) là nơi duy nhất gọi nó, 10 giây một lần; màn nào cần thì dùng `useStatus()`.
+- `ui/src/statusText.ts` giữ toàn bộ chữ và quy tắc của dòng đầu màn, băng báo và dải lệnh.
+- **Sự cố 22/12/2026:** test đăng nhập TCBS gọi `_share_to_vnstock` thật, ghi token giả vào keyring của vnstock, rồi `tcbs.token()` chép sang `~/.tradingagents/tcbs-auth.json` và làm mất `api_key`. Đã chặn trong `tests/conftest.py`. Cần đăng nhập lại bằng `tradingagents login tcbs`.
+- **Đã sửa (duyệt 22/12/2026):** `tcbs.token()` giữ `api_key` và các trường khác khi chép token mới hơn từ vnstock.
+- **Để lại cho phần sau:**
+  - Phần 2: một vùng `role="status"` gắn sẵn cho băng báo; dòng đầu màn đọc lại khi có SSE.
+  - Phần 4: Control đang mở không thấy lệnh do tab khác chạy; băng "Số liệu đã cũ" hiện nhầm ngay sau khi khởi động lại giữa phiên.
+  - Phần 5: bấm lại "Báo cáo" khi địa chỉ không đổi thì không cuộn.
 
 ## Quy ước đã chốt (giữ nguyên cho các dự án con sau)
 

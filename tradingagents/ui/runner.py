@@ -101,6 +101,7 @@ class CommandRunner:
                 "finished_at": self._finished_at,
                 "error": self._error,
                 "report": self._report,
+                "ticker": self._ticker,
             }
 
     def log(self, since: int = 0) -> dict:

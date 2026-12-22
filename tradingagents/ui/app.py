@@ -192,7 +192,7 @@ def create_app(config: dict, basket: str = "VN30", loop=None, now: Callable = ra
 
     @app.get("/api/status")
     def status():
-        return views.status(config, loop, now())
+        return views.status(config, loop, now(), basket, runner)
 
     @app.get("/api/chart/{symbol}")
     def chart_view(symbol: str, tf: str = "day", days: int | None = None):
@@ -368,7 +368,8 @@ def create_app(config: dict, basket: str = "VN30", loop=None, now: Callable = ra
     @app.get("/api/run")
     def run_status():
         if runner is None:
-            return {"status": "idle", "command": None, "started_at": None, "finished_at": None, "error": None}
+            return {"status": "idle", "command": None, "started_at": None, "finished_at": None, "error": None,
+                    "ticker": None}
         return runner.status()
 
     @app.get("/api/run/log")
@@ -382,7 +383,7 @@ def create_app(config: dict, basket: str = "VN30", loop=None, now: Callable = ra
         if runner is None:
             raise HTTPException(503, "runner not configured")
         body = await request.json() if await request.body() else {}
-        ticker = (body.get("ticker") or "").strip()
+        ticker = (body.get("ticker") or "").strip().upper()
         if not ticker:
             raise HTTPException(400, "ticker is required")
         try:

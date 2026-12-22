@@ -22,11 +22,25 @@ test("statusbar tcbs expired links to control", () => {
   const expired: Status = { ...STATUS, tcbs: { ...STATUS.tcbs, expired: true, signed_in: false } };
   render(<StatusBarView status={expired} />);
   const el = screen.getByText(/hết hạn/);
-  expect(el.closest("a")?.getAttribute("href")).toBe("#/control");
+  expect(el.closest("a")?.getAttribute("href")).toBe("#/control?section=login");
 });
 
 test("statusbar scan shows not running", () => {
   const noLoop: Status = { ...STATUS, scan: { running: false } };
   render(<StatusBarView status={noLoop} />);
   expect(screen.getByText(/Không chạy/)).toBeInTheDocument();
+});
+
+test.each([
+  [3600, "TCBS: còn 1h", "tcbs-ok"],
+  [3540, "TCBS: còn 59 phút", "tcbs-warn"],
+  [40, "TCBS: còn dưới 1 phút", "tcbs-warn"],
+])("statusbar with %i s left says %s", (seconds_left, text, tone) => {
+  render(<StatusBarView status={{ ...STATUS, tcbs: { ...STATUS.tcbs, seconds_left } }} />);
+  expect(screen.getByText(text)).toHaveClass(tone);
+});
+
+test("statusbar says so when the expiry is unknown", () => {
+  render(<StatusBarView status={{ ...STATUS, tcbs: { ...STATUS.tcbs, expires_at: null, seconds_left: null } }} />);
+  expect(screen.getByText("TCBS: chưa rõ hạn")).toBeInTheDocument();
 });

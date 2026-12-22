@@ -2,6 +2,8 @@ import { act, render, screen, fireEvent, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, test, expect, vi } from "vitest";
 import Control, { ControlView } from "./Control";
 import type { Status, RunStatus, RunLog, Report, TreeNode } from "./api";
+import { StatusProvider } from "./status";
+import { office } from "./fixtures";
 
 beforeEach(() => { vi.spyOn(window, "confirm").mockReturnValue(true); });
 
@@ -32,6 +34,23 @@ test("control shows OTP banner when TCBS expired", () => {
 test("no OTP banner when signed in", () => {
   render(<ControlView status={STATUS} run={IDLE_RUN} reports={[]} hasApiKey={true} />);
   expect(screen.queryByPlaceholderText("······")).toBeNull();
+});
+
+test("the login block appears under an hour, not at an hour (AC: TCBS)", () => {
+  const left = (seconds_left: number) => ({ ...STATUS, tcbs: { ...STATUS.tcbs, seconds_left } });
+  const { rerender } = render(<ControlView status={left(3600)} reports={[]} hasApiKey={true} />);
+  expect(screen.queryByPlaceholderText("······")).toBeNull();
+  rerender(<ControlView status={left(3599)} reports={[]} hasApiKey={true} />);
+  // the countdown changes every minute: it must not interrupt a screen reader
+  expect(screen.getByRole("status")).toHaveTextContent("Đăng nhập TCBS còn 59 phút");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByPlaceholderText("······")).toBeInTheDocument();
+  rerender(<ControlView status={left(40)} reports={[]} hasApiKey={true} />);
+  expect(screen.getByRole("status")).toHaveTextContent("Đăng nhập TCBS còn dưới 1 phút");
+  rerender(<ControlView status={{ ...STATUS, tcbs: { ...STATUS.tcbs, expired: true, seconds_left: 0 } }} reports={[]} hasApiKey={true} />);
+  expect(screen.getByRole("alert")).toHaveTextContent("Đăng nhập TCBS đã hết hạn");
+  rerender(<ControlView status={{ ...STATUS, tcbs: { ...STATUS.tcbs, signed_in: false } }} reports={[]} hasApiKey={true} />);
+  expect(screen.getByRole("alert")).toHaveTextContent("Chưa đăng nhập TCBS");
 });
 
 test("OTP banner shows when not signed in (even if not expired)", () => {
@@ -105,6 +124,7 @@ describe("opening a report from #/control?report=<name>", () => {
   const IDLE_TEXT = "Sẵn sàng. Bấm Morning hoặc Evening để bắt đầu.";
 
   let reportList: Report[];
+  let status: Status;
   let runStatus: RunStatus;
   let holdList: boolean;
   let releaseList: () => void;
@@ -112,7 +132,8 @@ describe("opening a report from #/control?report=<name>", () => {
   const scroll = vi.fn();
 
   const body = (url: string): unknown => {
-    if (url === "/api/status") return STATUS;
+    if (url === "/api/status") return status;
+    if (url === "/api/office") return office;
     if (url === "/api/run") return runStatus;
     if (url === "/api/reports") return reportList;
     if (url.startsWith("/api/run")) return { lines: [], total: 0 };
@@ -123,6 +144,7 @@ describe("opening a report from #/control?report=<name>", () => {
 
   beforeEach(() => {
     reportList = LIST;
+    status = STATUS;
     runStatus = IDLE_RUN;
     holdList = false;
     urls = [];
@@ -144,7 +166,7 @@ describe("opening a report from #/control?report=<name>", () => {
 
   const open = async (hash: string) => {
     window.location.hash = hash;
-    render(<Control />);
+    render(<StatusProvider><Control /></StatusProvider>);
     await act(async () => {});
   };
   const go = (hash: string) => act(async () => {
@@ -169,6 +191,39 @@ describe("opening a report from #/control?report=<name>", () => {
     expect(document.activeElement).toBe(document.body);
     expect(document.querySelector("[aria-live]")).toBeNull();
     expect(screen.getByRole("button", { name: "Tất cả" })).toHaveClass("chip-active");
+  });
+
+  const reads = () => urls.filter((u) => u === "/api/status").length;
+
+  test("one reader of /api/status; the system state closes the screen", async () => {
+    status = { ...STATUS, scan: { running: true, last_ok: "10:32", error: "E".repeat(600) } };
+    await open("#/control");
+    expect(reads()).toBe(1);
+    expect(await screen.findByText(`LLM: ${office.llm!.provider}`)).toBeInTheDocument();
+    expect(screen.getByText(office.host!)).toBeInTheDocument();
+    for (const item of [/^TCBS:/, /Quét: mỗi 2 phút/, /DocGraph:/, /Collect:/]) expect(screen.getByText(item)).toBeInTheDocument();
+    expect(screen.getByText(`Lỗi quét: ${"E".repeat(600)}`)).toBeInTheDocument();
+  });
+
+  test("signing in reads the status again at once", async () => {
+    status = { ...STATUS, tcbs: { ...STATUS.tcbs, signed_in: false } };
+    await open("#/control");
+    status = STATUS;
+    fireEvent.change(screen.getByPlaceholderText("······"), { target: { value: "123456" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Đăng nhập" })); });
+    expect(reads()).toBe(2);
+    expect(screen.queryByPlaceholderText("······")).toBeNull();
+  });
+
+  test("starting and finishing a command read the status again at once", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    await open("#/control");
+    runStatus = { ...IDLE_RUN, status: "running", command: "collect" };
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Collect" })); });
+    expect(reads()).toBe(2);
+    runStatus = { ...IDLE_RUN, status: "done", command: "collect" };
+    await act(async () => { vi.advanceTimersByTime(2_000); });
+    expect(reads()).toBe(3);
   });
 
   test("waits for the report list before selecting", async () => {

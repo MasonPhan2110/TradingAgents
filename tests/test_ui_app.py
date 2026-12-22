@@ -5,6 +5,7 @@ import inspect
 import socket
 import threading
 import webbrowser
+from types import SimpleNamespace
 
 import pytest
 
@@ -40,6 +41,13 @@ def test_the_screens_answer_with_empty_records(client):
     assert body["indices"] == {} and body["scan"] == {"running": False}
     assert client.get("/api/account").json()["rows"] == []
     assert client.get("/api/status").json()["docgraph"]["configured"] is False
+
+
+@pytest.mark.unit
+def test_status_and_run_answer_without_a_runner(client):
+    status = client.get("/api/status").json()
+    assert status["price"] is None and status["run"] is None
+    assert client.get("/api/run").json()["ticker"] is None
 
 
 @pytest.mark.unit
@@ -386,6 +394,16 @@ def test_run_log_without_runner(client):
 def test_research_blank_ticker(run_client):
     r = run_client.post("/api/run/research", json={"ticker": ""})
     assert r.status_code == 400
+
+
+@pytest.mark.unit
+def test_research_upper_cases_the_ticker(tmp_path):
+    seen = {}
+    runner = SimpleNamespace(start=lambda command, config, basket, ticker=None: seen.update(ticker=ticker) or {})
+    app = ui_app.create_app({"results_dir": str(tmp_path)}, "VN30", loop=None, dist=tmp_path / "no-build",
+                            runner=runner)
+    TestClient(app, base_url="http://127.0.0.1").post("/api/run/research", json={"ticker": " tcb "})
+    assert seen == {"ticker": "TCB"}
 
 
 @pytest.mark.unit

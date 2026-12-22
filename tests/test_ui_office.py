@@ -976,14 +976,13 @@ def test_the_route_on_an_empty_system_creates_nothing(config, tmp_path):
 
 
 @pytest.mark.unit
-def test_the_details_open_market_db_no_more_than_the_overview_and_status_do(config, monkeypatch):
+def test_the_details_open_market_db_no_more_than_the_overview_does(config, monkeypatch):
     _records(config)
     Path(config["market_db_path"]).touch()
     opened = []
     real = views.sqlite3.connect
     monkeypatch.setattr(views.sqlite3, "connect", lambda *a, **k: opened.append(a) or real(*a, **k))
     views.overview(config, "VN30", None, AFTER)
-    views.status(config, None, AFTER)
     expected = len(opened)
     opened.clear()
     views.office(config, "VN30", None, AFTER)

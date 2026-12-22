@@ -15,7 +15,7 @@ const button = () => screen.getByRole("button");
 test("cycles Tối → Sáng → Theo hệ thống → Tối, setting data-theme and saving", () => {
   render(<ThemeButton />);
   expect(root).toHaveAttribute("data-theme", "dark");
-  expect(button()).toHaveTextContent("◐ Tối");
+  expect(button()).toHaveTextContent("Giao diện: Tối");
   expect(button()).toHaveAccessibleName("Giao diện: Tối. Bấm để chuyển sang Sáng");
   expect(localStorage.getItem("theme")).toBeNull();
 
@@ -27,7 +27,7 @@ test("cycles Tối → Sáng → Theo hệ thống → Tối, setting data-theme
   fireEvent.click(button());
   expect(root).not.toHaveAttribute("data-theme");
   expect(localStorage.getItem("theme")).toBe("system");
-  expect(button()).toHaveTextContent("◐ Theo hệ thống");
+  expect(button()).toHaveTextContent("Giao diện: Theo hệ thống");
   expect(button()).toHaveAccessibleName("Giao diện: Theo hệ thống. Bấm để chuyển sang Tối");
 
   fireEvent.click(button());
@@ -51,7 +51,7 @@ test.each([
   expect(root.getAttribute("data-theme")).toBe(attr);
   render(<ThemeButton />);
   expect(root.getAttribute("data-theme")).toBe(attr);
-  expect(button()).toHaveTextContent(`◐ ${label}`);
+  expect(button()).toHaveTextContent(`Giao diện: ${label}`);
 });
 
 test("the head script comes before the app's module", () => {

@@ -1,0 +1,95 @@
+import type { RunStatus, ScanStatus, Status, Tcbs } from "./api";
+import type { StatusState } from "./status";
+
+export type Part = { text: string; warn: boolean; link?: { href: string; label: string } };
+export type Trouble = "lost" | "failing" | "stale" | null;
+
+const WEEKDAYS = ["Chủ Nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy"];
+const PHASES = { none: "không có phiên", before: "trước phiên", open: "trong phiên", after: "sau phiên" };
+const LOGIN = "#/control?section=login";
+const TASKS = "#/control?section=run";
+
+/** Outside the session the scan loop is idle, so its count of failures would never clear. */
+const failing = (scan?: ScanStatus) => Boolean(scan?.red && scan.in_session);
+
+/** Why the numbers on screen may be old, worst first. */
+export function trouble({ status, lost }: StatusState): Trouble {
+  if (lost) return "lost";
+  if (failing(status?.scan)) return "failing";
+  if (status?.scan.stale && status.price?.kind === "live") return "stale";
+  return null;
+}
+
+export function dayText({ day, phase }: Status): string | null {
+  if (!day || !phase) return null;
+  const [y, m, d] = day.split("-");
+  const date = `${WEEKDAYS[new Date(day).getUTCDay()]} ${d}/${m}/${y}`;
+  const words = PHASES[phase]; // a newer server may send a phase this page does not know
+  return words ? `${date}, ${words}` : date;
+}
+
+export function priceText({ price }: Status, t: Trouble): Part | null {
+  if (price === undefined) return null;
+  if (price === null) return { text: "Chưa quét giá lần nào", warn: false };
+  if (price.kind === "close") {
+    const [, m, d] = price.at.split("-");
+    return { text: `Giá đóng cửa ${d}/${m}`, warn: false };
+  }
+  if (price.kind === "last") return { text: `Giá quét cuối phiên ${price.at}`, warn: false };
+  return t ? { text: `Số cũ, quét lúc ${price.at}`, warn: true }
+    : { text: `Giá đang khớp, quét lúc ${price.at}`, warn: false };
+}
+
+export const minutesText = (m: number) => (m ? `${m} phút` : "dưới 1 phút");
+
+export function tcbsText({ signed_in, expired, expires_at, seconds_left: left }: Tcbs): Part {
+  const again = { href: LOGIN, label: "Đăng nhập lại" };
+  // expires_at is Hanoi time from the server: take its clock as written
+  if (expired) return { text: `TCBS đã hết hạn lúc ${expires_at?.slice(11, 16)}`, warn: true, link: again };
+  if (!signed_in) return { text: "TCBS chưa đăng nhập", warn: true, link: { href: LOGIN, label: "Đăng nhập" } };
+  if (left === null) return { text: "TCBS chưa rõ hạn", warn: true, link: again };
+  const h = Math.floor(left / 3600), m = Math.floor((left % 3600) / 60);
+  const rest = h ? `${h} giờ ${m} phút` : minutesText(m);
+  return h ? { text: `TCBS còn ${rest}`, warn: false } : { text: `TCBS còn ${rest}`, warn: true, link: again };
+}
+
+export type Banner = { id: "kill" | "lost" | "failing" | "stale"; text: string; action: "retry" | "tasks" | null };
+
+/** The system banners, in the order they are shown. */
+export function banners(s: StatusState): Banner[] {
+  const { status, lost, lastOk } = s;
+  const found: Banner[] = [];
+  if (status?.kill) found.push({ id: "kill", text: "Khóa lệnh KILL đang bật. Chỉ tắt được ngoài giao diện này.", action: null });
+  if (lost) {
+    const since = lastOk ? ` từ ${lastOk}. Mọi màn đang giữ số cũ` : "";
+    found.push({ id: "lost", text: `Mất kết nối tới TradingAgents${since}.`, action: "retry" });
+  }
+  if (status && failing(status.scan)) {
+    const { failures, last_try, error } = status.scan;
+    found.push({ id: "failing", action: "tasks",
+      text: `Quét giá lỗi ${failures} lần liên tiếp, lần cuối lúc ${last_try}${error ? `: ${error}` : "."}` });
+  }
+  // its time is the price's: scan.last_ok may be yesterday's
+  if (trouble(s) === "stale") found.push({ id: "stale", action: "tasks",
+    text: `Số liệu đã cũ. Lần quét gần nhất lúc ${status?.price?.at}, bình thường quét mỗi 2 phút.` });
+  return found;
+}
+
+export type Strip = { state: "running" | "done" | "error"; text: string; href: string };
+
+const RUNS = new Map<string, (ticker?: string | null) => Record<Strip["state"], string>>([
+  ["research", (t) => ({ running: `Đang phân tích ${t || "một mã"}`, done: t ? `Đã phân tích xong ${t}` : "Đã phân tích xong",
+    error: `Phân tích ${t || "mã"} đã dừng vì lỗi` })],
+  ["morning", () => ({ running: "Đang chạy báo cáo sáng", done: "Báo cáo sáng đã xong", error: "Báo cáo sáng đã dừng vì lỗi" })],
+  ["evening", () => ({ running: "Đang chạy báo cáo chiều", done: "Báo cáo chiều đã xong", error: "Báo cáo chiều đã dừng vì lỗi" })],
+  ["collect", () => ({ running: "Đang thu thập dữ liệu", done: "Thu thập dữ liệu đã xong", error: "Thu thập dữ liệu đã dừng vì lỗi" })],
+]);
+
+/** What the run strip says; null when idle or the command is unknown. */
+export function runStrip({ status, command, ticker, report }: RunStatus): Strip | null {
+  const words = RUNS.get(command ?? "");
+  if (!words || status === "idle") return null;
+  const state = status === "started" ? "running" : status;
+  const href = state === "done" && report ? `#/control?report=${encodeURIComponent(report)}` : TASKS;
+  return { state, text: words(ticker)[state], href };
+}

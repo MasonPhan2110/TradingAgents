@@ -1,0 +1,76 @@
+/* TradingAgents: design token. Font: Source Sans 3 (OFL), tự lưu, dùng 400 và 600. */
+:root, [data-theme="toi"] {
+  color-scheme: dark;
+  --nen: #15181B;
+  --mat: #1C2024;
+  --mat2: #272C32;
+  --vien: #30363C;
+  --vien2: #68737E;
+  --chu: #E9EBED;
+  --chu2: #B4BBC2;
+  --chu3: #9DA6AF;
+  --tang: #4CC38A;
+  --giam: #FF7587;
+  --tc: #E8D05A;
+  --nhan: #8FB3FF;
+  --nhan-nen: #2A3A5C;
+  --cb: #FF9F47;
+  --cb-nen: #33271B;
+  --tren-cb: #1D1206;
+  --san: #1D2227;
+  --tuong: #23292F;
+  --ban: #4A4038;
+  --ban2: #372F29;
+  --ao: #7C8996;
+  --ao2: #A3937F;
+  --toc: #2B2522;
+  --ghe: #39424B;
+}
+[data-theme="sang"] {
+  color-scheme: light;
+  --nen: #F5F6F7;
+  --mat: #FFFFFF;
+  --mat2: #E5E8EB;
+  --vien: #D6DBDF;
+  --vien2: #7F8992;
+  --chu: #15181B;
+  --chu2: #465058;
+  --chu3: #566069;
+  --tang: #0B7547;
+  --giam: #C01F3D;
+  --tc: #756000;
+  --nhan: #2354C4;
+  --nhan-nen: #D3DFFB;
+  --cb: #A34700;
+  --cb-nen: #FFECD8;
+  --tren-cb: #FFFFFF;
+  --san: #ECEEF0;
+  --tuong: #DFE3E7;
+  --ban: #C8B9A6;
+  --ban2: #AE9D88;
+  --ao: #75838F;
+  --ao2: #A08C74;
+  --toc: #3A302A;
+  --ghe: #B4BDC5;
+}
+:root {
+  /* cỡ chữ */
+  --co-1: 12px;
+  --co-2: 13px;
+  --co-3: 15px;
+  --co-4: 17px;
+  --co-5: 22px;
+  --co-h1-dt: 25px;
+  --co-6: 28px;
+  --co-7: 32px;
+  /* khoảng cách */
+  --kc-1: 4px;
+  --kc-2: 8px;
+  --kc-3: 12px;
+  --kc-4: 16px;
+  --kc-5: 24px;
+  --kc-6: 32px;
+  /* bo góc */
+  --bo-1: 2px;
+  --bo-2: 4px;
+}

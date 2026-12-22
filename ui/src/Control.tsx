@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { marked } from "marked";
 import {
-  getJSON, getRun, getRunLog, getReports, getReportContent, getReportTree, getReportFile, getReportFull,
+  getRun, getRunLog, getReports, getReportContent, getReportTree, getReportFile, getReportFull,
   postRun, postResearch, postLogin, getLoginReady,
   type Status as StatusData, type RunStatus, type RunLog, type Report, type TreeNode,
 } from "./api";
 import { CONTROL_SECTIONS, highlight, useHashParams } from "./hashParams";
+import { useStatus } from "./status";
+import { minutesText } from "./statusText";
+import { StatusBarView } from "./StatusBar";
+import TopbarInfo from "./TopbarInfo";
 
-const REFRESH_MS = 30_000;
 const RUN_POLL_MS = 2_000;
 const LOG_POLL_MS = 1_000;
 const CONFIRM_COMMANDS = new Set(["morning", "evening", "research"]);
@@ -71,6 +74,13 @@ export function ControlView({ status, run = IDLE_RUN, log, reports, hasApiKey, r
   linkKey?: string;
 }) {
   const busy = run.status === "running" || run.status === "started";
+  const { tcbs } = status;
+  const runningOut = !tcbs.expired && tcbs.signed_in && tcbs.seconds_left !== null && tcbs.seconds_left < 3600;
+  const loginProblem = tcbs.expired ? "Đăng nhập TCBS đã hết hạn"
+    : !tcbs.signed_in ? "Chưa đăng nhập TCBS"
+    : runningOut ? `Đăng nhập TCBS còn ${minutesText(Math.floor(tcbs.seconds_left! / 60))}`
+    : !tcbs.expires_at ? "Phiên TCBS có vấn đề — đăng nhập lại"
+    : null;
   const logRef = useRef<HTMLDivElement>(null);
   const [ticker, setTicker] = useState("");
   const [otp, setOtp] = useState("");
@@ -121,9 +131,10 @@ export function ControlView({ status, run = IDLE_RUN, log, reports, hasApiKey, r
 
   return (
     <div ref={rootRef}>
-      {(status.tcbs.expired || !status.tcbs.signed_in || (status.tcbs.signed_in && !status.tcbs.expires_at)) && (
-        <div className="control-login banner bad" role="alert" data-section="login" aria-labelledby="control-login-msg">
-          <span id="control-login-msg">⚠ {status.tcbs.expired ? "Đăng nhập TCBS đã hết hạn" : status.tcbs.signed_in ? "Phiên TCBS có vấn đề — đăng nhập lại" : "Chưa đăng nhập TCBS"}</span>
+      {loginProblem && (
+        // a countdown in an alert would interrupt a screen reader every minute
+        <div className="control-login banner bad" role={runningOut ? "status" : "alert"} data-section="login" aria-labelledby="control-login-msg">
+          <span id="control-login-msg">⚠ {loginProblem}</span>
           {hasApiKey ? (
             <div className="control-login-form">
               <span className="muted">Smart OTP:</span>
@@ -206,7 +217,7 @@ export function ControlView({ status, run = IDLE_RUN, log, reports, hasApiKey, r
 }
 
 export default function Control() {
-  const [status, setStatus] = useState<StatusData | null>(null);
+  const { status, lost, refresh } = useStatus();
   const [run, setRun] = useState<RunStatus>(IDLE_RUN);
   const [log, setLog] = useState<RunLog>({ lines: [], total: 0 });
   const [reports, setReports] = useState<Report[]>([]);
@@ -230,15 +241,6 @@ export default function Control() {
   useEffect(() => {
     if (reveal && ready) revealSelectedReport();
   }, [reveal, ready]);
-
-  useEffect(() => {
-    let alive = true;
-    const load = () => getJSON<StatusData>("/api/status").then((d) => { if (alive) { setStatus(d); setError(null); } })
-      .catch((e: Error) => { if (alive) setError(e.message); });
-    load();
-    const id = setInterval(() => { if (document.visibilityState === "visible") load(); }, REFRESH_MS);
-    return () => { alive = false; clearInterval(id); };
-  }, []);
 
   useEffect(() => {
     getLoginReady().then((r) => setHasApiKey(r.has_api_key)).catch(() => {});
@@ -284,6 +286,7 @@ export default function Control() {
 
   useEffect(() => {
     if (run.status === "running" || run.status === "started") watchedRun.current = true;
+    else if (watchedRun.current && run.status !== "idle") refresh();
     if (run.status === "done" && run.report) {
       // a run that had already finished when the screen opened must not replace the linked report
       if (watchedRun.current || !openedByLink.current) setSelected(run.report);
@@ -311,23 +314,26 @@ export default function Control() {
   }, [selected, reports]);
 
   const onRun = (cmd: string) => {
+    setError(null);
     setLog({ lines: [], total: 0 });
     postRun(cmd)
-      .then((r) => setRun({ ...r, status: "running", command: cmd, started_at: r.started_at }))
+      .then((r) => { setRun({ ...r, status: "running", command: cmd, started_at: r.started_at }); refresh(); })
       .catch((e: Error) => setError(e.message));
   };
 
   const onResearch = (t: string) => {
+    setError(null);
     setLog({ lines: [], total: 0 });
     postResearch(t)
-      .then((r) => setRun({ ...r, status: "running", command: "research", started_at: r.started_at }))
+      .then((r) => { setRun({ ...r, status: "running", command: "research", started_at: r.started_at }); refresh(); })
       .catch((e: Error) => setError(e.message));
   };
 
   const onLogin = (otp: string) => {
+    setError(null);
     postLogin(otp)
       .then(() => {
-        getJSON<StatusData>("/api/status").then(setStatus).catch(() => {});
+        refresh();
         setHasApiKey(true);
       })
       .catch((e: Error) => setError(e.message));
@@ -343,7 +349,7 @@ export default function Control() {
     getReportFull(selected).then((r) => setContent(r.content)).catch(() => {});
   };
 
-  if (!status) return <p>{error ? `Không đọc được dữ liệu: ${error}` : "Đang tải…"}</p>;
+  if (!status) return <p>{lost ? "Không đọc được dữ liệu." : "Đang tải…"}</p>;
   return (
     <>
       {error && <div className="banner" role="status">{error}</div>}
@@ -354,6 +360,9 @@ export default function Control() {
         onSelectReport={setSelected} onSelectFile={onSelectFile} onViewFull={onViewFull} onFilter={setFilter} filter={filter} selected={selected}
         targetSection={params.get("section") ?? undefined} linkKey={query}
       />
+      <StatusBarView status={status} />
+      {status.scan.error && <p className="down" style={{ overflowWrap: "anywhere" }}>Lỗi quét: {status.scan.error}</p>}
+      <div className="statusbar"><TopbarInfo /></div>
     </>
   );
 }

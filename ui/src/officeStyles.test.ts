@@ -164,7 +164,7 @@ test("deep link target: pulse once, stand still under reduced motion (t39 AC-31)
   expect(body(base, ".dashboard-table tr.deep-target")).toMatch(/outline-offset:\s*-2px/);
   expect(body(base, row)).toMatch(/animation:\s*deep-row 2s/);
   for (const s of ["[data-section]", "tr[data-symbol]"]) {
-    expect(body(base, s)).toMatch(/scroll-margin-top:\s*64px/);
+    expect(body(base, s)).toMatch(/scroll-margin-top:\s*var\(--sp-4\)/);
     expect(body(base, `${s}:focus:not(.deep-target)`)).toMatch(/outline:\s*none/);
   }
   const still = media("(prefers-reduced-motion: reduce)").join("\n");
@@ -172,7 +172,7 @@ test("deep link target: pulse once, stand still under reduced motion (t39 AC-31)
     expect(body(still, s)).toMatch(/animation:\s*none/);
     expect(body(still, s)).toMatch(/transition:\s*none/);
   }
-  expect(body(still, row)).toMatch(/background:\s*var\(--accent-bg\)/);
+  expect(body(still, row)).toMatch(/background:\s*var\(--panel-2\)/);
   // the static outline stays
   expect(body(still, ".deep-target")).not.toMatch(/outline/);
 });

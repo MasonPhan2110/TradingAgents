@@ -40,9 +40,24 @@ test("renders chart with symbol name", async () => {
   expect(await screen.findByText(/TCB/)).toBeDefined();
 });
 
-test("shows back button to overview", async () => {
+test("an unknown listing says which ones can be viewed", async () => {
+  const { getChart } = await import("./api");
+  (getChart as any).mockRejectedValue(new Error("/api/chart/XYZ?tf=day: 404"));
+  render(<Chart symbol="XYZ" />);
+  expect(await screen.findByText("Chưa có dữ liệu cho mã XYZ. Chỉ xem được mã trong kế hoạch hoặc đang giữ.")).toBeInTheDocument();
+  expect(screen.queryByText(/Lỗi tải biểu đồ/)).toBeNull();
+});
+
+test("another failure keeps the error text", async () => {
+  const { getChart } = await import("./api");
+  (getChart as any).mockRejectedValue(new Error("/api/chart/TCB?tf=day: 500"));
   render(<Chart symbol="TCB" />);
-  const back = await screen.findByText(/Tổng quan/);
+  expect(await screen.findByText("Lỗi tải biểu đồ: /api/chart/TCB?tf=day: 500")).toBeInTheDocument();
+});
+
+test("shows back button to Hôm nay", async () => {
+  render(<Chart symbol="TCB" />);
+  const back = await screen.findByText("← Hôm nay");
   expect(back.closest("a")?.getAttribute("href")).toBe("#/");
 });
 

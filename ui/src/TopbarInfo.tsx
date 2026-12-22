@@ -1,10 +1,10 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { fetchOffice, type OfficeData } from "./api";
 
 const REFRESH_MS = 60_000;
 
-/** The top bar's LLM and host labels from `/api/office`, around whatever sits between them. */
-export default function TopbarInfo({ children }: { children?: ReactNode }) {
+/** The LLM and host labels from `/api/office`. */
+export default function TopbarInfo() {
   const [office, setOffice] = useState<OfficeData | null>(null);
 
   useEffect(() => {
@@ -22,7 +22,6 @@ export default function TopbarInfo({ children }: { children?: ReactNode }) {
   return (
     <>
       <span className="pill" title={title} aria-label={title}>LLM: {llm?.provider ?? "—"}</span>
-      {children}
       {office?.host && <span className="muted host">{office.host}</span>}
     </>
   );

@@ -149,12 +149,14 @@ export default function Chart({ symbol }: { symbol: string }) {
   return (
     <div>
       <div className="row" style={{ display: "flex", gap: 12, alignItems: "center", marginBottom: 8 }}>
-        <a href="#/">← Tổng quan</a>
+        <a href="#/">← Hôm nay</a>
         <h2 style={{ margin: 0 }}>{symbol}</h2>
         <button type="button" disabled={tf === "day"} onClick={() => setTf("day")}>Ngày</button>
         <button type="button" disabled={tf === "1m"} onClick={() => setTf("1m")}>1 phút</button>
       </div>
-      {error && <div className="panel">Lỗi tải biểu đồ: {error}</div>}
+      {error && <div className="panel">{error.endsWith(": 404")
+        ? `Chưa có dữ liệu cho mã ${symbol}. Chỉ xem được mã trong kế hoạch hoặc đang giữ.`
+        : `Lỗi tải biểu đồ: ${error}`}</div>}
       {!data && !error && <div className="panel">Đang tải…</div>}
       {empty && <div className="panel">Chưa có dữ liệu giá.</div>}
       {data && !empty && <div ref={box} style={{ height: 420, width: "100%" }} />}

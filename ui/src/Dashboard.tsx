@@ -1,21 +1,7 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { useOverview, getJSON, type Overview as Data, type Tile, type AccountRow, type Account } from "./api";
+import { useEffect, useState } from "react";
+import { CONNECTION_LOST, useOverview, getJSON, type Overview as Data, type Tile, type AccountRow, type Account } from "./api";
 import { highlight, useHashParams, DASHBOARD_SECTIONS } from "./hashParams";
 import { idx, pct, pctTone, priceLabel, share, signed, tone, vnd, worldChange } from "./format";
-
-function Banners({ data }: { data: Data }) {
-  const { scan, tcbs } = data;
-  const out: ReactNode[] = [];
-  if (scan.red) out.push(<div key="red" className="banner bad" role="alert">Quét lỗi {scan.failures} lần liên tiếp: {scan.error}</div>);
-  if (scan.stale) out.push(<div key="stale" className="banner" role="status">Số liệu cũ: lần quét thành công cuối lúc {scan.last_ok ?? "—"}.</div>);
-  if (scan.book_error) out.push(<div key="book" className="banner" role="status">Không đọc được tài khoản ({scan.book_error}). <a href="#/control">Đăng nhập lại</a></div>);
-  if (tcbs.expired) out.push(<div key="expired" className="banner bad" role="alert">Phiên TCBS đã hết hạn. <a href="#/control">Đăng nhập lại</a></div>);
-  else if (tcbs.signed_in && tcbs.seconds_left != null && tcbs.seconds_left < 3600) {
-    out.push(<div key="tcbs" className="banner" role="status">Đăng nhập TCBS còn {Math.floor(tcbs.seconds_left / 60)} phút.</div>);
-  }
-  if (scan.no_session) out.push(<div key="holiday" className="banner" role="status">Hôm nay không có phiên.</div>);
-  return <>{out}</>;
-}
 
 function targetLabel(t: Tile): string {
   const parts: string[] = [];
@@ -31,30 +17,32 @@ function targetLabel(t: Tile): string {
 function HoldingsTable({ tiles, rows, day }: { tiles: Tile[]; rows: AccountRow[]; day: string }) {
   const rowMap = new Map(rows.map((r) => [r.symbol, r]));
   return (
-    <table className="dashboard-table" data-section="holdings" aria-label="Danh mục">
-      <thead>
-        <tr>
-          <th>Mã</th><th>Giá</th><th>Hôm nay</th><th>Lãi/lỗ</th><th>%</th><th>Tỷ trọng</th><th className="target-col">Mục tiêu hôm nay</th>
-        </tr>
-      </thead>
-      <tbody>
-        {tiles.map((t) => {
-          const r = rowMap.get(t.symbol);
-          const change = t.price != null && t.ref ? t.price / t.ref - 1 : null;
-          return (
-            <tr key={t.symbol} data-symbol={t.symbol} className={t.alert ? "alert" : ""} onClick={() => { window.location.hash = `#/chart/${t.symbol}`; }} style={{ cursor: "pointer" }}>
-              <td><strong>{t.symbol}</strong>{!t.held && <span className="muted"> (KH)</span>}</td>
-              <td>{vnd(t.price)}</td>
-              <td className={pctTone(change)}>{pct(change)}</td>
-              <td className={tone(r?.unrealized)}>{r ? signed(r.unrealized) : "—"}</td>
-              <td className={pctTone(r?.unrealized_pct)}>{r ? pct(r.unrealized_pct) : "—"}</td>
-              <td>{share(t.weight)}</td>
-              <td className="target-col">{targetLabel(t)}</td>
-            </tr>
-          );
-        })}
-      </tbody>
-    </table>
+    <div className="tablewrap" role="region" aria-label="Cuộn bảng danh mục" tabIndex={0}>
+      <table className="dashboard-table" data-section="holdings" aria-label="Danh mục">
+        <thead>
+          <tr>
+            <th>Mã</th><th>Giá</th><th>Hôm nay</th><th>Lãi/lỗ</th><th>%</th><th>Tỷ trọng</th><th className="target-col">Mục tiêu hôm nay</th>
+          </tr>
+        </thead>
+        <tbody>
+          {tiles.map((t) => {
+            const r = rowMap.get(t.symbol);
+            const change = t.price != null && t.ref ? t.price / t.ref - 1 : null;
+            return (
+              <tr key={t.symbol} data-symbol={t.symbol} className={t.alert ? "alert" : ""} onClick={() => { window.location.hash = `#/chart/${t.symbol}`; }} style={{ cursor: "pointer" }}>
+                <td><strong>{t.symbol}</strong>{!t.held && <span className="muted"> (KH)</span>}</td>
+                <td>{vnd(t.price)}</td>
+                <td className={pctTone(change)}>{pct(change)}</td>
+                <td className={tone(r?.unrealized)}>{r ? signed(r.unrealized) : "—"}</td>
+                <td className={pctTone(r?.unrealized_pct)}>{r ? pct(r.unrealized_pct) : "—"}</td>
+                <td>{share(t.weight)}</td>
+                <td className="target-col">{targetLabel(t)}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
@@ -63,7 +51,8 @@ export function DashboardView({ overview, accountRows }: { overview: Data; accou
   const p = overview.plan;
   return (
     <>
-      <Banners data={overview} />
+      {/* the shell reports the other system troubles; only this one is the overview's own */}
+      {overview.scan.book_error && <div className="banner" role="status">Không đọc được tài khoản ({overview.scan.book_error}). <a href="#/control?section=login">Đăng nhập lại</a></div>}
 
       <div className="dashboard-summary">
         {a.source == null ? <div className="panel">{a.message ?? "Chưa có dữ liệu tài khoản."}</div> : <>
@@ -142,5 +131,6 @@ export default function Dashboard() {
   }, [query, ready]);
 
   if (!data) return <p>{error ? `Không đọc được dữ liệu: ${error}` : "Đang tải…"}</p>;
-  return <>{error && <div className="banner" role="status">{error}</div>}<DashboardView overview={data} accountRows={rows} /></>;
+  // a lost connection is the shell banner's to report once there are numbers to show
+  return <>{error && error !== CONNECTION_LOST && <div className="banner" role="status">{error}</div>}<DashboardView overview={data} accountRows={rows} /></>;
 }

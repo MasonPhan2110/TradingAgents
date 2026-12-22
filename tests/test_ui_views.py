@@ -26,6 +26,8 @@ def _records(config):
                 "TCB": {"shares": 433.0, "price": prices["TCB"], "cost": 22_909.0},
                 "HDB": {"shares": 5.0, "price": prices["HDB"], "cost": 21_806.0}}},
             "holdings_review": {"positions": [{"symbol": "TCB", "stop": 20_350.0}]}})
+    for day in ("2026-11-05", "2026-11-06"):
+        daily.update_top(config, "VN30", day, "evening", lambda body, d=day: {**body, "written_at": f"{d}T15:30:00+07:00"})
     daily.write_day(config, "VN30", "2026-11-06", "morning", {
         "world": [{"name": "Bitcoin", "symbol": "BTC-USD", "kind": "price", "close": 75_942.0, "change": -0.0555,
                    "change_5": -0.0193, "change_20": -0.0682, "date": "2026-11-05"}]})
@@ -508,3 +510,89 @@ def test_tiles_no_ranking_gives_null_pick_fields(tmp_path):
     assert tcb["action"] is None
     assert tcb["buy_on"] is None
     assert tcb["entry_zone"] is None
+
+
+def _at(hour, minute=0, day=9):
+    return datetime(2026, 11, day, hour, minute, tzinfo=rank.HANOI)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(("now", "phase"), [
+    (_at(8, 59), "before"), (_at(9), "open"), (_at(14, 59), "open"), (_at(15), "after"),
+    (_at(10, day=8), "none"),          # a Sunday
+])
+def test_status_says_the_phase_of_the_day(config, now, phase):
+    s = views.status(config, None, now)
+    assert s["phase"] == phase and s["day"] == now.date().isoformat()
+
+
+@pytest.mark.unit
+def test_status_price_follows_the_day(config):
+    assert views.status(config, None, _at(8, 30))["price"] is None
+    _records(config)
+    assert views.status(config, None, _at(8, 30))["price"] == {"kind": "close", "at": "2026-11-06"}
+    _live(config)
+    assert views.status(config, None, _at(10))["price"] == {"kind": "live", "at": "09:58"}
+    assert views.status(config, None, _at(15, 20))["price"] == {"kind": "last", "at": "09:58"}
+    _evening(config, DAY, "15:10")
+    assert views.status(config, None, _at(16))["price"] == {"kind": "close", "at": DAY}
+
+
+def _evening(config, day, clock, written=None):
+    """An evening record filed under ``day`` and written at ``clock`` of ``written`` (that day by default)."""
+    daily.write_day(config, "VN30", day, "evening", {"closes": {"VNINDEX": 1730.0}})
+    daily.update_top(config, "VN30", day, "evening",
+                     lambda body: {**body, "written_at": f"{written or day}T{clock}:00+07:00"})
+
+
+@pytest.mark.unit
+def test_status_an_early_evening_run_is_not_todays_close(config):
+    _records(config)
+    _evening(config, DAY, "09:30")
+    assert views.status(config, None, _at(10))["price"] == {"kind": "close", "at": "2026-11-06"}
+    _live(config)
+    assert views.status(config, None, _at(10))["price"] == {"kind": "live", "at": "09:58"}
+    assert views.status(config, None, _at(16))["price"] == {"kind": "last", "at": "09:58"}
+    assert views.status(config, None, _at(16, day=10))["price"] == {"kind": "close", "at": "2026-11-06"}
+
+
+@pytest.mark.unit
+def test_status_todays_record_is_no_close_before_15h(config):
+    _records(config)
+    _live(config)
+    _evening(config, DAY, "15:10")
+    assert views.status(config, None, _at(10))["price"] == {"kind": "live", "at": "09:58"}
+
+
+@pytest.mark.unit
+def test_status_skips_a_weekend_dated_record(config):
+    _records(config)
+    _evening(config, "2026-11-08", "16:00")     # a Sunday
+    assert views.status(config, None, _at(8, 30))["price"] == {"kind": "close", "at": "2026-11-06"}
+
+
+@pytest.mark.unit
+def test_status_takes_an_unstamped_past_record(config):
+    daily.write_top(config, "VN30", "2026-11-06", "evening", {"closes": {"VNINDEX": 1725.36}})
+    assert views.status(config, None, _at(8, 30))["price"] == {"kind": "close", "at": "2026-11-06"}
+
+
+@pytest.mark.unit
+def test_status_ignores_points_without_prices_and_a_holidays_scan(config):
+    _records(config)
+    daily.write_top(config, "VN30", DAY, "scans", {"last_at": "09:04", "points": [{"at": "09:04", "prices": {}}]})
+    assert views.status(config, None, _at(9, 5))["price"] == {"kind": "close", "at": "2026-11-06"}
+    loop = _live(config)
+    loop.state.no_session = DAY
+    s = views.status(config, loop, _at(10))
+    assert s["phase"] == "none" and s["price"] == {"kind": "close", "at": "2026-11-06"}
+
+
+@pytest.mark.unit
+def test_status_carries_the_kill_switch_and_the_run(config, monkeypatch):
+    run = {"status": "running", "command": "research", "ticker": "HPG"}
+    s = views.status(config, None, _at(10), runner=SimpleNamespace(status=lambda: run))
+    assert s["kill"] is False and s["run"] == run
+    monkeypatch.setattr(views.guard, "killed", lambda _config: True)
+    s = views.status(config, None, _at(10))
+    assert s["kill"] is True and s["run"] is None

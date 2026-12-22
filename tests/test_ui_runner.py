@@ -122,6 +122,23 @@ def test_run_command_error(tmp_path, monkeypatch):
     assert s["status"] == "error" and "boom" in s["error"]
 
 
+def test_status_names_the_ticker(tmp_path, monkeypatch):
+    from tradingagents.ui.runner import CommandRunner
+
+    monkeypatch.setattr("cli.run.run_analysis", lambda **kw: None)
+    monkeypatch.setattr("tradingagents.daily.morning", _fake_morning)
+    monkeypatch.setattr("tradingagents.daily.morning_parts", lambda r: [])
+    monkeypatch.setattr("tradingagents.daily.write_report", lambda *a, **kw: (None, None))
+    runner = CommandRunner()
+    config = {"results_dir": str(tmp_path)}
+    runner.start("research", config, "VN30", ticker="HPG")
+    _wait(runner)
+    assert runner.status()["ticker"] == "HPG"
+    runner.start("morning", config, "VN30")
+    _wait(runner)
+    assert runner.status()["ticker"] is None
+
+
 # -- Task 1 (Project F): log capture and portfolio --
 
 

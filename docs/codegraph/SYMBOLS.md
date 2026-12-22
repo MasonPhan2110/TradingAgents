@@ -1391,7 +1391,7 @@ Every class (with its public methods) and top-level function: `L<line>` and its 
 - L61 `class CommandRunner`
   - L75 `.start(command, config, basket, ticker)`
   - L95 `.status()`
-  - L106 `.log(since)`
+  - L107 `.log(since)`
 
 ## tradingagents/ui/scanloop.py
 
@@ -1426,30 +1426,34 @@ Every class (with its public methods) and top-level function: `L<line>` and its 
 - L227 `def _tcbs(now)`
 - L239 `def overview(config, basket, loop, now, *, account_rows)` The home screen: indices, plan, alerts, the account and a tile per listing, each with its time and kind.
 - L270 `def _last_collect(config)`
-- L286 `def status(config, loop, now)` The status page: the scan loop, the TCBS sign-in, DocGraph and the last collection.
-- L294 `def _candle(points, t)` One candle from ``[time, price]`` points (no volume is known for them).
-- L300 `def chart(config, basket, symbol, loop, now, tf, days)` Everything the chart of one listing draws: daily candles from ``market.db``, today's line (scan points, else…
-- L372 `def _room(room_id, name, href, metrics, note, details)`
-- L379 `def _row(kind, href, **values)` One line of a room's details: its kind first, where it leads last.
-- L384 `def _href(symbol, indices)`
-- L388 `def _symbol_href(symbol, indices)` A detail row's link to one listing's chart: the code upper-case without its exchange suffix, and the dashboar…
-- L395 `def _report_href(name)`
-- L399 `def _report_time(name)` ``HH:MM`` from a report's name; ``None`` when the name has no time.
-- L405 `def _analysis(config, report)` One saved analysis: its lines, and the final rating from its header in lower case.
-- L418 `def _debate_rooms(config, today)` The news and the bull/bear rooms, from the newest analysis of each listing among ``today``'s.
-- L458 `def _listings(width)` How many listings are up and down: the width holds shares of the basket.
-- L465 `def _market_details(o)`
-- L480 `def _strategy_details(o, ranking)`
-- L496 `def _analyst_details(today)`
-- L501 `def _trading_details(o, account_rows)`
-- L509 `def _risk_details(o, killed)`
-- L516 `def _account_details(o, account_rows)`
-- L525 `def _rooms(config, o, today, killed, account_rows, ranking)`
-- L559 `def _agent(agent_id, name, state, detail)`
-- L563 `def _agents(scan, tcbs, docgraph, run)` What each agent is doing (ready, running, blocked or off), with a line saying more.
-- L596 `def _alert_link(a, indices)` Where an alert opens: its listing's chart, or the market room for an index or a code the chart route does not…
-- L605 `def _attention(o, run, killed)` What needs a person: the failures first, then the warnings.
-- L632 `def _report_activity(r)` A report as an activity, timed by its name (``""`` when the name has no time).
-- L640 `def _activity(o, today, run)` The day's alerts, the runner's last run and the day's reports, newest first.
-- L660 `def _board(acc, tiles, rows)` The price board: a row per listing held, with its price against the reference.
-- L672 `def office(config, basket, loop, now, runner)` The office screen: the rooms (each with its detail rows), the agents, what needs attention, what has happened…
+- L286 `def _docgraph(config)`
+- L290 `def _phase(now, no_session)` Where the day is: ``none`` (no session), ``before``, ``open`` or ``after``.
+- L300 `def _is_close(day, record, today, phase)` Whether an evening record holds ``day``'s final close: a run before 15:00 or on a weekend does not.
+- L311 `def _price_stamp(days, day, phase)` Which prices the screens hold and from when; ``at`` is a day for a close, else a scan's time.
+- L324 `def status(config, loop, now, basket, runner)` What the shell and the status page read: the day, its phase and prices, the kill switch, the run, the scan lo…
+- L335 `def _candle(points, t)` One candle from ``[time, price]`` points (no volume is known for them).
+- L341 `def chart(config, basket, symbol, loop, now, tf, days)` Everything the chart of one listing draws: daily candles from ``market.db``, today's line (scan points, else…
+- L413 `def _room(room_id, name, href, metrics, note, details)`
+- L420 `def _row(kind, href, **values)` One line of a room's details: its kind first, where it leads last.
+- L425 `def _href(symbol, indices)`
+- L429 `def _symbol_href(symbol, indices)` A detail row's link to one listing's chart: the code upper-case without its exchange suffix, and the dashboar…
+- L436 `def _report_href(name)`
+- L440 `def _report_time(name)` ``HH:MM`` from a report's name; ``None`` when the name has no time.
+- L446 `def _analysis(config, report)` One saved analysis: its lines, and the final rating from its header in lower case.
+- L459 `def _debate_rooms(config, today)` The news and the bull/bear rooms, from the newest analysis of each listing among ``today``'s.
+- L499 `def _listings(width)` How many listings are up and down: the width holds shares of the basket.
+- L506 `def _market_details(o)`
+- L521 `def _strategy_details(o, ranking)`
+- L537 `def _analyst_details(today)`
+- L542 `def _trading_details(o, account_rows)`
+- L550 `def _risk_details(o, killed)`
+- L557 `def _account_details(o, account_rows)`
+- L566 `def _rooms(config, o, today, killed, account_rows, ranking)`
+- L600 `def _agent(agent_id, name, state, detail)`
+- L604 `def _agents(scan, tcbs, docgraph, run)` What each agent is doing (ready, running, blocked or off), with a line saying more.
+- L637 `def _alert_link(a, indices)` Where an alert opens: its listing's chart, or the market room for an index or a code the chart route does not…
+- L646 `def _attention(o, run, killed)` What needs a person: the failures first, then the warnings.
+- L673 `def _report_activity(r)` A report as an activity, timed by its name (``""`` when the name has no time).
+- L681 `def _activity(o, today, run)` The day's alerts, the runner's last run and the day's reports, newest first.
+- L701 `def _board(acc, tiles, rows)` The price board: a row per listing held, with its price against the reference.
+- L713 `def office(config, basket, loop, now, runner)` The office screen: the rooms (each with its detail rows), the agents, what needs attention, what has happened…

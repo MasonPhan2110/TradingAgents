@@ -124,6 +124,7 @@ export const account: Account = {
 };
 
 export const status: Status = {
+  day: "2026-11-06", phase: "open", price: { kind: "live", at: "13:14" }, kill: false, run: null,
   scan: overview.scan, tcbs: overview.tcbs,
   docgraph: { configured: true, url: "http://127.0.0.1:8088" },
   collect: { day: "2026-11-06", at: "2026-11-06T16:34:18" },

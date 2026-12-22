@@ -36,9 +36,9 @@ export default function ThemeButton() {
   };
 
   return (
-    <button type="button" className="icon-btn" onClick={cycle}
+    <button type="button" className="icon-btn theme-btn" onClick={cycle}
       aria-label={`Giao diện: ${LABELS[theme]}. Bấm để chuyển sang ${LABELS[NEXT[theme]]}`}>
-      ◐<span className="theme-word"> {LABELS[theme]}</span>
+      <span className="theme-prefix">Giao diện: </span>{LABELS[theme]}
     </button>
   );
 }

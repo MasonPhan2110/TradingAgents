@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from urllib.parse import quote
 
@@ -283,12 +283,53 @@ def _last_collect(config: dict) -> dict | None:
     return {"day": row[0], "at": row[1]} if row else None
 
 
-def status(config: dict, loop, now: datetime) -> dict:
-    """The status page: the scan loop, the TCBS sign-in, DocGraph and the last collection."""
-    state = loop.state if loop is not None else None
-    return {"scan": scan_status(loop, now, state), "tcbs": _tcbs(now),
-            "docgraph": {"configured": bool(config.get("docgraph_url")), "url": config.get("docgraph_url")},
-            "collect": _last_collect(config)}
+def _docgraph(config: dict) -> dict:
+    return {"configured": bool(config.get("docgraph_url")), "url": config.get("docgraph_url")}
+
+
+def _phase(now: datetime, no_session: bool) -> str:
+    """Where the day is: ``none`` (no session), ``before``, ``open`` or ``after``."""
+    if no_session or now.weekday() >= 5:
+        return "none"
+    day = now.date().isoformat()
+    if rank.session_closed(day, now):
+        return "after"
+    return "open" if rank.session_open(day, now) else "before"
+
+
+def _is_close(day: str, record: dict, today: str, phase: str) -> bool:
+    """Whether an evening record holds ``day``'s final close: a run before 15:00 or on a weekend does not."""
+    if date.fromisoformat(day).weekday() >= 5 or (day == today and phase != "after"):
+        return False
+    written = record.get("written_at")
+    if not written:
+        return day < today
+    # written_at without an offset is this machine's local time
+    return datetime.fromisoformat(written).astimezone(rank.HANOI) >= datetime.fromisoformat(f"{day}T15:00+07:00")
+
+
+def _price_stamp(days: list[tuple[str, dict]], day: str, phase: str) -> dict | None:
+    """Which prices the screens hold and from when; ``at`` is a day for a close, else a scan's time."""
+    closes = [d for d, record in _evenings(days, day) if _is_close(d, record, day, phase)]
+    if closes and closes[-1] == day:
+        return {"kind": "close", "at": day}
+    if phase != "none":
+        points = (dict(days).get(day, {}).get("scans") or {}).get("points") or []
+        at = next((p["at"] for p in reversed(points) if p.get("prices")), None)
+        if at:
+            return {"kind": "last" if phase == "after" else "live", "at": at}
+    return {"kind": "close", "at": closes[-1]} if closes else None
+
+
+def status(config: dict, loop, now: datetime, basket: str = "VN30", runner=None) -> dict:
+    """What the shell and the status page read: the day, its phase and prices, the kill switch, the run,
+    the scan loop, the TCBS sign-in, DocGraph and the last collection. Files and memory only."""
+    day = now.date().isoformat()
+    scan = scan_status(loop, now)
+    phase = _phase(now, scan.get("no_session", False))
+    return {"day": day, "phase": phase, "price": _price_stamp(_recent(config, basket, day), day, phase),
+            "kill": guard.killed(config), "run": runner.status() if runner is not None else None,
+            "scan": scan, "tcbs": _tcbs(now), "docgraph": _docgraph(config), "collect": _last_collect(config)}
 
 
 def _candle(points: list, t: str) -> dict:
@@ -675,7 +716,7 @@ def office(config: dict, basket: str, loop, now: datetime, runner=None) -> dict:
     saved reports and the runner."""
     rows: dict[str, dict] = {}
     o = overview(config, basket, loop, now, account_rows=rows)
-    docgraph = status(config, None, now)["docgraph"]     # no loop: its state is read once, by the overview
+    docgraph = _docgraph(config)
     today = [r for r in reports.list_reports(config) if r["date"] == o["day"]]
     run = runner.status() if runner is not None else None
     killed = guard.killed(config)

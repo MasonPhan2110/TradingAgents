@@ -2,14 +2,17 @@ import { render, screen, fireEvent, waitFor, act, cleanup, within } from "@testi
 import { beforeEach, afterEach, describe, test, expect, vi } from "vitest";
 import Control from "./Control";
 import * as api from "./api";
+import { StatusProvider } from "./status";
 import type { Status, RunStatus, Report } from "./api";
+
+const app = () => <StatusProvider><Control /></StatusProvider>;
 
 vi.mock("./api", async (orig) => {
   const real = await orig<typeof import("./api")>();
   return {
     ...real,
     getJSON: vi.fn(), getRun: vi.fn(), getRunLog: vi.fn(), getReports: vi.fn(), getReportContent: vi.fn(),
-    getReportTree: vi.fn(), getReportFull: vi.fn(), getReportFile: vi.fn(), getLoginReady: vi.fn(),
+    getReportTree: vi.fn(), getReportFull: vi.fn(), getReportFile: vi.fn(), getLoginReady: vi.fn(), fetchOffice: vi.fn(),
   };
 });
 
@@ -31,13 +34,14 @@ let scroll: ReturnType<typeof vi.fn>;
 function setup(hash: string, status: Status = STATUS, reports: Report[] | Error = REPORTS) {
   window.location.hash = hash;
   m(api.getJSON).mockResolvedValue(status);
+  m(api.fetchOffice).mockReturnValue(new Promise(() => {}));
   m(api.getRun).mockResolvedValue(IDLE_RUN);
   m(api.getRunLog).mockResolvedValue({ lines: [], total: 0 });
   m(api.getLoginReady).mockResolvedValue({ has_api_key: true });
   if (reports instanceof Error) m(api.getReports).mockRejectedValue(reports);
   else m(api.getReports).mockResolvedValue(reports);
   m(api.getReportContent).mockResolvedValue({ content: "# Nội dung" });
-  return render(<Control />);
+  return render(app());
 }
 const marked = () => Array.from(document.querySelectorAll(".deep-target"));
 const chip = (name: string) => within(document.querySelector(".reports-filters") as HTMLElement).getByRole("button", { name });
@@ -142,6 +146,12 @@ describe("control deep links", () => {
     expect(document.getElementById(id)!.textContent).toMatch(/Chưa đăng nhập TCBS/);
   });
 
+  test("AC-16 login highlighted with under an hour left", async () => {
+    setup("#/control?section=login", { ...STATUS, tcbs: { ...STATUS.tcbs, seconds_left: 3540 } });
+    await waitFor(() => expect(marked()).toHaveLength(1));
+    expect(marked()[0]).toHaveTextContent("Đăng nhập TCBS còn 59 phút");
+  });
+
   test("AC-16 login ignored when signed in", async () => {
     setup("#/control?section=login");
     await screen.findByRole("group", { name: "Chạy lệnh" });
@@ -174,12 +184,14 @@ describe("control deep links", () => {
     m(api.getRun).mockResolvedValue(IDLE_RUN);
     m(api.getReports).mockResolvedValue([]);
     m(api.getLoginReady).mockResolvedValue({ has_api_key: true });
-    render(<Control />);
+    render(app());
     expect(screen.getByText("Đang tải…")).toBeInTheDocument();
     expect(scroll).not.toHaveBeenCalled();
     cleanup();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     m(api.getJSON).mockRejectedValue(new Error("boom"));
-    render(<Control />);
+    render(app());
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); }); // the second failure in a row
     await screen.findByText(/Không đọc được dữ liệu/);
     expect(scroll).not.toHaveBeenCalled();
   });

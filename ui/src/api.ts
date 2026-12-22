@@ -43,7 +43,10 @@ export type AccountRow = {
   at_stop: number | null; zone: [number, number] | null; change?: number | null;
 };
 export type Account = AccountSummary & { rows: AccountRow[]; fee_pct?: number; tax_pct?: number; change?: number | null };
+export type Phase = "none" | "before" | "open" | "after";
 export type Status = {
+  // a server older than the page does not send these
+  day?: string; phase?: Phase; price?: { kind: PriceKind; at: string } | null; kill?: boolean; run?: RunStatus | null;
   scan: ScanStatus; tcbs: Tcbs; docgraph: { configured: boolean; url: string | null };
   collect: { day: string; at: string } | null;
 };
@@ -176,6 +179,7 @@ export type RunStatus = {
   finished_at: string | null;
   error: string | null;
   report: string | null;
+  ticker?: string | null;
 };
 
 export function getRun(): Promise<RunStatus> {
@@ -258,6 +262,8 @@ export function getLoginReady(): Promise<{ has_api_key: boolean }> {
   return getJSON("/api/login/tcbs/ready");
 }
 
+export const CONNECTION_LOST = "Mất kết nối, đang kết nối lại…";
+
 /** The overview: a GET on every (re)connect, then whatever the server pushes; the newest answer wins. */
 export function useOverview() {
   const [data, setData] = useState<Overview | null>(null);
@@ -286,7 +292,7 @@ export function useOverview() {
       });
       events.onerror = () => {
         if (!alive) return;
-        setError("Mất kết nối, đang kết nối lại…");
+        setError(CONNECTION_LOST);
         if (events?.readyState === EventSource.CLOSED) {
           events.close();
           retry = window.setTimeout(connect, 5000);

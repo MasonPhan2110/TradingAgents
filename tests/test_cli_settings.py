@@ -377,3 +377,94 @@ def test_set_write_failure_refused(home, monkeypatch, error):
     assert len(result.output.strip().splitlines()) == 2
     assert SECRET not in result.output
     assert audit(home) == []
+
+
+@pytest.mark.parametrize("error,message", [
+    (OSError("disk full"), "Không ghi được kho cài đặt"),
+    (RuntimeError("Kho đang bận."), "Kho đang bận."),
+])
+@pytest.mark.parametrize("command", ["set", "unset"])
+def test_write_failure_shows_the_store_message(home, monkeypatch, command, error, message):
+    ss.set_value("OPENAI_API_KEY", "stored-value-1111", "cli")
+
+    def fail(values):
+        raise error
+
+    monkeypatch.setattr(ss, "_write_store", fail)
+    result = runner.invoke(app, ["settings", command, "OPENAI_API_KEY"], input=f"{SECRET}\n")
+
+    assert result.exit_code == 1
+    assert result.output.strip().splitlines()[-1].startswith(message)
+    assert SECRET not in result.output and "stored-value" not in result.output
+    assert ss._read_store() == {"OPENAI_API_KEY": "stored-value-1111"}
+    assert len(audit(home)) == 1
+
+
+def test_set_has_only_the_name_parameter():
+    command = typer.main.get_command(app).commands["settings"].commands["set"]
+    assert [p.name for p in command.params] == ["name"]
+
+
+def run_in_terminal(tmp_path, keys, *args):
+    """The real app on a pseudo-terminal; types `keys` at the prompt. Returns (exit code, screen)."""
+    import pty
+    import select
+    import time
+
+    env = {
+        "PATH": os.environ["PATH"],
+        "HOME": str(tmp_path / "home"),
+        "TRADINGAGENTS_SETTINGS_DIR": str(tmp_path / "home" / ".tradingagents"),
+        "PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring",
+        "PYTHONPATH": str(Path(__file__).resolve().parent.parent),
+        "PYTHONUTF8": "1",
+    }
+    argv = [sys.executable, "-c", "from cli.main import app; app()", "settings", *args]
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.chdir(tmp_path / "work")
+        os.execve(sys.executable, argv, env)
+    # The whole prompt: import warnings on the same terminal also contain ": ".
+    prompt = f"Giá trị cho {args[-1]}: ".encode()
+    screen, typed, deadline = b"", False, time.monotonic() + 400
+    try:
+        while time.monotonic() < deadline:
+            if select.select([fd], [], [], 0.2)[0]:
+                try:
+                    chunk = os.read(fd, 4096)
+                except OSError:  # the child closed the terminal
+                    break
+                if not chunk:
+                    break
+                screen += chunk
+            # getpass turns echo off before it writes the prompt.
+            if not typed and prompt in screen:
+                os.write(fd, keys)
+                typed = True
+        else:
+            os.kill(pid, 9)
+    finally:
+        os.close(fd)
+        status = os.waitpid(pid, 0)[1]
+    return os.waitstatus_to_exitcode(status), screen.decode("utf-8", "replace")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs a POSIX pseudo-terminal")
+@pytest.mark.parametrize("name", ["OPENAI_API_KEY", "TRADINGAGENTS_OUTPUT_LANGUAGE"])
+def test_set_hides_input_on_a_terminal(home, tmp_path, name):
+    code, screen = run_in_terminal(tmp_path, b"typed-on-a-terminal\r", "set", name)
+    assert code == 0, screen
+    assert f"Đã lưu {name}" in screen
+    assert "typed-on-a-terminal" not in screen
+    assert ss._read_store() == {name: "typed-on-a-terminal"}
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs a POSIX pseudo-terminal")
+@pytest.mark.parametrize("keys", [b"half-typed\x03", b"\x04"], ids=["ctrl-c", "ctrl-d"])
+def test_set_cancelled_on_a_terminal(home, tmp_path, keys):
+    code, screen = run_in_terminal(tmp_path, keys, "set", "OPENAI_API_KEY")
+    assert code == 1, screen
+    # Only what follows the prompt: an import warning before it may hold a traceback of its own.
+    assert "Traceback" not in screen.split("Giá trị cho OPENAI_API_KEY: ")[1]
+    assert "half-typed" not in screen
+    assert not home.exists()

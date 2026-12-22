@@ -12,9 +12,10 @@ afterEach(cleanup);
 const read = (over: Partial<Status> = {}, lost = false): StatusState =>
   ({ status: { ...status, ...over }, lost, lastOk: "10:44", refresh: vi.fn() });
 
-test("nothing to say, nothing drawn", () => {
+test("nothing to say: only the live region, mounted before its first words", () => {
   state = read();
-  expect(render(<SystemBanners />).container).toBeEmptyDOMElement();
+  render(<SystemBanners />);
+  expect(screen.getByRole("status")).toBeEmptyDOMElement();
 });
 
 test("a long banner is clamped to three lines", () => {
@@ -34,7 +35,7 @@ test("the report list fills the box on the control screen", () => {
 test("lost offers a retry, announced politely and without taking the focus", () => {
   state = read({ kill: true }, true);
   render(<SystemBanners />);
-  expect(screen.getAllByRole("status")).toHaveLength(2);
+  expect(screen.getByRole("status").querySelectorAll(".banner-bar")).toHaveLength(2);
   expect(document.body).toHaveFocus();
   expect(screen.queryByRole("link")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Thử lại" }));

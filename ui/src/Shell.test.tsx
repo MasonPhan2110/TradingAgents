@@ -1,7 +1,9 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, test, expect, vi } from "vitest";
 import App from "./App";
-import { office, status } from "./fixtures";
+import { status } from "./fixtures";
+import type { Status } from "./api";
+import { StatusProvider } from "./status";
 import ThemeButton from "./ThemeButton";
 import TopbarInfo from "./TopbarInfo";
 // @ts-ignore: no @types/node in this project; vitest strips CSS imports, so the sheet is read from disk
@@ -10,8 +12,7 @@ import { readFileSync } from "node:fs";
 declare const __dirname: string;
 const css: string = readFileSync(`${__dirname}/styles.css`, "utf8");
 
-vi.mock("./Office", () => ({ default: () => <div>Office screen</div> }));
-vi.mock("./Dashboard", () => ({ default: () => <div>Dashboard screen</div> }));
+vi.mock("./TodayScreen", () => ({ default: () => <div>Today screen</div> }));
 vi.mock("./Control", () => ({ default: () => <div>Control screen</div> }));
 vi.mock("./Replay", () => ({ default: () => <div>Backtest screen</div> }));
 vi.mock("./Account", () => ({ default: () => <div>Account screen</div> }));
@@ -23,7 +24,7 @@ const ok = (body: unknown) =>
 beforeEach(() => {
   window.location.hash = "#/";
   localStorage.clear();
-  vi.stubGlobal("fetch", vi.fn((url: unknown) => ok(url === "/api/status" ? status : office)));
+  vi.stubGlobal("fetch", vi.fn(() => ok(status)));
   vi.stubGlobal("scrollTo", vi.fn());
 });
 afterEach(() => {
@@ -39,14 +40,14 @@ test.each(["", "#/", "#/control", "#/replay", "#/account", "#/chart/TCB"])(
   "menu, search, theme button and status line are on %j", (hash) => {
     window.location.hash = hash;
     render(<App />);
-    expect(within(nav()).getAllByRole("link")).toHaveLength(6);
+    expect(within(nav()).getAllByRole("link")).toHaveLength(5);
     expect(screen.getByRole("button", { name: "Tìm màn, mã" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^Giao diện:/ })).toBeInTheDocument();
     expect(screen.getByRole("main").querySelector(".status-line")).not.toBeNull();
   });
 
 test.each([
-  ["#/status", "Control screen"], ["#/alerts", "Dashboard screen"], ["#/reports", "Control screen"],
+  ["#/status", "Control screen"], ["#/alerts", "Today screen"], ["#/reports", "Control screen"],
 ])("old hash %s ends on the new screen", async (from, text) => {
   window.location.hash = from;
   render(<App />);
@@ -61,47 +62,47 @@ test("the search reaches a code from the app: Ctrl+K, type, Enter", async () => 
   expect(await screen.findByRole("heading", { name: "Chart of TCB" })).toBeInTheDocument();
 });
 
-test("top bar info shows the LLM provider, its models and the host", async () => {
-  render(<TopbarInfo />);
+const topbar = (answer?: Status) => {
+  if (answer) vi.stubGlobal("fetch", vi.fn(() => ok(answer)));
+  return render(<StatusProvider><TopbarInfo /></StatusProvider>);
+};
+
+test("top bar info shows the LLM provider, its models and the host, from the status alone", async () => {
+  topbar();
   const pill = await screen.findByText("LLM: anthropic");
-  expect(pill).toHaveAttribute("title", "Mô hình LLM — sâu: claude-opus-5-5, nhanh: claude-sonnet-5-5");
-  expect(screen.getByText(office.host)).toBeInTheDocument();
-  expect(fetch).toHaveBeenCalledWith("/api/office");
+  const title = "Mô hình LLM — sâu: claude-opus-5-5, nhanh: claude-sonnet-5-5";
+  expect(pill).toHaveAttribute("title", title);
+  expect(pill).toHaveAttribute("aria-label", title);
+  expect(screen.getByText(status.host!)).toBeInTheDocument();
+  expect(vi.mocked(fetch).mock.calls.map((c) => c[0])).toEqual(["/api/status"]);
 });
 
 test("top bar info: a null provider and missing models are dashes", async () => {
-  vi.stubGlobal("fetch", vi.fn(() => ok({ ...office, llm: { provider: null, deep: null, quick: "q" } })));
-  render(<TopbarInfo />);
-  await screen.findByText(office.host);
+  topbar({ ...status, llm: { provider: null, deep: null, quick: "q" } });
+  await screen.findByText(status.host!);
   expect(screen.getByText("LLM: —")).toHaveAttribute("title", "Mô hình LLM — sâu: —, nhanh: q");
 });
 
-test("the LLM label's accessible name is its tooltip", async () => {
-  render(<TopbarInfo />);
-  expect(await screen.findByText("LLM: anthropic")).toHaveAttribute(
-    "aria-label", "Mô hình LLM — sâu: claude-opus-5-5, nhanh: claude-sonnet-5-5");
-});
-
-test("a rejected request shows LLM: —", async () => {
-  vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new Error("offline"))));
-  render(<TopbarInfo />);
+test.each([
+  ["a server older than the page", () => ok({ ...status, llm: undefined, host: undefined })],
+  ["a rejected request", () => Promise.reject(new Error("offline"))],
+])("%s shows LLM: —", async (_, answer) => {
+  vi.stubGlobal("fetch", vi.fn(answer));
+  topbar();
   await act(async () => {});
   expect(screen.getByText("LLM: —")).toHaveAttribute("title", "Chưa đọc được cấu hình LLM");
+  expect(screen.queryByText(status.host!)).toBeNull();
 });
 
-test("top bar info reloads every 60s only while visible, and stops after unmount", async () => {
+test("the label keeps its last value when later reads fail", async () => {
   vi.useFakeTimers();
-  const state = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
-  const { unmount } = render(<TopbarInfo />);
-  const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
-  expect(fetch).toHaveBeenCalledTimes(1);
-  await tick();
-  expect(fetch).toHaveBeenCalledTimes(2);
-  state.mockReturnValue("hidden");
-  await tick();
-  expect(fetch).toHaveBeenCalledTimes(2);
-  unmount();
-  expect(vi.getTimerCount()).toBe(0);
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  vi.stubGlobal("fetch", vi.fn().mockReturnValueOnce(ok(status)).mockRejectedValue(new Error("offline")));
+  topbar();
+  await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+  expect(fetch).toHaveBeenCalledTimes(3);
+  expect(screen.getByText("LLM: anthropic")).toBeInTheDocument();
+  expect(screen.getByText(status.host!)).toBeInTheDocument();
 });
 
 test("blocked storage: the theme still starts dark and cycles", () => {
@@ -152,16 +153,13 @@ describe("styles.css", () => {
     Object.fromEntries([...body.matchAll(/(--[a-z0-9-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]));
 
   const names = ["bg", "panel", "panel-2", "line", "line-strong", "text", "text-2", "muted", "up", "down", "flat",
-    "accent", "info", "accent-bg", "warn", "warn-bg", "bad-bg", "on-warn",
-    "floor", "floor-line", "wall", "room-floor", "desk", "screen", "board-bg"];
+    "accent", "info", "accent-bg", "warn", "warn-bg", "bad-bg", "on-warn"];
   const palette = (values: string) =>
     Object.fromEntries(values.split(" ").map((v, i) => [`--${names[i]}`, `#${v}`]));
   const dark = palette("15181b 1c2024 272c32 30363c 68737e e9ebed b4bbc2 9da6af 4cc38a ff7587 e8d05a " +
-    "8fb3ff 8fb3ff 2a3a5c ff9f47 33271b 33271b 1d1206 " +
-    "15130f 221f19 5b5243 1f1b15 6e5a3c 2c4a68 060606");
+    "8fb3ff 8fb3ff 2a3a5c ff9f47 33271b 33271b 1d1206");
   const light = palette("f5f6f7 ffffff e5e8eb d6dbdf 7f8992 15181b 465058 566069 0b7547 c01f3d 756000 " +
-    "2354c4 2354c4 d3dffb a34700 ffecd8 ffecd8 ffffff " +
-    "e6e1d6 d6cfc0 857a68 faf6ee c4a274 3d5f84 161513");
+    "2354c4 2354c4 d3dffb a34700 ffecd8 ffecd8 ffffff");
 
   test("theme blocks hold the values of the redesign palette", () => {
     expect(vars(block('[data-theme="dark"]'))).toEqual(dark);
@@ -189,12 +187,11 @@ describe("styles.css", () => {
     expect(sheet).not.toMatch(/\.(topbar|scrim|only-narrow|sidebar)\b/);
   });
 
-  test("up to 760px the menu sticks to the bottom under the room panel, with 44px targets", () => {
+  test("up to 760px the menu sticks to the bottom under the skip link, with 44px targets", () => {
     const nav = /\.nav \{([^}]*)\}/.exec(phone())![1];
     expect(nav).toMatch(/position: fixed;[\s\S]*bottom: 0/);
-    expect(Number(/z-index: (\d+)/.exec(nav)![1])).toBeLessThan(40);
+    expect(Number(/z-index: (\d+)/.exec(nav)![1])).toBeLessThan(50);
     expect(phone()).toMatch(/\.nav-item \{[^}]*min-height: 44px/);
-    expect(phone()).toMatch(/\.nav-item\.wide-only \{ display: none/);
     expect(phone()).toMatch(/\.content \{[^}]*calc\(54px \+ env\(safe-area-inset-bottom\)/);
   });
 
@@ -210,7 +207,7 @@ describe("styles.css", () => {
     expect(z(sheet, /\.search-pop/)).toBeGreaterThan(z(phone(), /\.nav/));
   });
 
-  test("the focused skip link is above every shell layer and the room panel", () => {
+  test("the focused skip link is above every shell layer", () => {
     const layers = [...sheet.matchAll(/z-index: (\d+)/g)].map((m) => Number(m[1]));
     const skip = Number(/\.skip-link:focus \{[^}]*z-index: (\d+)/.exec(sheet)![1]);
     expect(layers.filter((n) => n >= skip)).toEqual([skip]);
@@ -235,8 +232,9 @@ describe("styles.css", () => {
   });
 
   test("a deep-linked row is never tinted with --accent-bg behind up/down text", () => {
-    expect(block("@keyframes deep-row")).toContain("var(--panel-2)");
-    expect(sheet).not.toMatch(/tr\.deep-target > td \{[^}]*accent-bg/);
+    // the pulse is an outer shadow, so it never lies under the row's figures
+    expect(block("@keyframes deep-pulse")).not.toContain("inset");
+    expect(sheet).not.toMatch(/\.today-row[^{]*deep-target[^{]*\{[^}]*accent-bg/);
   });
 
   test("1400px content and a visible focus", () => {

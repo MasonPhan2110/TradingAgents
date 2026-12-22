@@ -5,7 +5,7 @@ from datetime import datetime
 import pandas as pd
 import pytest
 
-from tests.test_daily import _closes, _plan
+from tests.test_daily import _closes, _plan, _world
 from tests.test_rank import _book
 from tradingagents import daily, paper, rank, scan, warehouse
 
@@ -104,6 +104,110 @@ def test_a_holding_s_levels_raise_alerts(tmp_path, monkeypatch):
     assert alerts[0].level == "action"                                                   # the urgent first
     _r, late, _p = scan.evaluate(w, held, table, index, {}, levels, LATE, 10_000_000)
     assert ("TCB", "stop", "action") in _kinds(late)                                     # near the closing auction
+
+
+HOLD, ADD, LATER = ({"symbol": "X", "action": a, "buy_on": k} for a, k in (("hold", 0), ("add", 0), ("buy", 2)))
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(("pick", "review", "kw", "expected"), [
+    (None, {"action": "hold"}, {"share": 60.0}, "sell"),                       # held, not in the plan
+    (None, None, {"share": 3.0, "planned": False}, None),                      # no plan: nothing is due
+    (None, {"action": "sell"}, {"share": 3.0, "planned": False}, "sell"),
+    (HOLD, {"action": "sell"}, {"share": 5.0, "target": 5.0}, "sell"),
+    (HOLD, None, {"share": 9.0, "target": 5.0}, "trim"),                       # as rank.rebalance does
+    (HOLD, None, {"share": 1.0, "target": 5.0}, None),                         # a hold buys no more
+    (ADD, None, {"share": 1.0, "target": 5.0}, "buy"),
+    (ADD, None, {"share": 4.6, "target": 5.0}, None),
+    (ADD, None, {"share": 1.0, "target": 5.0, "cash": 12_000, "price": 29_750}, "wait"),
+    (LATER, None, {"held": False, "share": 0.0, "target": 0.0}, "wait"),
+    (LATER, None, {"held": False, "share": 0.0, "target": 6.0, "met": {2}}, "buy"),
+    (LATER, None, {"share": 9.0, "target": 0.0}, "wait"),                      # its tranche has not come: left as it is
+    (ADD, None, {"share": None, "target": None}, None),
+])
+def test_what_is_due_for_a_listing(pick, review, kw, expected):
+    args = {"held": True, "share": None, "target": None, "met": set(), "planned": True, **kw}
+    assert scan.todo(pick, review, **args) == expected
+
+
+@pytest.mark.unit
+def test_the_evening_s_review_is_newer_than_the_morning_s():
+    review = lambda stop: {"holdings_review": {"positions": [{"symbol": "tcb", "stop": stop}]}}  # noqa: E731
+    days = [("2026-12-01", {"morning": review(19_700), "evening": review(20_350)})]
+    assert daily.latest_review(days, "2026-12-01") == ("2026-12-01", {"TCB": {"symbol": "tcb", "stop": 20_350}})
+    assert daily.latest_review(days, "2026-12-01", before_evening=True)[1]["TCB"]["stop"] == 19_700
+    assert daily.latest_review([], "2026-12-01") == (None, {})
+
+
+@pytest.mark.unit
+def test_a_level_comes_from_the_review_then_from_the_plan_near_the_price():
+    pick = {"stop": "1.700 điểm, 20.700"}
+    assert scan.stop_of({"stop": 20_350}, pick, 21_000) == 20_350
+    assert scan.stop_of(None, {"stop": "90.000, 20.700"}, 21_000) == 20_700
+    assert scan.stop_of(None, {"stop": "90.000, 20.700"}, None) == 90_000
+    assert scan.stop_of(None, None, 21_000) is None
+
+
+@pytest.mark.unit
+def test_todo_agrees_with_the_morning_orders(tmp_path, monkeypatch):
+    w, _b = _watch({"results_dir": str(tmp_path)}, monkeypatch)
+    w.picks = [{"symbol": s, "action": a, "buy_on": k, "rank": i} for i, (s, a, k) in enumerate((
+        ("HLD", "hold", 0), ("ADD", "add", 0), ("LOW", "hold", 0),
+        ("MET", "buy", 1), ("MTR", "add", 1),              # tranche 1 has come: a new pick, and one held over its share
+        ("UNM", "buy", 2), ("UNH", "add", 2)), 1)]         # tranche 2 has not: a new pick, and one held
+    w.triggers = [rank.Trigger("1", "+20%", "a", None, hit="2026-11-03"), rank.Trigger("2", "+20%", "b", None),
+                  rank.Trigger("cut", "", "c", None)]
+    w.holdings = {"HLD": 5.0, "ADD": 20.0, "LOW": 30.0, "MET": 10.0, "MTR": 2.0}
+    book = _book(500_000, HLD=300, ADD=10, LOW=10, OUT=100, MTR=100, UNH=50)
+    price = dict.fromkeys(("HLD", "ADD", "LOW", "OUT", "MET", "MTR", "UNM", "UNH"), 1_000).get
+    plan = rank.rebalance(w, book, price)
+    picks = {p["symbol"]: p for p in w.picks}
+    due = {o.symbol: scan.todo(picks.get(o.symbol), None, held=bool(o.held), share=o.held_pct,
+                               target=o.target_pct, met=scan._met(w), planned=True) for o in plan.orders}
+    for o in plan.orders:
+        assert {"sell": "sell", "trim": "sell", "buy": "buy", "wait": "", None: ""}[due[o.symbol]] == o.side, o.symbol
+    assert due == {"HLD": "trim", "ADD": "buy", "LOW": None, "OUT": "sell", "MET": "buy", "MTR": "trim",
+                   "UNM": "wait", "UNH": "wait"}
+
+
+@pytest.mark.unit
+def test_a_hold_over_its_share_is_due(tmp_path, monkeypatch):
+    w, _b = _watch({"results_dir": str(tmp_path)}, monkeypatch)
+    w.picks[0]["action"] = "hold"
+    held = {"HDB": {"shares": 100, "cost": 21_000}}
+    _r, alerts, _p = scan.evaluate(w, held, {"HDB": _q(21_800)}, {}, {}, {}, MORNING, 5_000_000)   # 43.6% held, 30% planned
+    assert ("HDB", "to_sell", "watch") in _kinds(alerts)
+
+
+@pytest.mark.unit
+def test_a_scan_records_what_still_holds(tmp_path, monkeypatch):
+    config = {"results_dir": str(tmp_path)}
+    w, bars = _watch(config, monkeypatch)
+    book = _book(1_000_000, HDB=10)
+    def run(price):
+        scan.run(config, "VN30", book, table=lambda: {"HDB": _q(price)}, index_bars=lambda c, t: bars)
+        return daily.read_day(config, "VN30", "2026-11-04")["scans"]
+
+    assert any(k.startswith("HDB:stop:") for k in run(20_500)["active"])      # under the plan's stop of 20,700
+    run(21_800)                                                               # then back over it
+    body = daily.read_day(config, "VN30", "2026-11-04")["scans"]
+    assert any(a["kind"] == "stop" for a in body["alerts"])
+    assert not any(k.startswith("HDB:stop:") for k in body["active"])
+    assert body["targets"] == w.holdings and body["met"] == [] and body["ranked_on"] == "2026-11-03"
+    [name] = [p.name for p, _ in rank.load_rankings(config, "VN30")]
+    assert body["ranking"] == name
+
+
+@pytest.mark.unit
+def test_the_morning_and_the_evening_name_their_ranking(tmp_path, monkeypatch):
+    config = {"results_dir": str(tmp_path)}
+    _w, bars = _watch(config, monkeypatch, now=EVENING)
+    [name] = [p.name for p, _ in rank.load_rankings(config, "VN30")]
+    args = {"today": "2026-11-04", "index_bars": lambda c, t: bars, "price": {"HDB": 21_800}.get, "holdings": False}
+    daily.morning(config, "VN30", _book(1_000_000), news=False, world_closes=_world, **args)
+    daily.evening(config, "VN30", _book(1_000_000), rows=[{"symbol": "HDB", "above_ma50": 0.1}], **args)
+    body = daily.read_day(config, "VN30", "2026-11-04")
+    assert body["morning"]["ranking"] == body["evening"]["plan"]["ranking"] == name
 
 
 @pytest.mark.unit

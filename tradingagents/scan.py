@@ -138,20 +138,49 @@ def basket_width(table: dict[str, dict]) -> dict:
 
 def latest_levels(config: dict, basket: str, day: str) -> dict[str, dict]:
     """Each holding's stop and take-profit from the latest review in the journal."""
-    for d, body in reversed(daily.journal(config, basket)):
-        if d > day:
-            continue
-        for part in ("morning", "evening"):
-            positions = ((body.get(part) or {}).get("holdings_review") or {}).get("positions")
-            if positions:
-                return {p["symbol"].upper(): p for p in positions}
-    return {}
+    return daily.latest_review(daily.journal(config, basket), day)[1]
 
 
 # --- what it means --------------------------------------------------------------------------------
 
 def _near(levels: list[float], price: float) -> list[float]:
     return [v for v in levels if price / 2 <= v <= price * 2]
+
+
+def stop_of(review: dict | None, pick: dict | None, price: float | None) -> float | None:
+    """The stop in force: the review's, else the plan's first level near the price."""
+    if review and review.get("stop"):
+        return review["stop"]
+    levels = rank.vnd_levels(pick.get("stop")) if pick else []
+    if price:
+        levels = _near(levels, price)
+    return levels[0] if levels else None
+
+
+def _met(w: rank.Watch | None) -> set[int]:
+    return {int(t.label) for t in w.triggers if t.hit and t.label != "cut"} if w else set()
+
+
+def todo(pick: dict | None, review: dict | None, *, held: bool, share: float | None, target: float | None,
+         met: set[int], planned: bool, cash: float | None = None, price: float | None = None) -> str | None:
+    """What is due for a listing: "sell", "trim", "buy", "wait" or nothing, by the rules of
+    ``rank.rebalance``. ``share`` and ``target`` are percent of the capital; ``cash=None`` leaves money out.
+    A holding outside the plan is due even under the threshold, where ``rebalance`` leaves it alone."""
+    if held and ((review or {}).get("action") == "sell" or (planned and pick is None)):
+        return "sell"
+    if pick is None or not planned:
+        return None
+    buying = rank.action(pick) in ("buy", "add")
+    k = rank.buy_on(pick)
+    if k and k not in met:
+        return "wait" if buying else None
+    if share is None or target is None:
+        return None
+    if held and share - target >= rank.MIN_ORDER_PCT:
+        return "trim"
+    if buying and target - share >= rank.MIN_ORDER_PCT:
+        return "wait" if cash is not None and price and cash < price else "buy"
+    return None
 
 
 def evaluate(w: rank.Watch | None, held: dict[str, dict], table: dict[str, dict], indices: dict[str, dict],
@@ -161,7 +190,7 @@ def evaluate(w: rank.Watch | None, held: dict[str, dict], table: dict[str, dict]
     rows: list[dict] = []
     picks = {p["symbol"]: p for p in (w.picks if w else [])}
     late = (now.hour, now.minute) >= LATE
-    met = {int(t.label) for t in w.triggers if t.hit and t.label != "cut"} if w else set()
+    met = _met(w)
     under = []
 
     for symbol in list(held) + [s for s in picks if s not in held]:
@@ -174,7 +203,7 @@ def evaluate(w: rank.Watch | None, held: dict[str, dict], table: dict[str, dict]
         change = price / ref - 1 if ref else None
         review = levels.get(symbol) or {}
         stops = _near(rank.vnd_levels(pick.get("stop")), price) if pick else []
-        stop = review.get("stop") or (stops[0] if stops else None)
+        stop = stop_of(review, pick, price)
         target = review.get("take_profit")
         buying = bool(pick) and rank.action(pick) in ("buy", "add")
         zone = _near(rank.vnd_levels(pick.get("entry_zone")), price)[:2] if buying else []
@@ -184,10 +213,9 @@ def evaluate(w: rank.Watch | None, held: dict[str, dict], table: dict[str, dict]
                      "take_profit": target, "zone": zone, "profit": (price / h["cost"] - 1) if h and h.get("cost") else None})
         if h:
             share = h["shares"] * price / capital * 100 if capital else None
-            due = review.get("action") == "sell" or (
-                w is not None and pick is None) or (
-                bool(pick) and rank.action(pick) == "trim" and share is not None and share > w.holdings.get(symbol, 0) + 0.5)
-            if due:
+            due = todo(pick, review, held=True, share=share, target=w.holdings.get(symbol, 0) if w else None,
+                       met=met, planned=w is not None)
+            if due in ("sell", "trim"):
                 alerts.append(Alert("watch", symbol, "to_sell", "theo kế hoạch cần bán"
                                     + (f" (đang {share:.1f}% vốn, mục tiêu {w.holdings.get(symbol, 0):.1f}%)." if share is not None and w else ".")))
             if stop and price <= stop:
@@ -317,7 +345,9 @@ def _scan(config: dict, basket: str = "VN30", book=None, day: str | None = None,
         kept["points"] = points
         kept["alerts"].sort(key=lambda a: a["at"])
         if result.at >= (kept.get("last_at") or ""):      # a slow scan merging late keeps the newer snapshot
-            kept.update(last_at=result.at, replan=replan, width=width, indices=indices)
+            kept.update(last_at=result.at, replan=replan, width=width, indices=indices,
+                        active=[a.key for a in alerts], targets=w.holdings if w else None,
+                        met=sorted(_met(w)), ranked_on=w.ranked_on if w else None, ranking=w.ranking if w else None)
             if result.review is not None:
                 kept["review"] = {"at": result.at, **result.review.model_dump()}
         return kept

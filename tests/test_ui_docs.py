@@ -1,4 +1,5 @@
-"""HUONG_DAN.md section 3m must describe the office screen (t17: AC-28, AC-36, AC-45)."""
+"""HUONG_DAN.md section 3m must describe the two screens, "Hôm nay" and a listing's detail, and where
+the old addresses lead."""
 
 import re
 from pathlib import Path
@@ -20,27 +21,27 @@ def _missing(text, terms):
 
 
 @pytest.mark.unit
-def test_the_screen_the_agent_states_attention_search_and_theme_are_described(section):
+def test_the_today_screen_is_described(section):
     assert _missing(section, [
-        "Văn phòng AI", "#/office", "Trung tâm điều hành", "Sẵn sàng", "Đang chạy", "Bị chặn", "Tắt",
-        "Cần chú ý", "Đang diễn ra", "Ctrl+K", "⌘K", "Tối → Sáng → Theo hệ thống → Tối", "LLM: <provider>",
-        "GET /api/office", "chỉ đọc",
+        "Hôm nay", "Cần xem bây giờ", "Kế hoạch còn mở", "Việc theo kế hoạch", "Chờ điều kiện", "Chỉ giữ",
+        "Theo dõi", "Không có trong kế hoạch", "Chưa đủ tiền mặt để mua", "KILL đang bật",
+        "Chưa có mức cắt lỗ", "Đăng nhập", "14:15", "14:30", "14:45", "cảnh báo hôm nay", "Tổng kết",
+        "Chạy báo cáo chiều", "Đã chạy thì không hủy được", "Đọc báo cáo", "giá 01/12",
+        "Danh mục và kế hoạch",
     ]) == []
 
 
 @pytest.mark.unit
-def test_the_news_and_debate_rooms_and_the_view_button_are_described(section):
+def test_the_detail_screen_is_described(section):
     assert _missing(section, [
-        "Tin tức", "Bull & Bear", "Mã có tin hôm nay", "Mã có tâm lý hôm nay", "Mã phân tích gần nhất",
-        "Phiên tranh luận", "Nghiêng Bull", "Trung lập", "Nghiêng Bear", "Chưa rõ", "- Rating:",
-        "quyết định cuối", "báo cáo mới nhất", "3D / Phẳng", "1200px",
+        "#/chart/", "Nến ngày", "1 tháng", "3 tháng", "Phiên trước", "Phiên sau", "Dữ liệu đến",
+        "Thu thập dữ liệu", "Các mức giá", "Đang giữ", "Khớp thật", "Giả lập", "Cảnh báo hôm nay",
     ]) == []
 
 
 @pytest.mark.unit
-def test_the_price_boards_source_and_colours_are_described(section):
-    board = section[section.index("**Bảng giá danh mục**"):section.index("**Chế độ xem 3D / Phẳng**")]
-    assert _missing(board, [
-        "đang nắm giữ", "Dashboard", "dòng tài khoản cùng mã", "**xanh**", "**đỏ**", "**vàng**", "**xám**",
-        "tham chiếu", "**!**", "**nháy**", "Chưa nắm giữ mã nào",
+def test_the_shell_and_what_waits_for_part_4_are_described(section):
+    assert _missing(section, [
+        "Ctrl+K", "⌘K", "Tối → Sáng → Theo hệ thống → Tối", "LLM: <provider>", "chỉ đọc",
+        "danh sách agent", "Đang diễn ra", "nghiêng mua/bán",
     ]) == []

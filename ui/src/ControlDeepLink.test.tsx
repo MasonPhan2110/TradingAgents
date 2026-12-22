@@ -12,7 +12,7 @@ vi.mock("./api", async (orig) => {
   return {
     ...real,
     getJSON: vi.fn(), getRun: vi.fn(), getRunLog: vi.fn(), getReports: vi.fn(), getReportContent: vi.fn(),
-    getReportTree: vi.fn(), getReportFull: vi.fn(), getReportFile: vi.fn(), getLoginReady: vi.fn(), fetchOffice: vi.fn(),
+    getReportTree: vi.fn(), getReportFull: vi.fn(), getReportFile: vi.fn(), getLoginReady: vi.fn(),
   };
 });
 
@@ -34,7 +34,6 @@ let scroll: ReturnType<typeof vi.fn>;
 function setup(hash: string, status: Status = STATUS, reports: Report[] | Error = REPORTS) {
   window.location.hash = hash;
   m(api.getJSON).mockResolvedValue(status);
-  m(api.fetchOffice).mockReturnValue(new Promise(() => {}));
   m(api.getRun).mockResolvedValue(IDLE_RUN);
   m(api.getRunLog).mockResolvedValue({ lines: [], total: 0 });
   m(api.getLoginReady).mockResolvedValue({ has_api_key: true });

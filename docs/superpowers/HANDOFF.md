@@ -6,7 +6,7 @@ Cập nhật: 22/12/2026 · Nhánh `vn-market` · **Chưa commit**
 
 Dán câu sau:
 
-> Đọc `docs/superpowers/HANDOFF.md` (mục "Thiết kế lại giao diện"), spec và plan phần 1 trong `docs/superpowers/` cùng `docs/design/`, rồi bắt đầu phần 2 (Hôm nay + Chi tiết một mã) theo quy trình superpowers (brainstorming → spec → writing-plans → subagent-driven-development).
+> Đọc `docs/superpowers/HANDOFF.md` (mục "Thiết kế lại giao diện"), spec và plan phần 1–2 trong `docs/superpowers/` cùng `docs/design/`, rồi bắt đầu phần 3 (Tài khoản) theo quy trình superpowers (brainstorming → spec → writing-plans → subagent-driven-development).
 
 Các skill của superpowers 5.0.7 đã cài và bật, nhưng có thể không hiện trong danh sách skill của phiên. Khi đó, đọc trực tiếp các file sau:
 
@@ -21,8 +21,8 @@ Các skill của superpowers 5.0.7 đã cài và bật, nhưng có thể không 
 | Phần | Nội dung | Trạng thái |
 |---|---|---|
 | 1 | Nền và khung | xong, chưa commit |
-| 2 | Hôm nay + Chi tiết một mã, bỏ Văn phòng AI và Dashboard | tiếp theo |
-| 3 | Tài khoản | chưa làm |
+| 2 | Hôm nay + Chi tiết một mã, bỏ Văn phòng AI và Dashboard | xong, chưa commit |
+| 3 | Tài khoản | tiếp theo |
 | 4 | Tác vụ và hệ thống, gồm API trạng thái từng bước/agent, kết luận Hold, lượt tranh luận | chưa làm |
 | 5 | Báo cáo + Backtest | chưa làm |
 
@@ -32,9 +32,35 @@ Các skill của superpowers 5.0.7 đã cài và bật, nhưng có thể không 
 - **Sự cố 22/12/2026:** test đăng nhập TCBS gọi `_share_to_vnstock` thật, ghi token giả vào keyring của vnstock, rồi `tcbs.token()` chép sang `~/.tradingagents/tcbs-auth.json` và làm mất `api_key`. Đã chặn trong `tests/conftest.py`. Cần đăng nhập lại bằng `tradingagents login tcbs`.
 - **Đã sửa (duyệt 22/12/2026):** `tcbs.token()` giữ `api_key` và các trường khác khi chép token mới hơn từ vnstock.
 - **Để lại cho phần sau:**
-  - Phần 2: một vùng `role="status"` gắn sẵn cho băng báo; dòng đầu màn đọc lại khi có SSE.
   - Phần 4: Control đang mở không thấy lệnh do tab khác chạy; băng "Số liệu đã cũ" hiện nhầm ngay sau khi khởi động lại giữa phiên.
   - Phần 5: bấm lại "Báo cáo" khi địa chỉ không đổi thì không cuộn.
+
+### Phần 2: đã làm, chưa commit
+
+Spec `specs/2026-12-22-ui-redesign-2-today-design.md`, plan `plans/2026-12-22-ui-redesign-2-today.md`, sổ ghi `.superpowers/sdd/2026-12-22-ui-redesign-2-today/progress.md`.
+
+- **File mới:** `ui/src/today.ts` (mọi chữ và quy tắc của hai màn), `TodayScreen.tsx` (không đặt là `Today.tsx`: trùng tên với `today.ts` trên ổ đĩa không phân biệt hoa thường), `TodaySide.tsx`, `AfterSession.tsx`, `Ruler.tsx`, `CopyCommand.tsx`; `Chart.tsx` là màn Chi tiết một mã. Đã bỏ Dashboard, Văn phòng AI, `/api/office`. Địa chỉ cũ chuyển hướng bằng `redirectOf` trong `nav.ts`; `TopbarInfo` đọc `llm` và `host` từ `/api/status`.
+- **Phần sau phải giữ:**
+  - "Mã này có việc gì" và "mức cắt lỗ nào" chỉ có một quy tắc: `scan.todo` và `scan.stop_of` (lần xem lại từ `daily.latest_review`). Máy quét và `views` cùng gọi; màn mới (Tài khoản) không tự tính lại.
+  - Trang không tự tính số: chữ nằm ở `today.ts`, số lấy từ tile của máy chủ: `todo`, `target`, `review`, `order`, `waiting_for`, `stop`, `session_stop` (câu "đóng cửa dưới cắt lỗ"), `plan_stop` (câu "đừng mua theo"), `take_profit`, `shares`, `available`, `settling`, `value`, `unrealized`, `unrealized_pct`, `day`, `at_stop`. API chỉ thêm trường; trang phải chịu được máy chủ cũ.
+  - Mua khi giá ở hoặc dưới `plan_stop` được gửi là `todo: "wait"`, `waiting_for: {"kind": "stop"}`, nên không tính là việc.
+  - Câu về phiên ATC theo đồng hồ (14:15, 14:30, 14:45).
+  - **Một bản xếp hạng nhận diện bằng tên file** (`Watch.ranking`), ghi vào nhật ký ở `scans.ranking`, `evening.plan.ranking`, `morning.ranking`. Số nào tính từ kế hoạch (mục tiêu, đợt đã đạt, tỷ trọng, tín hiệu xếp hạng lại, lệnh sáng) chỉ dùng khi `views._same_ranking` đúng. Bản ghi cũ không có tên thì so theo ngày, và chỉ khi ngày đó có đúng một bản xếp hạng.
+  - **`/api/events` gửi lại số khi `views.signature` đổi**: `loop.version`, ngày, phiên, giờ sửa mới nhất của nhật ký và xếp hạng của rổ. Màn mới không cần tự hỏi lại; dữ liệu nằm ngoài các file đó thì phải thêm vào `signature`.
+- **Còn nhỏ, chưa sửa:**
+  - `todo` bán cả mã ngoài kế hoạch chiếm dưới 0,5% vốn, còn `rank.rebalance` để yên.
+  - Ngưỡng lệch tỷ trọng là từ 0,5 điểm % trở lên (như `rebalance`), spec ghi "quá 0,5".
+  - `chart.kind` và `chart.as_of` có thể ghi hai ngày khác nhau khi chỉ sổ hôm nay có giá (trang không dùng `as_of`); tile dùng điểm quét cuối còn nến dùng bar đã thu thập; độ rộng đọc cả bản `evening` chạy sớm (có ghi ngày); mã chưa nắm giữ lấy giá đóng cửa từ `market.db` nên có thể mới hơn ngày ở dòng đầu màn (đều ghi ngày).
+  - Mỗi lần dựng `overview` đọc cả nhật ký; vài trăm ngày thì nên có cache. Một lần quét đẩy 2–3 bản `overview`.
+  - Máy chủ khởi động lại sau 15:00 của ngày lễ giữa tuần thì ghi "sau phiên" và mời chạy báo cáo chiều (`_phase`): sửa ở phần 4.
+  - Phiên sau ngày lễ không hiện phần trăm trên biểu đồ (chưa biết ngày lễ); build còn cảnh báo chunk trên 500 kB.
+  - CSS cũ của các màn đã bỏ từ trước (`.alerts-screen`, `.run-panel`…) vẫn còn trong `styles.css`.
+
+### Việc còn lại
+
+- **Phần 3, Tài khoản:** màn `#/account` theo `docs/design/`, dùng cùng quy tắc cắt lỗ và việc của mã ở trên.
+- **Phần 4, Tác vụ và hệ thống:** API trạng thái từng bước/agent, kết luận Hold, lượt tranh luận. Trả lại ba thứ đã mất tạm cùng Văn phòng AI: danh sách agent, dải "Đang diễn ra", số mã nghiêng mua/bán theo phân tích hôm nay (`views._debate_rooms` cũ đọc từ `final_reports`; lấy lại từ lịch sử git).
+- **Phần 5, Báo cáo + Backtest.**
 
 ## Quy ước đã chốt (giữ nguyên cho các dự án con sau)
 

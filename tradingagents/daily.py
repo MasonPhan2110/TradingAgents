@@ -106,6 +106,21 @@ def journal(config: dict, basket: str) -> list[tuple[str, dict]]:
     return [(p.stem, read_day(config, basket, p.stem)) for p in sorted(rank.journal_dir(config, basket).glob("*.json"))]
 
 
+def latest_review(days: list[tuple[str, dict]], day: str, before_evening: bool = False) -> tuple[str | None, dict[str, dict]]:
+    """The date and positions, by symbol, of the latest holdings review up to ``day``; within a day
+    the evening's is the newer. ``before_evening`` leaves out ``day``'s own evening."""
+    for d, body in reversed(days):
+        if d > day:
+            continue
+        for part in ("evening", "morning"):
+            if before_evening and d == day and part == "evening":
+                continue
+            positions = ((body.get(part) or {}).get("holdings_review") or {}).get("positions")
+            if positions:
+                return d, {p["symbol"].upper(): p for p in positions}
+    return None, {}
+
+
 # --- the account against the plan ---------------------------------------------------------------
 
 def account(plan: rank.Rebalance, book=None) -> dict:
@@ -380,7 +395,7 @@ def evening(config: dict, basket: str = "VN30", book=None, today: str | None = N
             logger.warning("The day's executions could not be read: %s", exc)
             result.executions = ex.kept(read_day(config, basket, today))
     if w is not None:
-        record["plan"] = {"ranked_on": w.ranked_on, "exposure_pct": w.exposure_pct,
+        record["plan"] = {"ranked_on": w.ranked_on, "ranking": w.ranking, "exposure_pct": w.exposure_pct,
                           "triggers": {t.label: t.hit for t in w.triggers}, "holdings": w.holdings}
         if book is not None:
             result.plan = rank.rebalance(w, book, price)
@@ -696,7 +711,7 @@ def morning(config: dict, basket: str = "VN30", book=None, today: str | None = N
     result = Morning(basket.upper(), today, w, yesterday=last)
     say("đọc thị trường thế giới…")
     result.world = global_markets.snapshot(today, world_closes)
-    record: dict = {"world": result.world}
+    record: dict = {"world": result.world, "ranking": w.ranking if w else None}
     if news:
         result.commentary = headlines((commentary or _commentary)(_since(today), today))
         record["commentary"] = result.commentary

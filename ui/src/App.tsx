@@ -1,11 +1,9 @@
-import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import Account from "./Account";
 import Chart from "./Chart";
 import Control from "./Control";
-import Dashboard from "./Dashboard";
 import ErrorBoundary from "./ErrorBoundary";
-import { activeHref, NAV } from "./nav";
-import Office from "./Office";
+import { activeHref, NAV, redirectOf } from "./nav";
 import PageSearch from "./PageSearch";
 import Replay from "./Replay";
 import RunStrip from "./RunStrip";
@@ -13,12 +11,7 @@ import { StatusProvider } from "./status";
 import StatusLine from "./StatusLine";
 import SystemBanners from "./SystemBanners";
 import ThemeButton from "./ThemeButton";
-
-const REDIRECTS: Record<string, string> = {
-  "#/status": "#/control",
-  "#/alerts": "#/",
-  "#/reports": "#/control?section=reports",
-};
+import Today from "./TodayScreen";
 
 function useHash() {
   const [hash, setHash] = useState(window.location.hash);
@@ -41,25 +34,30 @@ export default function App() {
 function Screens() {
   const raw = useHash();
   const chartMatch = raw.match(/^#\/chart\/([A-Z0-9]+)$/);
+  // where a chart's back button leads: the last of these two screens that was open
+  const back = useRef({ href: "#/", label: "Hôm nay" });
 
-  const redirect = REDIRECTS[raw.split("?")[0]];
+  const redirect = redirectOf(raw);
   if (redirect) {
-    window.location.hash = redirect;
+    // replace, so Back does not land on the old address and bounce forward again
+    window.location.replace(redirect);
     return null;
   }
 
   const current = activeHref(raw);
   const route = chartMatch ? raw : current.split("?")[0];
+  if (!chartMatch && (route === "#/" || route === "#/account"))
+    back.current = NAV.find((i) => i.href === route)!;
   return (
     <Shell current={current} route={route}>
-      <ErrorBoundary key={route} fallback={<div className="panel">Có lỗi khi hiển thị trang này. Tải lại trang (F5); nếu vẫn lỗi, xem console.</div>}>
+      {/* one chart screen for every listing, so its code strip keeps the focus */}
+      <ErrorBoundary key={chartMatch ? "chart" : route} resetKey={route} fallback={<div className="panel">Có lỗi khi hiển thị trang này. Tải lại trang (F5); nếu vẫn lỗi, xem console.</div>}>
         {chartMatch
-          ? <Chart symbol={chartMatch[1]} />
-          : route === "#/office" ? <Office />
+          ? <Chart symbol={chartMatch[1]} back={back.current} />
           : route === "#/account" ? <Account />
           : route === "#/control" ? <Control />
           : route === "#/replay" ? <Replay />
-          : <Dashboard />}
+          : <Today />}
       </ErrorBoundary>
     </Shell>
   );
@@ -82,12 +80,12 @@ function Shell({ current, route, children }: { current: string; route: string; c
           <PageSearch />
           <nav className="nav" aria-label="Các màn">
             {NAV.map((i) => (
-              <a key={i.href} href={i.href} className={i.short ? "nav-item" : "nav-item wide-only"} aria-label={i.label}
+              <a key={i.href} href={i.href} className="nav-item" aria-label={i.label}
                 aria-current={current === i.href ? "page" : undefined}
                 // an address that names a part of its screen scrolls there itself
                 onClick={() => { if (!i.href.includes("?")) window.scrollTo(0, 0); }}>
                 <span className="nav-long">{i.label}</span>
-                {i.short && <span className="nav-short">{i.short}</span>}
+                <span className="nav-short">{i.short}</span>
               </a>
             ))}
           </nav>

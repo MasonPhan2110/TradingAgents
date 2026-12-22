@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 
 export const CONTROL_SECTIONS = ["run", "login", "reports"] as const;
-export const DASHBOARD_SECTIONS = ["holdings", "alerts", "market"] as const;
+export const DASHBOARD_SECTIONS = ["holdings", "alerts", "market", "plan"] as const;
 
 const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
 const HIGHLIGHT_CLASS = "deep-target";

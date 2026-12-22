@@ -2,9 +2,11 @@
 
 import asyncio
 import inspect
+import json
 import socket
 import threading
 import webbrowser
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -16,6 +18,8 @@ from fastapi.routing import APIRoute  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from cli import main as cli  # noqa: E402
+from tests.test_ui_views import AFTER, _chart_records  # noqa: E402
+from tradingagents.dataflows.vendors import tcbs  # noqa: E402
 from tradingagents.ui import app as ui_app  # noqa: E402
 
 
@@ -33,6 +37,37 @@ def test_every_route_only_reads(client):
     assert {"/api/overview", "/api/account", "/api/account/whatif", "/api/status",
             "/api/events", "/api/chart/{symbol}", "/api/replay", "/api/run"} <= view_routes
     assert client.post("/api/overview").status_code == 405
+
+
+@pytest.mark.unit
+def test_the_office_route_is_gone(client):
+    assert client.get("/api/office").status_code == 404
+
+
+def _tree(root):
+    return {str(p.relative_to(root)): p.read_bytes() if p.is_file() else None for p in root.rglob("*")}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("records", [True, False])
+def test_reading_the_screens_writes_nothing_and_asks_tcbs_for_nothing(tmp_path, monkeypatch, records):
+    config = {"results_dir": str(tmp_path / "results"), "market_db_path": str(tmp_path / "market.db")}
+    if records:
+        _chart_records(config)
+    asked = []
+    for name in ("book", "portfolio", "list_symbols", "all_matches"):
+        monkeypatch.setattr(tcbs, name, lambda *a, _name=name, **k: asked.append(_name))
+    app = ui_app.create_app(config, "VN30", loop=None, now=lambda: AFTER, dist=tmp_path / "no-build")
+    client = TestClient(app, base_url="http://127.0.0.1")
+    before = _tree(tmp_path)
+
+    assert client.get("/api/overview").status_code == 200
+    assert client.get("/api/status").status_code == 200
+    assert client.get("/api/chart/TCB").status_code == (200 if records else 404)
+
+    assert _tree(tmp_path) == before
+    assert Path(config["results_dir"]).exists() is records
+    assert asked == []
 
 
 @pytest.mark.unit
@@ -274,7 +309,62 @@ def test_events_build_adds_a_chart_only_with_a_symbol(chart_client, monkeypatch)
     chart_client.get("/api/events?symbol=XYZ")
     plain, with_symbol, unknown = (b() for b in builds)
     assert "_chart" not in plain and "_chart" not in unknown
-    assert with_symbol["_chart"]["symbol"] == "TCB"
+    assert with_symbol["_chart"]["symbol"] == "TCB" and with_symbol["_chart"]["tile"]["symbol"] == "TCB"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("replay", [None, SimpleNamespace(version=0, snapshot=lambda: {"status": "idle"})])
+def test_an_open_tab_leaves_the_session_and_gets_the_close_without_a_scan(tmp_path, monkeypatch, replay):
+    from tests.test_ui_views import DAY, _at, _live, _planned, _records
+    from tradingagents import daily
+
+    config = {"results_dir": str(tmp_path), "market_db_path": str(tmp_path / "market.db")}
+    _records(config)
+    loop = _live(config)
+    loop.version = 7
+    clock = {"now": _at(14, 58)}
+    name = "sse_stream" if replay is None else "_sse_with_replay"
+    stream, asked, builds = getattr(ui_app, name), {}, []
+
+    def capture(version, build, disconnected, **kw):
+        asked.update(version=version, build=lambda: builds.append(1) or build())
+        return stream(version, build, lambda: asyncio.sleep(0, True), poll_s=0)
+
+    monkeypatch.setattr(ui_app, name, capture)
+    app = ui_app.create_app(config, "VN30", loop=loop, now=lambda: clock["now"], dist=tmp_path / "no", replay=replay)
+    TestClient(app, base_url="http://127.0.0.1").get("/api/events?symbol=HDB")
+
+    evening = {"closes": {"VNINDEX": 1730.0}, "account": {"cash": 5.0, "positions": {}}}
+    steps = iter([lambda: None, lambda: clock.update(now=_at(15)), lambda: None, lambda: clock.update(now=_at(15, 20)),
+                  lambda: daily.write_day(config, "VN30", DAY, "evening", evening), lambda: None,
+                  lambda: _planned(config), lambda: None])
+
+    async def disconnected():
+        step = next(steps, None)
+        if step:
+            step()
+        return step is None
+
+    async def collect():
+        return [c async for c in stream(asked["version"], asked["build"], disconnected, poll_s=0)]
+
+    chunks = asyncio.run(collect())
+    sent = [json.loads(c.split("data: ", 1)[1]) for c in chunks if c.startswith("event: overview")]
+    assert [(o["phase"], o["price"], o["plan"]["ranked_on"]) for o in sent] == [
+        ("after", {"kind": "last", "at": "09:58"}, "2026-11-03"), ("after", {"kind": "close", "at": DAY}, "2026-11-03"),
+        ("after", {"kind": "close", "at": DAY}, "2026-11-04")]
+    assert len(builds) == 3 and sum(c.startswith("event: chart") for c in chunks) == 2     # HDB left the last plan
+
+
+@pytest.mark.unit
+def test_the_overview_reads_no_index_bars(chart_client, monkeypatch):
+    from tradingagents import rank
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("the screens read records only")
+
+    monkeypatch.setattr(rank, "_index_bars", refuse)
+    assert chart_client.get("/api/overview").status_code == 200
 
 
 # ---------------------------------------------------------------------------

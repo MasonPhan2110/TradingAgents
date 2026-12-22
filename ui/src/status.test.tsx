@@ -90,6 +90,24 @@ test("an older answer does not overwrite a newer one", async () => {
   expect(state.status?.kill).toBe(true);
 });
 
+test("refresh tells its caller of the first good answer to a request no older than its own", async () => {
+  await open();
+  const done = vi.fn();
+  let release!: (v: unknown) => void;
+  answer = () => new Promise((r) => { release = r; });
+  await act(async () => state.refresh());       // a request already on its way
+  const early = release;
+  answer = down();
+  await act(async () => state.refresh(done));
+  await act(async () => early({ ok: true, json: () => Promise.resolve(status) }));
+  expect(done).not.toHaveBeenCalled();
+  answer = ok();
+  await wait(10_000);
+  expect(done).toHaveBeenCalledTimes(1);
+  await wait(10_000);
+  expect(done).toHaveBeenCalledTimes(1);
+});
+
 test("no timer left after unmount", async () => {
   answer = () => new Promise(() => {});
   const view = await open();

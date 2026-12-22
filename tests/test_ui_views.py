@@ -146,12 +146,39 @@ def test_the_status_reads_the_sign_in_and_the_last_collect(config, monkeypatch):
 
 
 @pytest.mark.unit
-def test_the_tiles_say_close_once_the_evening_is_written(config):
+def test_a_scan_s_price_is_no_close_once_the_evening_is_written(config):
     _records(config)
     _live(config)       # writes today's scans, whose points the tiles then read
     daily.write_day(config, "VN30", DAY, "evening", {"closes": {"VNINDEX": 1730.0}, "account": {"cash": 1.0, "positions": {}}})
     tiles = {t["symbol"]: t for t in views.overview(config, "VN30", None, AFTER)["tiles"]}
-    assert tiles["HDB"]["points"] and tiles["HDB"]["kind"] == "close"
+    assert tiles["HDB"]["points"] and tiles["HDB"]["kind"] == "last"         # a scan price is no close
+
+
+@pytest.mark.unit
+def test_the_evening_s_price_is_the_close_not_the_last_scan_s(config):
+    _records(config)
+    loop = _live(config)        # the last scan: TCB 21,750, HDB 22,450
+    daily.write_day(config, "VN30", DAY, "evening", {"closes": {}, "account": {"cash": 1.0, "positions": {
+        "TCB": {"shares": 433.0, "price": 21_600.0, "cost": 22_909.0}}}})
+    for reading in (None, loop):
+        tcb, hdb = _tile(config, "TCB", reading), _tile(config, "HDB", reading)
+        assert (tcb["price"], tcb["ref"], tcb["kind"], tcb["as_of"]) == (21_600, 21_650, "close", DAY)
+        assert (hdb["price"], hdb["kind"], hdb["as_of"]) == (22_450, "last", f"{DAY} 09:58")
+    for symbol, price in (("TCB", 21_600), ("HDB", 22_450)):
+        data = views.chart(config, "VN30", symbol, None, AFTER)
+        assert data["kind"] == data["tile"]["kind"] and data["today"]["candle"]["c"] == price
+
+
+@pytest.mark.unit
+def test_a_record_s_price_keeps_the_record_s_date(config):
+    _records(config)
+    conn = collect.connect(config)
+    conn.execute("INSERT INTO bars_1m (symbol, ts, day, open, high, low, close, volume) "
+                 "VALUES ('TCB','2026-11-05 09:15','2026-11-05',1,1,1,21000,1)")
+    conn.commit()
+    conn.close()
+    t = _tile(config, "TCB")
+    assert (t["price"], t["kind"], t["as_of"]) == (21_650, "close", "2026-11-06")
 
 
 LATE = datetime(2026, 11, 9, 15, 30, tzinfo=rank.HANOI)
@@ -488,7 +515,7 @@ def test_tiles_carry_pick_action_and_buy_on(tmp_path):
         {"symbol": "TCB", "price": 25000, "ref": 25200, "cost": 24000,
          "weight": 0.3, "stop": 23000, "shares": 400, "available": 400, "settling": 0}
     ]}
-    tiles = views._tiles(config, {}, acc, ranking, "2026-11-12", "live")
+    tiles = views._tiles(config, [], acc, ranking, "2026-11-12", "open")
     tcb = next(t for t in tiles if t["symbol"] == "TCB")
     assert tcb["action"] == "hold"
     assert tcb["buy_on"] == 0
@@ -505,11 +532,373 @@ def test_tiles_no_ranking_gives_null_pick_fields(tmp_path):
         {"symbol": "TCB", "price": 25000, "ref": 25200, "cost": 24000,
          "weight": 0.3, "stop": 23000, "shares": 400, "available": 400, "settling": 0}
     ]}
-    tiles = views._tiles(config, {}, acc, {}, "2026-11-12", "live")
+    tiles = views._tiles(config, [], acc, {}, "2026-11-12", "open")
     tcb = next(t for t in tiles if t["symbol"] == "TCB")
     assert tcb["action"] is None
     assert tcb["buy_on"] is None
     assert tcb["entry_zone"] is None
+
+
+# --- what the two screens read --------------------------------------------------------------------
+
+RANKED = "2026-11-04"
+PLANNED, REPLANNED = f"VN30_{RANKED}_080000.json", f"VN30_{RANKED}_160000.json"
+
+
+def _pick(symbol, action="add", buy_on=0, stop="20.700", weight=100):
+    return {"symbol": symbol, "action": action, "buy_on": buy_on, "stop": stop, "weight_pct": weight, "rank": 1,
+            "entry_zone": "21.600-22.000", "reason": f"vì {symbol}"}
+
+
+def _planned(config, *picks, tranches=(), name=PLANNED):
+    """A later ranking than ``_records``'s, with a stance."""
+    folder = rank.rankings_dir(config)
+    (folder / name).write_text(json.dumps({
+        "as_of": RANKED, "picks": list(picks),
+        "stance": {"stance": "neutral", "exposure_pct": 30.0, "tranches": list(tranches),
+                   "reduce_if": "gãy đáy", "rationale": "-"}}))
+
+
+def _record(config, day, part, **changes):
+    daily.update_top(config, "VN30", day, part, lambda body: {**(body or {}), **changes})
+
+
+def _tile(config, symbol, loop=None, now=AFTER):
+    return next(t for t in views.overview(config, "VN30", loop, now)["tiles"] if t["symbol"] == symbol)
+
+
+@pytest.mark.unit
+def test_a_holding_outside_the_plan_is_due_for_sale(config):
+    _records(config)
+    _planned(config, _pick("HDB", "hold"))
+    _record(config, "2026-11-06", "evening",
+            holdings_review={"positions": [{"symbol": "TCB", "action": "hold", "stop": 20_350.0}]})
+    t = _tile(config, "TCB")
+    assert t["todo"] == "sell" and t["review"] == {"action": "hold", "day": "2026-11-06"}
+    assert t["shares"] == 433 and t["value"] == 433 * 21_650 and t["available"] is None
+    assert t["unrealized"] == pytest.approx((21_650 - 22_909) * 433)
+    assert t["unrealized_pct"] == pytest.approx(21_650 / 22_909 - 1)
+    assert t["day"] == pytest.approx(-300 * 433) and t["at_stop"] == pytest.approx((20_350 - 22_909) * 433)
+
+
+@pytest.mark.unit
+def test_without_a_stance_nothing_is_due(config):
+    _records(config)
+    (rank.rankings_dir(config) / f"VN30_{RANKED}_080000.json").write_text(json.dumps(
+        {"as_of": RANKED, "picks": [_pick("HDB")]}))
+    for symbol in ("TCB", "HDB"):
+        t = _tile(config, symbol)
+        assert t["todo"] is None and t["target"] is None and t["waiting_for"] is None
+
+
+@pytest.mark.unit
+def test_an_unheld_pick_shows_the_plan_s_stop(config):
+    _records(config)
+    t = _tile(config, "GAS")
+    assert t["stop"] == 73_000 and t["session_stop"] == 73_000 and t["shares"] is None and t["value"] is None
+
+
+@pytest.mark.unit
+def test_the_day_s_targets_come_from_the_scan_then_the_evening_then_the_plan(config):
+    _records(config)
+    _planned(config, _pick("HDB"))
+    assert _tile(config, "HDB")["target"] == pytest.approx(0.30)        # rank.allocate
+    plan = {"ranked_on": RANKED, "triggers": {"cut": None}, "holdings": {"HDB": 20.0}}
+    _record(config, "2026-11-06", "evening", plan=plan)
+    assert _tile(config, "HDB")["target"] == pytest.approx(0.20)
+    daily.write_top(config, "VN30", DAY, "scans", {"ranked_on": "2026-11-03", "targets": {"HDB": 10.0}, "met": []})
+    assert _tile(config, "HDB")["target"] == pytest.approx(0.20)        # another ranking's scan
+    daily.write_top(config, "VN30", DAY, "scans", {"ranked_on": RANKED, "targets": {"HDB": 10.0}, "met": []})
+    t = _tile(config, "HDB")
+    assert t["target"] == pytest.approx(0.10) and t["todo"] == "buy"
+
+
+@pytest.mark.unit
+def test_a_met_tranche_of_the_evening_makes_its_pick_due(config):
+    _records(config)
+    _planned(config, _pick("GAS", "buy", buy_on=1), tranches=[{"pct": 20, "trigger": "vượt đỉnh"}])
+    assert _tile(config, "GAS")["todo"] == "wait"
+    _record(config, "2026-11-06", "evening",
+            plan={"ranked_on": RANKED, "triggers": {"1": "2026-11-06", "cut": None}, "holdings": {"GAS": 20.0}})
+    t = _tile(config, "GAS")
+    assert t["todo"] == "buy" and t["waiting_for"] is None
+
+
+@pytest.mark.unit
+def test_a_ranking_that_cannot_be_read_has_no_targets(config):
+    _records(config)
+    _planned(config, {"symbol": "HDB"})
+    t = _tile(config, "HDB")
+    assert t["target"] is None and t["todo"] is None
+
+
+@pytest.mark.unit
+def test_a_buy_without_cash_waits(config):
+    _records(config)
+    _planned(config, _pick("HDB"))
+    _record(config, "2026-11-06", "evening", account={"cash": 12_000.0, "positions": {
+        "HDB": {"shares": 5.0, "price": 29_750.0, "cost": 21_806.0},
+        "TCB": {"shares": 433.0, "price": 21_650.0, "cost": 22_909.0}}})
+    t = _tile(config, "HDB")
+    assert t["todo"] == "wait" and t["waiting_for"] == {"kind": "cash"}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("stop", ["21.650", "22.000"])     # TCB is at 21,650: at the plan's stop, or under it
+def test_a_buy_under_the_plan_s_stop_waits_for_it(config, stop):
+    _records(config)
+    _planned(config, _pick("TCB", stop=stop, weight=100))
+    _record(config, "2026-11-06", "evening",
+            plan={"ranked_on": RANKED, "triggers": {}, "holdings": {"TCB": 100.0}},
+            account={"cash": 5_000_000.0, "positions": {"TCB": {"shares": 100.0, "price": 21_650.0, "cost": 22_909.0},
+                                                        "HDB": {"shares": 500.0, "price": 29_750.0, "cost": 21_806.0}}})
+    _record(config, DAY, "morning", guard=[{"symbol": "TCB", "side": "buy", "shares": 100}], ranking=PLANNED)
+    t = _tile(config, "TCB")
+    assert (t["todo"], t["waiting_for"], t["order"]) == ("wait", {"kind": "stop"}, None)
+
+
+@pytest.mark.unit
+def test_a_waiting_pick_carries_its_breadth_rules(config):
+    _records(config)
+    rule = {"measure": "above_ma50", "direction": "above", "level": 40.0, "sessions": 3}
+    _planned(config, _pick("GAS", "buy", buy_on=1),
+             tranches=[{"pct": 20, "trigger": "độ rộng hồi", "breadth_rules": [rule]}])
+    w = _tile(config, "GAS")["waiting_for"]
+    assert w == {"kind": "tranche", "tranche": 1, "price": None, "breadth": [rule], "text": "độ rộng hồi"}
+
+
+@pytest.mark.unit
+def test_the_order_is_this_morning_s_and_on_the_same_side(config):
+    _records(config)
+    _planned(config, _pick("HDB"))
+    guard = lambda side, shares: [{"symbol": "HDB", "side": side, "shares": shares}]  # noqa: E731
+    _record(config, "2026-11-06", "morning", guard=guard("buy", 10))        # yesterday's
+    assert _tile(config, "HDB")["order"] is None
+    for side, shares, expected in (("sell", 10, None), ("buy", 0, None), ("buy", 10, {"side": "buy", "shares": 10})):
+        _record(config, DAY, "morning", guard=guard(side, shares), ranking=PLANNED)
+        assert _tile(config, "HDB")["order"] == expected
+
+
+# --- one ranking, one plan ------------------------------------------------------------------------
+
+@pytest.mark.unit
+def test_an_order_of_another_ranking_s_morning_is_not_shown(config):
+    _records(config)
+    _planned(config, _pick("HDB"))
+    order = [{"symbol": "HDB", "side": "buy", "shares": 10}]
+    for ranking in ("VN30_2026-11-03_075537.json", None):          # the plan before; a record that names none
+        _record(config, DAY, "morning", guard=order, ranking=ranking)
+        assert _tile(config, "HDB")["order"] is None
+    _record(config, DAY, "morning", guard=order, ranking=PLANNED)
+    assert _tile(config, "HDB")["order"] == {"side": "buy", "shares": 10}
+
+
+@pytest.mark.unit
+def test_two_rankings_of_one_date_do_not_share_their_targets(config):
+    _records(config)
+    _planned(config, _pick("HDB"), name=PLANNED)
+    _planned(config, _pick("HDB"), name=REPLANNED)
+    scans = {"ranked_on": RANKED, "targets": {"HDB": 0.0}, "met": []}
+    evening = {"ranked_on": RANKED, "triggers": {"cut": None}, "holdings": {"HDB": 0.0}}
+    for older in ({"ranking": PLANNED}, {}):                        # the first ranking's; a record from before the name
+        daily.write_top(config, "VN30", DAY, "scans", {**scans, **older})
+        _record(config, "2026-11-06", "evening", plan={**evening, **older})
+        t = _tile(config, "HDB")
+        assert t["target"] == pytest.approx(0.30) and t["todo"] == "buy", older
+    _record(config, "2026-11-06", "evening", plan={**evening, "holdings": {"HDB": 20.0}, "ranking": REPLANNED})
+    assert _tile(config, "HDB")["target"] == pytest.approx(0.20)
+    daily.write_top(config, "VN30", DAY, "scans", {**scans, "targets": {"HDB": 10.0}, "ranking": REPLANNED})
+    assert _tile(config, "HDB")["target"] == pytest.approx(0.10)
+
+
+@pytest.mark.unit
+def test_the_plan_s_figures_are_never_the_old_plan_s(config):
+    _records(config)
+    _planned(config, _pick("HDB"), name=PLANNED)
+    _planned(config, _pick("HDB"), name=REPLANNED)
+    plan = {"ranked_on": RANKED, "exposure_pct": 60.0, "triggers": {"1": "2026-11-06"}, "holdings": {}}
+    daily.write_top(config, "VN30", DAY, "scans", {"ranked_on": RANKED, "ranking": PLANNED, "replan": ["cũ, từ lần quét"]})
+    for older in ({"ranking": PLANNED}, {}):
+        _record(config, "2026-11-06", "evening", plan={**plan, **older}, rerank=["cũ"])
+        o = views.overview(config, "VN30", None, AFTER)
+        assert (o["plan"]["exposure_pct"], o["plan"]["triggers"], o["rerank"]) == (30.0, {}, []), older
+    _record(config, "2026-11-06", "evening", plan={**plan, "ranking": REPLANNED}, rerank=["mới"])
+    o = views.overview(config, "VN30", None, AFTER)
+    assert (o["plan"]["exposure_pct"], o["plan"]["triggers"], o["rerank"]) == (60.0, {"1": "2026-11-06"}, ["mới"])
+
+
+@pytest.mark.unit
+def test_an_early_evening_run_gives_no_re_rank_signal(config):
+    _records(config)
+    _record(config, "2026-11-06", "evening", rerank=["chạy sớm"])
+    assert views.overview(config, "VN30", None, _at(8, 30))["rerank"] == ["chạy sớm"]
+    _record(config, "2026-11-06", "evening", written_at="2026-11-06T14:40:00+07:00")
+    assert views.overview(config, "VN30", None, _at(8, 30))["rerank"] == []
+
+
+# --- a past day's evening written before its close ------------------------------------------------
+
+@pytest.mark.unit
+def test_a_past_day_s_early_evening_keeps_its_holdings_but_is_no_close(config):
+    _records(config)
+    _record(config, "2026-11-06", "evening", written_at="2026-11-06T14:40:00+07:00")
+    o = views.overview(config, "VN30", None, _at(8, 30))
+    assert o["price"] == {"kind": "close", "at": "2026-11-05"}
+    assert (o["account"]["source"], o["account"]["as_of"]) == ("last", "2026-11-06T14:40")
+    assert o["account"]["ref_as_of"] == "2026-11-05"
+    held = {t["symbol"]: t for t in o["tiles"] if t["held"]}
+    assert set(held) == {"TCB", "HDB"} and held["TCB"]["price"] == 21_650
+    assert {(t["kind"], t["as_of"]) for t in held.values()} == {("last", "2026-11-06 14:40")}
+    tile = views.chart(config, "VN30", "TCB", None, _at(8, 30))["tile"]
+    assert (tile["kind"], tile["as_of"]) == ("last", "2026-11-06 14:40")
+
+
+@pytest.mark.unit
+def test_today_s_scan_wins_over_a_past_day_s_early_evening(config):
+    _records(config)
+    _live(config)
+    _record(config, "2026-11-06", "evening", written_at="2026-11-06T14:40:00+07:00")
+    t = _tile(config, "TCB", now=IN_SESSION)                                  # no loop: the account is the record's
+    assert (t["price"], t["kind"], t["as_of"]) == (21_750, "live", f"{DAY} 09:58")
+
+
+@pytest.mark.unit
+def test_an_early_evening_is_no_reference_for_the_next_day_s_result(config):
+    _records(config)
+    _record(config, "2026-11-06", "evening", written_at="2026-11-06T14:40:00+07:00")
+    daily.write_top(config, "VN30", "2026-11-06", "executions", {"trades": [
+        {"symbol": "TCB", "side": "buy", "shares": 33, "price": 21_500, "trade_id": "a"}]})
+    daily.write_day(config, "VN30", DAY, "evening", {"closes": {}, "account": {"cash": 5.0, "positions": {
+        "TCB": {"shares": 433.0, "price": 21_600.0, "cost": 22_909.0}}}})
+    a = views.account(config, "VN30", None, AFTER)
+    [tcb] = a["rows"]
+    assert a["ref_as_of"] == "2026-11-05" and tcb["ref"] == 21_950
+    assert tcb["day"] == pytest.approx((21_600 - 21_950) * 400 + (21_600 - 21_500) * 33)     # what was bought since then
+
+
+@pytest.mark.unit
+def test_the_screens_read_the_review_the_scan_reads(config):
+    from tradingagents import scan
+
+    _records(config)
+    for day in ("2026-11-05", "2026-11-06"):
+        _record(config, day, "evening", holdings_review=None)
+    _record(config, "2026-10-01", "evening", holdings_review={"positions": [{"symbol": "TCB", "action": "hold", "stop": 19_000}]})
+    for n in range(12, 32):                                                   # twenty days without a review
+        daily.write_top(config, "VN30", f"2026-10-{n}", "note", n)
+    stop = scan.latest_levels(config, "VN30", DAY)["TCB"]["stop"]
+    assert stop == 19_000 and _tile(config, "TCB")["stop"] == stop
+    assert views.account(config, "VN30", None, AFTER)["rows"][0]["stop"] == stop
+    assert views.chart(config, "VN30", "TCB", None, AFTER)["levels"]["stop"] == stop
+
+
+@pytest.mark.unit
+def test_an_alert_that_no_longer_holds_is_not_active(config):
+    _records(config)
+    loop = _live(config)
+    active = lambda now: {a["symbol"]: a["active"] for a in views.overview(config, "VN30", loop, now)["alerts"]}  # noqa: E731
+    assert active(IN_SESSION) == {"HDB": True, "TCB": True}                  # a journal without ``active``
+    _record(config, DAY, "scans", active=["HDB:in_zone:info"])
+    assert active(IN_SESSION) == {"HDB": True, "TCB": False}
+    assert [a["active"] for a in views.chart(config, "VN30", "TCB", loop, IN_SESSION)["alerts"]] == [False]
+    assert active(AFTER) == {"HDB": False, "TCB": False}
+
+
+@pytest.mark.unit
+def test_the_overview_dates_the_breadth(config):
+    assert views.overview(config, "VN30", None, AFTER)["breadth_on"] is None
+    _records(config)
+    assert views.overview(config, "VN30", None, AFTER)["breadth_on"] == "2026-11-06"
+
+
+@pytest.mark.unit
+def test_a_tile_keeps_the_plan_s_stop_beside_the_one_in_force(config):
+    _records(config)
+    _planned(config, _pick("TCB"))
+    t = _tile(config, "TCB")
+    assert (t["stop"], t["plan_stop"]) == (20_350, 20_700)
+    assert _tile(config, "HDB")["plan_stop"] is None                        # held, not in the plan
+
+
+@pytest.mark.unit
+def test_the_overview_says_the_phase_the_prices_and_the_fills(config):
+    _records(config)
+    loop = _live(config)
+    daily.write_top(config, "VN30", DAY, "executions", {"trades": [
+        {"symbol": "TCB", "side": "buy", "shares": 100, "price": 21_700, "trade_id": "a"}]})
+    o = views.overview(config, "VN30", loop, IN_SESSION)
+    assert (o["phase"], o["price"], o["fills_today"]) == ("open", {"kind": "live", "at": "09:58"}, 1)
+
+
+@pytest.mark.unit
+def test_an_evening_without_the_account_keeps_the_holdings(config):
+    _records(config)
+    loop = _live(config)
+    _evening(config, DAY, "15:10")
+    a = views.account(config, "VN30", None, AFTER)
+    assert a["source"] == "close" and a["as_of"] == "2026-11-06" and a["ref_as_of"] == "2026-11-05"
+    assert [r["symbol"] for r in a["rows"]] == ["TCB", "HDB"]
+    assert views.overview(config, "VN30", None, AFTER)["price"] == {"kind": "close", "at": DAY}
+    today = views.account(config, "VN30", loop, AFTER)                      # today's book still wins
+    assert today["source"] == "last" and today["as_of"].startswith(DAY)
+
+
+@pytest.mark.unit
+def test_an_early_evening_run_is_no_close(config):
+    _records(config)
+    _live(config)
+    daily.write_day(config, "VN30", DAY, "evening", {"closes": {"VNINDEX": 9.0}, "account": {"cash": 1.0, "positions": {}}})
+    _record(config, DAY, "evening", written_at=f"{DAY}T14:40:00+07:00")
+    o = views.overview(config, "VN30", None, AFTER)
+    assert o["price"] == {"kind": "last", "at": "09:58"} and o["account"]["as_of"] == "2026-11-06"
+    assert o["indices"]["VNINDEX"]["kind"] == "last" and o["indices"]["VNINDEX"]["last"] == 1730.0
+    assert not [t for t in o["tiles"] if t["kind"] == "close" and str(t["as_of"]).startswith(DAY)]
+
+
+@pytest.mark.unit
+def test_a_price_from_today_s_book_is_never_a_close(config):
+    _records(config)
+    loop = _live(config)
+    expected = ("last", 21_750, f"{DAY} 10:00")
+    t = _tile(config, "TCB", loop)                                           # with scan points
+    assert (t["kind"], t["price"], t["as_of"]) == expected
+    data = views.chart(config, "VN30", "TCB", loop, AFTER)
+    assert data["kind"] == data["tile"]["kind"] == "last"
+    daily.write_top(config, "VN30", DAY, "scans", {})                        # and without
+    t = _tile(config, "TCB", loop)
+    assert (t["kind"], t["price"], t["as_of"]) == expected
+
+
+@pytest.mark.unit
+def test_the_close_is_judged_by_the_session_s_stop(config):
+    _records(config)
+    _record(config, DAY, "morning", holdings_review={"positions": [{"symbol": "TCB", "stop": 19_700}]})
+    daily.write_day(config, "VN30", DAY, "evening", {
+        "closes": {}, "holdings_review": {"positions": [{"symbol": "TCB", "stop": 20_900, "take_profit": 25_000}]}})
+    t = _tile(config, "TCB")
+    assert (t["session_stop"], t["stop"], t["take_profit"]) == (19_700, 20_900, 25_000)
+    levels = views.chart(config, "VN30", "TCB", None, AFTER)["levels"]
+    assert (levels["stop"], levels["take_profit"]) == (20_900, 25_000)
+    assert views.account(config, "VN30", None, AFTER)["rows"][0]["stop"] == 20_900
+
+
+@pytest.mark.unit
+def test_the_chart_carries_the_same_tile(config):
+    _chart_records(config)
+    _planned(config, _pick("HDB"))
+    for symbol in ("TCB", "HDB"):
+        tile = _tile(config, symbol)
+        tile.pop("points")
+        data = views.chart(config, "VN30", symbol, None, AFTER)
+        assert data["tile"] == tile and data["day"] == DAY
+        assert data["now"] == views.overview(config, "VN30", None, AFTER)["now"]     # one clock for both screens
+        assert data["plan_reason"] == ("vì HDB" if symbol == "HDB" else None)
+
+
+@pytest.mark.unit
+def test_status_names_the_model_and_the_host(config):
+    s = views.status({**config, "llm_provider": "openai", "deep_think_llm": "d", "quick_think_llm": "q"}, None, AFTER)
+    assert s["llm"] == {"provider": "openai", "deep": "d", "quick": "q"} and s["host"] == views.HOST
 
 
 def _at(hour, minute=0, day=9):

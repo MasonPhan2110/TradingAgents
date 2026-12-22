@@ -5,13 +5,33 @@ export type Index = {
   date?: string; last: number; prev: number | null; change: number | null; kind: PriceKind; as_of: string;
   prev_as_of?: string | null;
 };
-export type Alert = { at: string; level: "action" | "watch" | "info"; symbol: string; kind: string; message: string };
+export type Alert = {
+  at: string; level: "action" | "watch" | "info"; symbol: string; kind: string; message: string;
+  active?: boolean;       // still holds at the latest scan
+};
+export type Todo = "sell" | "trim" | "buy" | "wait";
+export type BreadthRule = { measure: string; direction: "above" | "below"; level: number; sessions?: number };
+export type WaitingFor =
+  | { kind: "cash" }
+  | { kind: "stop" }     // at or under the plan's stop: not to be bought
+  | {
+    kind: "tranche"; tranche: number; text?: string; breadth?: BreadthRule[];
+    price: { index: string; direction: "above" | "below"; level: number; sessions?: number } | null;
+  };
 export type Tile = {
   symbol: string; held: boolean; price: number | null; ref: number | null; points: [string, number][];
   kind: PriceKind; as_of?: string | null; stop: number | null; zone: [number, number] | null; cost: number | null;
   weight: number | null; alert: boolean;
   action: string | null; buy_on: number | null; entry_zone: [number, number] | null;
+  // a server older than the page does not send these
+  todo?: Todo | null; target?: number | null; review?: { action: string; day: string } | null;
+  order?: { side: "buy" | "sell"; shares: number } | null; waiting_for?: WaitingFor | null;
+  session_stop?: number | null; take_profit?: number | null; plan_stop?: number | null;
+  shares?: number | null; available?: number | null; settling?: number | null; value?: number | null;
+  unrealized?: number | null; unrealized_pct?: number | null; day?: number | null; at_stop?: number | null;
 };
+/** A tile without its price line, as the detail screen gets it. */
+export type TileData = Omit<Tile, "points">;
 export type ScanStatus = {
   running: boolean; in_session?: boolean; last_ok?: string | null; last_try?: string | null;
   next_at?: string | null; error?: string | null; failures?: number; red?: boolean; stale?: boolean;
@@ -27,9 +47,10 @@ export type AccountSummary = {
 export type WorldRow = { symbol: string; name: string; kind: "index" | "price" | "yield"; close: number; change: number | null;
   change_5?: number | null; change_20?: number | null; date: string };
 export type Overview = {
-  day: string; now: string; indices: Record<string, Index>;
+  day: string; now: string; phase?: Phase; price?: { kind: PriceKind; at: string } | null; fills_today?: number; indices: Record<string, Index>;
   breadth: { above_ma50?: number | null; above_ma200?: number | null; up_20d?: number | null;
     foreign_net?: number | null; listings?: number; median_rsi?: number | null } | null;
+  breadth_on?: string | null;      // the day of the evening the breadth came from
   width: { up?: number; down?: number; foreign_net?: number | null; listings?: number } | null;
   world: WorldRow[];
   plan: { ranked_on: string | null; stance: string | null; exposure_pct: number | null; target_pct: number | null;
@@ -48,7 +69,7 @@ export type Status = {
   // a server older than the page does not send these
   day?: string; phase?: Phase; price?: { kind: PriceKind; at: string } | null; kill?: boolean; run?: RunStatus | null;
   scan: ScanStatus; tcbs: Tcbs; docgraph: { configured: boolean; url: string | null };
-  collect: { day: string; at: string } | null;
+  collect: { day: string; at: string } | null; llm?: Llm; host?: string;
 };
 export type Candle = { t: string; o: number; h: number; l: number; c: number; v: number };
 export type TradeMarker = { day: string; time: string; side: string; price: number; shares: number; odd?: boolean };
@@ -62,6 +83,7 @@ export type ChartData = {
   paper_trades: TradeMarker[];
   alerts: Alert[];
   held: boolean; as_of: string; kind: PriceKind;
+  day?: string; now?: string; tile?: TileData | null; plan_reason?: string | null;
 };
 
 export async function getJSON<T>(path: string): Promise<T> {
@@ -70,74 +92,7 @@ export async function getJSON<T>(path: string): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-export type RoomId =
-  "market" | "strategy" | "analysts" | "trading" | "risk" | "account" | "news" | "debate";
-export type RoomMetric = { label: string; value: number | string | boolean | null };
-type Zone = [number, number] | null;
-export interface IndexDetail { kind: "index"; code: "VNINDEX" | "VN30"; last: number | null; change: number | null; as_of: string | null; href: string }
-export interface WidthDetail { kind: "width"; up: number | null; down: number | null; listings: number | null; href: string }
-export interface BreadthDetail { kind: "breadth"; above_ma50: number | null; above_ma200: number | null; up_20d: number | null; href: string }
-export interface ForeignDetail { kind: "foreign"; net: number | null; source: "live" | "close" | null; href: string }
-export interface StanceDetail { kind: "stance"; stance: string | null; exposure_pct: number | null; target_pct: number | null; ranked_on: string | null; href: string }
-export interface PickDetail {
-  kind: "pick"; symbol: string; held: boolean; action: string | null; buy_on: number | null; entry_zone: Zone;
-  stop: number | null; href: string;
-}
-export interface RerankDetail { kind: "rerank"; text: string; href: string }
-export interface ReportDetail {
-  kind: "report"; name: string; type: string | null; ticker: string | null; basket: string | null; at: string | null; href: string;
-}
-export interface PositionDetail {
-  kind: "position"; symbol: string; held: boolean; shares: number | null; price: number | null; action: string | null;
-  buy_on: number | null; entry_zone: Zone; buy_today: boolean; href: string;
-}
-export interface KillDetail { kind: "kill"; on: boolean; href: string }
-export interface AlertDetail {
-  kind: "alert"; level: "action" | "watch"; symbol: string | null; alert_kind: string | null; message: string | null;
-  at: string | null; href: string;
-}
-export interface TotalsDetail {
-  kind: "totals"; capital: number | null; cash: number | null; stocks: number | null; unrealized: number | null;
-  day: number | null; source: string | null; as_of: string | null; href: string;
-}
-export interface HoldingDetail {
-  kind: "holding"; symbol: string; shares: number | null; cost: number | null; price: number | null; value: number | null;
-  weight: number | null; unrealized_pct: number | null; href: string;
-}
-export interface AnalysisDetail {
-  kind: "analysis"; ticker: string; symbol: string; at: string | null; report: string;
-  news?: boolean; sentiment?: boolean; bull?: boolean; bear?: boolean; rating: string | null; href: string;
-}
-export type RoomDetail =
-  | IndexDetail | WidthDetail | BreadthDetail | ForeignDetail | StanceDetail | PickDetail | RerankDetail
-  | ReportDetail | PositionDetail | KillDetail | AlertDetail | TotalsDetail | HoldingDetail | AnalysisDetail;
-export type Room = {
-  id: RoomId; name: string; href: string; metrics: RoomMetric[]; note: string | null; details: RoomDetail[];
-};
-export type AgentId = "scan" | "morning" | "evening" | "collect" | "research" | "tcbs" | "docgraph";
-export type AgentState = "ready" | "running" | "blocked" | "off";
-export type OfficeAgent = { id: AgentId; name: string; state: AgentState; detail: string | null };
-export type Tower = {
-  agents_running: number; agents_total: number; attention: number; alerts: number; reports_today: number;
-  run: RunStatus | null;
-};
-export type Attention = { level: "bad" | "warn"; text: string; href: string; title: string };
-export type Activity = { at: string; text: string; href: string | null; title?: string | null };
 export type Llm = { provider: string | null; deep: string | null; quick: string | null };
-export type BoardRow = {
-  symbol: string; shares: number | null; price: number | null; ref: number | null; change: number | null;
-  change_pct: number | null; cost: number | null; unrealized_pct: number | null; alert: boolean;
-};
-export type Board = { as_of: string | null; kind: PriceKind | null; rows: BoardRow[] };
-/** `GET /api/office`: what the "Văn phòng AI" screen and the top bar show. */
-export type OfficeData = {
-  now: string; day: string; tower: Tower; rooms: Room[]; agents: OfficeAgent[]; attention: Attention[];
-  activity: Activity[]; llm: Llm; host: string; board: Board;
-};
-
-export function fetchOffice(): Promise<OfficeData> {
-  return getJSON("/api/office");
-}
 
 export function getChart(symbol: string, tf = "day"): Promise<ChartData> {
   return getJSON(`/api/chart/${symbol}?tf=${tf}`);

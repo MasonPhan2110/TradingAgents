@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, test, expect, vi } from "vitest";
 import Control, { ControlView } from "./Control";
 import type { Status, RunStatus, RunLog, Report, TreeNode } from "./api";
 import { StatusProvider } from "./status";
-import { office } from "./fixtures";
+import { status as server } from "./fixtures";
 
 beforeEach(() => { vi.spyOn(window, "confirm").mockReturnValue(true); });
 
@@ -133,7 +133,6 @@ describe("opening a report from #/control?report=<name>", () => {
 
   const body = (url: string): unknown => {
     if (url === "/api/status") return status;
-    if (url === "/api/office") return office;
     if (url === "/api/run") return runStatus;
     if (url === "/api/reports") return reportList;
     if (url.startsWith("/api/run")) return { lines: [], total: 0 };
@@ -196,11 +195,11 @@ describe("opening a report from #/control?report=<name>", () => {
   const reads = () => urls.filter((u) => u === "/api/status").length;
 
   test("one reader of /api/status; the system state closes the screen", async () => {
-    status = { ...STATUS, scan: { running: true, last_ok: "10:32", error: "E".repeat(600) } };
+    status = { ...STATUS, llm: server.llm, host: server.host, scan: { running: true, last_ok: "10:32", error: "E".repeat(600) } };
     await open("#/control");
     expect(reads()).toBe(1);
-    expect(await screen.findByText(`LLM: ${office.llm!.provider}`)).toBeInTheDocument();
-    expect(screen.getByText(office.host!)).toBeInTheDocument();
+    expect(await screen.findByText(`LLM: ${server.llm!.provider}`)).toBeInTheDocument();
+    expect(screen.getByText(server.host!)).toBeInTheDocument();
     for (const item of [/^TCBS:/, /Quét: mỗi 2 phút/, /DocGraph:/, /Collect:/]) expect(screen.getByText(item)).toBeInTheDocument();
     expect(screen.getByText(`Lỗi quét: ${"E".repeat(600)}`)).toBeInTheDocument();
   });

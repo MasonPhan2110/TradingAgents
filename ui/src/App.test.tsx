@@ -1,18 +1,22 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { useEffect } from "react";
 import { afterEach, beforeEach, test, expect, vi } from "vitest";
 import App from "./App";
-import { office, status } from "./fixtures";
-import { NAV } from "./nav";
+import { status } from "./fixtures";
+import { NAV, redirectOf } from "./nav";
 
-vi.mock("./Office", () => ({ default: () => <div>Office screen</div> }));
-vi.mock("./Dashboard", () => ({ default: () => <div>Dashboard screen</div> }));
+vi.mock("./TodayScreen", () => ({ default: () => <div>Today screen</div> }));
 vi.mock("./Control", () => ({ default: () => <div>Control screen</div> }));
 vi.mock("./Replay", () => ({ default: () => <div>Backtest screen</div> }));
 vi.mock("./Account", () => ({ default: () => <div>Account screen</div> }));
-vi.mock("./Chart", () => ({ default: ({ symbol }: { symbol: string }) => <h1>{symbol}</h1> }));
+const mounted = vi.fn();
+vi.mock("./Chart", () => ({ default: ({ symbol, back }: { symbol: string; back: { href: string; label: string } }) => {
+  useEffect(() => { mounted(); }, []);
+  if (symbol === "BOOM") throw new Error("boom");
+  return <><h1>{symbol}</h1><a href={back.href}>← {back.label}</a></>;
+} }));
 
-const answer = (url: unknown) => Promise.resolve(
-  { ok: true, status: 200, json: () => Promise.resolve(url === "/api/status" ? status : office) } as Response);
+const answer = () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(status) } as Response);
 
 beforeEach(() => {
   window.location.hash = "#/";
@@ -31,22 +35,21 @@ test("menu: the items in order, with a short label for the phone menu", () => {
   expect(NAV.map((i) => [i.href, i.label, i.short])).toEqual([
     ["#/", "Hôm nay", "Hôm nay"], ["#/account", "Tài khoản", "Tài khoản"],
     ["#/control?section=reports", "Báo cáo", "Báo cáo"], ["#/replay", "Backtest", "Backtest"],
-    ["#/control", "Tác vụ và hệ thống", "Tác vụ"], ["#/office", "Văn phòng AI", null]]);
+    ["#/control", "Tác vụ và hệ thống", "Tác vụ"]]);
   render(<App />);
   const links = within(nav()).getAllByRole("link");
   expect(links.map((l) => l.getAttribute("href"))).toEqual(NAV.map((i) => i.href));
   expect(links.map((l) => l.getAttribute("aria-label"))).toEqual(NAV.map((i) => i.label));
   expect(links.map((l) => l.querySelector(".nav-short")?.textContent ?? null)).toEqual(NAV.map((i) => i.short));
-  expect(links.map((l) => l.classList.contains("wide-only"))).toEqual(NAV.map((i) => i.short === null));
 });
 
 const current = () => within(nav()).getAllByRole("link").filter((l) => l.hasAttribute("aria-current"));
 
 test.each([
-  ["", "Dashboard screen", "Hôm nay"], ["#/xyz", "Dashboard screen", "Hôm nay"],
-  ["#/?section=alerts", "Dashboard screen", "Hôm nay"], ["#/?symbol=FPT", "Dashboard screen", "Hôm nay"],
+  ["", "Today screen", "Hôm nay"], ["#/xyz", "Today screen", "Hôm nay"],
+  ["#/?section=alerts", "Today screen", "Hôm nay"], ["#/?symbol=FPT", "Today screen", "Hôm nay"],
   ["#/account", "Account screen", "Tài khoản"],
-  ["#/replay", "Backtest screen", "Backtest"], ["#/office?room=risk", "Office screen", "Văn phòng AI"],
+  ["#/replay", "Backtest screen", "Backtest"],
   ["#/control", "Control screen", "Tác vụ và hệ thống"], ["#/control?section=run", "Control screen", "Tác vụ và hệ thống"],
   ["#/control?section=login", "Control screen", "Tác vụ và hệ thống"],
   ["#/control?section=reports", "Control screen", "Báo cáo"], ["#/control?report=a.md", "Control screen", "Báo cáo"],
@@ -66,18 +69,64 @@ test("the current item follows the hash", () => {
   expect(current().map((l) => l.getAttribute("aria-label"))).toEqual(["Backtest"]);
 });
 
-test.each([["#/status", "#/control"], ["#/alerts", "#/"], ["#/reports", "#/control?section=reports"]])(
-  "old hash %s redirects to %s", (from, to) => {
-    window.location.hash = from;
-    render(<App />);
-    expect(window.location.hash).toBe(to);
-  });
+const REDIRECTED: [string, string][] = [
+  ["#/status", "#/control"], ["#/alerts", "#/"], ["#/reports", "#/control?section=reports"],
+  ["#/office", "#/"], ["#/office?room=market", "#/?section=market"], ["#/office?room=strategy", "#/?section=plan"],
+  ["#/office?room=trading", "#/?section=holdings"], ["#/office?room=risk", "#/?section=alerts"],
+  ["#/office?room=account", "#/account"], ["#/office?room=analysts", "#/control?filter=research"],
+  ["#/office?room=news", "#/control?filter=research"], ["#/office?room=debate", "#/control?filter=research"],
+  ["#/office?room=x", "#/"], ["#/office?room=constructor", "#/"], ["#/office?room=%E0%A4%A", "#/"],
+  ["#/office?room=risk&room=market", "#/?section=alerts"],
+];
+
+test.each(REDIRECTED)("old address %s redirects to %s, and Back does not return to it", (from, to) => {
+  window.location.hash = from;
+  const length = window.history.length;
+  render(<App />);
+  expect(window.location.hash).toBe(to);
+  expect(window.history.length).toBe(length);
+});
+
+test.each(["", "#/", "#/control", "#/chart/TCB", "#/officex", "#/?room=market"])("%j is not redirected", (hash) => {
+  expect(redirectOf(hash)).toBeNull();
+});
 
 test.each(["TCB", "E1VFVN30"])("chart route %s renders Chart under Hôm nay", (code) => {
   window.location.hash = `#/chart/${code}`;
   render(<App />);
   expect(screen.getByRole("heading", { name: code })).toBeInTheDocument();
   expect(current().map((l) => l.getAttribute("aria-label"))).toEqual(["Hôm nay"]);
+});
+
+test("a chart goes back to whichever of Hôm nay and Tài khoản was open last", () => {
+  window.location.hash = "#/chart/TCB";
+  render(<App />);
+  const back = () => screen.getByRole("link", { name: /^← / });
+  expect(back()).toHaveAttribute("href", "#/");
+  go("#/account");
+  go("#/control");
+  go("#/chart/TCB");
+  expect(back()).toHaveTextContent("← Tài khoản");
+  expect(back()).toHaveAttribute("href", "#/account");
+  go("#/?symbol=TCB");
+  go("#/chart/HDB");
+  expect(back()).toHaveTextContent("← Hôm nay");
+});
+
+test("switching the listing keeps the chart screen mounted, and an error clears with the next one", () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  mounted.mockClear();
+  window.location.hash = "#/chart/TCB";
+  render(<App />);
+  go("#/chart/HDB");
+  expect(screen.getByRole("heading", { name: "HDB" })).toBeInTheDocument();
+  expect(mounted).toHaveBeenCalledTimes(1);
+  go("#/chart/BOOM");
+  expect(screen.getByText(/Có lỗi khi hiển thị trang này/)).toBeInTheDocument();
+  go("#/chart/TCB");
+  expect(screen.getByRole("heading", { name: "TCB" })).toBeInTheDocument();
+  vi.restoreAllMocks();
 });
 
 test.each(NAV.map((i) => [i.label, i.href]))("picking %s goes to the top unless %s names a part", (label, href) => {
@@ -95,7 +144,7 @@ test("skip link focuses the content without changing the route", () => {
   expect(window.location.hash).toBe("#/control");
 });
 
-test("the status line opens the content, and nothing reads /api/office", async () => {
+test("the status line opens the content, and only the status is read", async () => {
   render(<App />);
   expect(await screen.findByText(/^Thứ Sáu 06\/11\/2026/)).toBeInTheDocument();
   expect(screen.getByRole("main").firstElementChild).toHaveClass("status-line");

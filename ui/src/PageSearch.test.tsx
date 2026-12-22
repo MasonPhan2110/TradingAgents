@@ -18,9 +18,9 @@ const open = () => fireEvent.click(opener());
 const type = (value: string) => fireEvent.change(box(), { target: { value } });
 const options = () => screen.queryAllByRole("option").map((o) => o.querySelector("span")?.textContent ?? o.textContent);
 const press = (key: string) => fireEvent.keyDown(box(), { key });
-const PAGES = ["Hôm nay", "Tài khoản", "Báo cáo", "Backtest", "Tác vụ và hệ thống", "Văn phòng AI"];
+const PAGES = ["Hôm nay", "Tài khoản", "Báo cáo", "Backtest", "Tác vụ và hệ thống"];
 
-test("the button opens the box, focuses it and lists the six screens", () => {
+test("the button opens the box, focuses it and lists the five screens", () => {
   render(<PageSearch />);
   expect(opener()).toHaveTextContent("Tìm màn, mã");
   gone();
@@ -53,7 +53,7 @@ test("matching ignores case and Vietnamese marks, screens before the code", () =
   expect(suggest("hpg")).toEqual([{ href: "#/chart/HPG", label: "HPG", hint: "Chi tiết mã" }]);
   expect(suggest("bao").map((s) => s.label)).toEqual(["Báo cáo", "BAO"]);
   expect(suggest("TAI").map((s) => s.label)).toEqual(["Tài khoản", "TAI"]);
-  expect(suggest("van phong").map((s) => s.label)).toEqual(["Văn phòng AI"]);
+  expect(suggest("tac vu").map((s) => s.label)).toEqual(["Tác vụ và hệ thống"]);
   expect(suggest("  ").map((s) => s.label)).toEqual(PAGES);
 });
 

@@ -1020,6 +1020,7 @@ class Watch:
     exposure_pct: float          # the plan's exposure today, after the triggers met so far
     picks: list[dict] = field(default_factory=list)
     holdings: dict[str, float] = field(default_factory=dict)   # each pick's share of the capital today
+    ranking: str | None = None   # the ranking's file name: its identity, as one date can have several
 
 
 def journal_dir(config: dict, basket: str) -> Path:
@@ -1060,10 +1061,10 @@ def watch(config: dict, basket: str, today: str | None = None, index_bars: Calla
     triggered, whether the cut has, and the exposure the plan calls for today.
     None when there is no ranking, or the latest was made without a stance."""
     today = today or date.today().isoformat()
-    ranked = [r for _, r in load_rankings(config, basket) if r["as_of"] <= today]
-    if not ranked or not ranked[-1].get("stance"):
+    ranked = [(p, r) for p, r in load_rankings(config, basket) if r["as_of"] <= today]
+    if not ranked or not ranked[-1][1].get("stance"):
         return None                  # an older plan is not today's when the latest ranking had none
-    latest = ranked[-1]
+    path, latest = ranked[-1]
     stance = MarketStance.model_validate(latest["stance"])
     triggers = [Trigger(str(i), f"+{t.pct:g}%", t.trigger, t.rule, breadth_rules=list(t.breadth_rules))
                 for i, t in enumerate(stance.tranches, 1)]
@@ -1102,13 +1103,13 @@ def watch(config: dict, basket: str, today: str | None = None, index_bars: Calla
     if held > exposure and held:   # the cut scales every holding down
         holdings = {k: v * exposure / held for k, v in holdings.items()}
     return Watch(basket.upper(), latest["as_of"], today, stance, triggers, exposure,
-                 sorted(latest["picks"], key=lambda p: p["rank"]), holdings)
+                 sorted(latest["picks"], key=lambda p: p["rank"]), holdings, path.name)
 
 
 # --- the plan against the account -----------------------------------------------------------------
 
 LOT = 100                    # HOSE's board lot; 1-99 shares trade on the odd-lot board
-_MIN_ORDER_PCT = 0.5         # a gap under this share of the capital is left alone
+MIN_ORDER_PCT = 0.5          # a gap under this share of the capital is left alone
 
 _VND = re.compile(r"\d{1,3}(?:[.,]\d{3})+|\d{4,}")
 
@@ -1211,7 +1212,7 @@ def rebalance(w: Watch, book, price: Callable[[str], float | None] | None = None
         gap = (target - held_pct) * capital / 100
         if waiting and qty:
             order.notes.append("held; its tranche has not triggered, so it is left as it is")
-        elif abs(gap) >= capital * _MIN_ORDER_PCT / 100:
+        elif abs(gap) >= capital * MIN_ORDER_PCT / 100:
             n = int(abs(gap) // px)
             if gap < 0:
                 n = min(n, int(qty)) if target else int(qty)      # a full exit sells everything

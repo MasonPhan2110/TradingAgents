@@ -1,5 +1,5 @@
 """The UI's web server: read-only routes over ``views``, a server-sent event stream that carries
-the overview after each scan, and the React build. The CLI binds it to 127.0.0.1; it has no
+the overview after each scan, change of phase and new record, and the React build. The CLI binds it to 127.0.0.1; it has no
 route that writes, and none that places an order (the TCBS login is the one write)."""
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 
 HOST = "127.0.0.1"
 DIST = Path(__file__).resolve().parents[2] / "ui" / "dist"
-POLL_S = 1.0          # how often the stream looks at the loop's version (in this process, no request)
+POLL_S = 1.0          # how often the stream looks at ``views.signature`` (memory and file times, no request)
 KEEPALIVE_S = 15.0
 
 
@@ -55,10 +55,10 @@ def parse_moves(params) -> dict:
     return moves
 
 
-async def sse_stream(version: Callable[[], int], build: Callable[[], dict],
+async def sse_stream(version: Callable[[], object], build: Callable[[], dict],
                      disconnected: Callable[[], Awaitable[bool]], sleep=asyncio.sleep,
                      poll_s: float = POLL_S, keepalive_s: float = KEEPALIVE_S) -> AsyncIterator[str]:
-    """The overview each time the loop's ``version`` moves, and a comment now and then so that
+    """The overview each time ``version`` gives another value, and a comment now and then so that
     nothing between the browser and here closes a quiet connection."""
     seen, quiet = version(), 0.0
     while not await disconnected():
@@ -87,7 +87,7 @@ async def sse_stream(version: Callable[[], int], build: Callable[[], dict],
                 yield ": keepalive\n\n"
 
 
-async def _sse_with_replay(version: Callable[[], int], build: Callable[[], dict],
+async def _sse_with_replay(version: Callable[[], object], build: Callable[[], dict],
                            disconnected: Callable[[], Awaitable[bool]],
                            poll_s: float = POLL_S, keepalive_s: float = KEEPALIVE_S) -> AsyncIterator[str]:
     seen, quiet = version(), 0.0
@@ -178,10 +178,6 @@ def create_app(config: dict, basket: str = "VN30", loop=None, now: Callable = ra
     def overview():
         return views.overview(config, basket, loop, now())
 
-    @app.get("/api/office")
-    def office():
-        return views.office(config, basket, loop, now(), runner)
-
     @app.get("/api/account")
     def account():
         return views.account(config, basket, loop, now())
@@ -205,11 +201,10 @@ def create_app(config: dict, basket: str = "VN30", loop=None, now: Callable = ra
     async def events(request: Request, symbol: str | None = None):
         sym = symbol.upper() if symbol else None
 
-        if replay is not None:
-            def combined_version():
-                v = loop.version if loop is not None else 0
-                return v + replay.version
+        def version():
+            return views.signature(config, basket, loop, now())
 
+        if replay is not None:
             def build_with_replay():
                 payload = views.overview(config, basket, loop, now())
                 if sym:
@@ -221,7 +216,7 @@ def create_app(config: dict, basket: str = "VN30", loop=None, now: Callable = ra
                     payload["_replay"] = snap
                 return payload
 
-            stream = _sse_with_replay(combined_version, build_with_replay, request.is_disconnected)
+            stream = _sse_with_replay(lambda: (replay.version, version()), build_with_replay, request.is_disconnected)
         else:
             def build():
                 payload = views.overview(config, basket, loop, now())
@@ -231,7 +226,7 @@ def create_app(config: dict, basket: str = "VN30", loop=None, now: Callable = ra
                         payload["_chart"] = chart_data
                 return payload
 
-            stream = sse_stream(lambda: loop.version if loop is not None else 0, build, request.is_disconnected)
+            stream = sse_stream(version, build, request.is_disconnected)
         return StreamingResponse(stream, media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 

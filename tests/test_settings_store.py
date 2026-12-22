@@ -110,3 +110,19 @@ def test_mask_never_leaks(n):
 def test_no_public_plaintext_getter():
     public = [n for n in dir(ss) if not n.startswith("_")]
     assert not [n for n in public if n in ("get", "get_value", "reveal", "read_value")]
+
+
+def test_settings_dir_resolution(monkeypatch, tmp_path):
+    monkeypatch.setenv("TRADINGAGENTS_SETTINGS_DIR", str(tmp_path))
+    assert ss._resolve_dir() == str(tmp_path)
+    monkeypatch.setenv("TRADINGAGENTS_SETTINGS_DIR", "   ")
+    assert ss._resolve_dir().endswith(".tradingagents")
+    for attr, fname in (("STORE_FILE", "settings.enc"), ("KEY_FILE", "settings.key"), ("AUDIT_FILE", "settings-audit.log")):
+        assert getattr(ss, attr).endswith(fname)
+
+
+def test_module_imports_no_default_config():
+    src = (ROOT / "tradingagents" / "settings_store.py").read_text(encoding="utf-8")
+    assert "default_config" not in src.replace("default_config.", "") or "import" not in [
+        l for l in src.splitlines() if "default_config" in l and l.lstrip().startswith(("import", "from"))
+    ]

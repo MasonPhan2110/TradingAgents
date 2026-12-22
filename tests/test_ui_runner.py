@@ -221,3 +221,27 @@ def test_runner_no_report_when_none_created(monkeypatch, tmp_path):
     r.start("morning", {"results_dir": str(tmp_path)}, "VN30")
     _wait(r)
     assert r.status()["report"] is None
+
+
+def test_evening_goes_on_without_the_account_when_tcbs_times_out(tmp_path, monkeypatch):
+    from tradingagents.dataflows.errors import VendorUnavailableError
+    from tradingagents.ui.runner import CommandRunner
+
+    got = {}
+
+    def evening(config, basket, book=None, **kw):
+        got["book"] = book
+        return _fake_evening(config, basket, book, **kw)
+
+    def down():
+        raise VendorUnavailableError("TCBS request failed: ReadTimeout")
+
+    monkeypatch.setattr("tradingagents.dataflows.vendors.tcbs.portfolio", down)
+    monkeypatch.setattr("tradingagents.daily.evening", evening)
+    monkeypatch.setattr("tradingagents.daily.evening_parts", lambda r: [])
+    monkeypatch.setattr("tradingagents.daily.write_report", lambda *a, **kw: (None, None))
+    runner = CommandRunner(portfolio="tcbs")
+    runner.start("evening", {"results_dir": str(tmp_path)}, "VN30")
+    _wait(runner)
+    assert runner.status()["status"] == "done" and got["book"] is None
+    assert any("ReadTimeout" in line for line in runner.log()["lines"])

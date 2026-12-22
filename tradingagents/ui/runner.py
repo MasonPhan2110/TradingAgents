@@ -109,10 +109,15 @@ class CommandRunner:
             return {"lines": lines[since:], "total": len(lines)}
 
     def _load_book(self):
-        if self._portfolio == "tcbs":
-            from tradingagents.dataflows.vendors import tcbs
+        """The TCBS account, or None with a warning when it cannot be read (the routine goes on)."""
+        if self._portfolio != "tcbs":
+            return None
+        from tradingagents.dataflows.vendors import tcbs
+        try:
             return tcbs.portfolio()
-        return None
+        except Exception as exc:  # noqa: BLE001 — external calls degrade, they don't abort
+            self._log_lines.append(f"⚠ Không đọc được tài khoản TCBS, chạy tiếp không có tài khoản: {exc}")
+            return None
 
     def _find_report(self, config: dict, start_time: float) -> str | None:
         folder = config.get("final_reports_dir")

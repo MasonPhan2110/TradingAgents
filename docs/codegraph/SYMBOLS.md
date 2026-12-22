@@ -71,14 +71,14 @@ Every class (with its public methods) and top-level function: `L<line>` and its 
 - L1102 `def evening(basket, portfolio, holdings, deep, as_of, open_page, reports)` After the close (before TCBS's overnight processing): the basket screened on the day's closes, its breadth re…
 - L1180 `def research_ingest(inbox, url, reread, only)` Read the brokers' research reports (PDF, markdown or text), from the inbox or by link, into notes the ranking…
 - L1227 `def ui(basket, port, open_page)` The web UI on this machine: the overview, the real account's profit and loss, and the system's state, with a…
-- L1278 `def screen_backtest(basket, start, end, every, top, csv)` Score the basket at each grid date as that day could have, and measure what the top and bottom picks returned…
-- L1329 `def portfolio(ticker)` Show the TCBS account's stock holdings and cash (needs `login tcbs`); pass `--portfolio tcbs` to a run to hav…
-- L1411 `def tickers(basket, plain)` List the Vietnamese tickers in a TCBS basket with today's quote (needs `login tcbs`).
-- L1448 `def docgraph_sync(url, replace)` Index every saved analysis under results_dir into DocGraph, for later runs to recall.
-- L1473 `def _login_tcbs()` Exchange a TCInvest API key and a Smart OTP for the JWT the TCBS vendor sends.
-- L1497 `def _login_claude()` Sign in to Anthropic through the Anthropic CLI (`ant auth login`).
-- L1511 `def login(plan)` Sign in with your ChatGPT Plus or Pro plan (chatgpt), your Anthropic account (claude), or to the TCBS data AP…
-- L1533 `def logout(plan)` Sign out of your ChatGPT plan (revoke this machine's access and forget it), or forget the TCBS token.
+- L1286 `def screen_backtest(basket, start, end, every, top, csv)` Score the basket at each grid date as that day could have, and measure what the top and bottom picks returned…
+- L1337 `def portfolio(ticker)` Show the TCBS account's stock holdings and cash (needs `login tcbs`); pass `--portfolio tcbs` to a run to hav…
+- L1419 `def tickers(basket, plain)` List the Vietnamese tickers in a TCBS basket with today's quote (needs `login tcbs`).
+- L1456 `def docgraph_sync(url, replace)` Index every saved analysis under results_dir into DocGraph, for later runs to recall.
+- L1481 `def _login_tcbs()` Exchange a TCInvest API key and a Smart OTP for the JWT the TCBS vendor sends.
+- L1505 `def _login_claude()` Sign in to Anthropic through the Anthropic CLI (`ant auth login`).
+- L1519 `def login(plan)` Sign in with your ChatGPT Plus or Pro plan (chatgpt), your Anthropic account (claude), or to the TCBS data AP…
+- L1541 `def logout(plan)` Sign out of your ChatGPT plan (revoke this machine's access and forget it), or forget the TCBS token.
 
 ## cli/models.py
 
@@ -212,71 +212,71 @@ Every class (with its public methods) and top-level function: `L<line>` and its 
 
 ## tradingagents/daily.py
 
-- L49 `def _path(config, basket, day)`
-- L53 `def read_day(config, basket, day)`
-- L66 `def _update_day(config, basket, day, change)` Read the day's journal, ``change`` it, write it back whole, one writer at a time.
-- L79 `def write_day(config, basket, day, part, record)` Keep ``record`` as the day's ``part`` (morning or evening), the other part untouched.
-- L91 `def write_top(config, basket, day, key, value)` Keep ``value`` under ``key`` in the day's journal, beside its morning and evening.
-- L96 `def update_top(config, basket, day, key, change)` Replace the day's ``key`` with ``change(its current value or None)``, read and written under the lock, so tha…
-- L103 `def journal(config, basket)` Every recorded day of the basket, oldest first.
-- L110 `def account(plan, book)` The account as the rebalance priced it: capital, cash, each position (with its average cost when ``book`` has…
-- L120 `def drift(plan)` How far the account is from the plan: half the summed gaps, in percentage points of capital (0 when it matche…
-- L126 `def orders(plan)`
-- L131 `def carried_out(morning, positions)` The morning's orders against the evening's positions: each one done, partly done or not done, from the change…
-- L149 `def guard_real(config, basket, plan, day)` The risk guard's decisions on the real account's orders: what the limits would let through.
-- L160 `def decisions_record(decisions)`
-- L165 `def rerank_signals(w, plan, history, sessions)` Why the plan should be ranked again, if it should: its cut has triggered, several picks sit under their stops…
-- L188 `def sessions_since(bars, day)` Trading sessions after ``day`` in an index's bars.
-- L199 `def position_history(config, basket, day, held)` For each listing held, what the journal's evenings before ``day`` recorded of it: the first evening of the cu…
-- L220 `def history_line(h, price)`
-- L233 `def deep_candidates(holdings, review, alerts)` The listings held that deserve a full analysis, each with why: most of the capital in one name, high-severity…
-- L253 `def analysed_on(config, code, day)` The latest full analysis of the listing dated ``day`` in ``final_reports_dir`` (its rating, its decision's su…
-- L272 `def deep_analysis(config, code, day, book, graph)` A full run of the analysis (analysts, debate, trader, risk, portfolio manager) on the listing against the rea…
-- L284 `def _deep(config, holdings, review, alerts, day, book, deep, graph)` The suggestions (listings not yet analysed today) and the analyses: today's earlier ones for the listings tha…
-- L306 `class Evening`
-- L330 `def evening(config, basket, book, today, index_bars, price, rows, holdings, llm, metrics, deep, graph, progress, paper_bar, paper_minutes, executions, reports)` The day's record after the close (see the module's docstring).
-- L440 `def _sync_warehouse(config, basket, day)` Bring the warehouse up to date with the day just written; a failure only warns.
-- L450 `def share_text(width)`
-- L456 `def _performance(result, config, basket, ranked_on, record)` The account's return since the plan's first recorded evening, and the VN30's.
-- L474 `class NewsAlert(BaseModel)`
-- L482 `class NewsAlerts(BaseModel)`
-- L487 `class HoldingStrategy(BaseModel)` What to do with one listing held, and the levels that say so.
-- L501 `class HoldingsReview(BaseModel)`
-- L507 `class Morning`
-- L527 `def headlines(text)` The headlines of a news block, "title (outlet, when)".
-- L532 `def _since(day)` The first calendar day the morning's news covers: the last session's, so a Monday reads the weekend.
-- L540 `def overnight_news(symbols, day, fetch)` Each listing's headlines since the last session.
-- L555 `def news_alerts(llm, news, context, day)` The headlines that matter for the plan, read by one quick model call.
-- L578 `def _commentary(start, end)`
-- L588 `def _plan_context(w, held)`
-- L597 `def holding_inputs(config, book, plan, w, day, news, metrics, history, recall)` What the review reads about each listing held: shares, cost, price, profit, weight, what the plan does with i…
-- L637 `def _holding_block(h)`
-- L653 `def review_holdings(llm, holdings, day, cash, capital, context, session)` The strategy for each listing held: one quick model call over all of them.
-- L683 `def morning(config, basket, book, today, news, llm, index_bars, price, fetch_news, world_closes, commentary, holdings, metrics, deep, graph, progress)` The day's orders and news before the session (see the module's docstring).
-- L776 `def vi(text)` The rebalance's plan and notes in Vietnamese.
-- L783 `def _table(headers, rows)`
-- L789 `def _money(v)`
-- L793 `def _pct(v, signed)`
-- L797 `def plan_markdown(w)` The plan: its stance, its triggers and their state, and each pick's share today.
-- L825 `def guard_text(d)`
-- L832 `def orders_markdown(plan, decisions)` The account against the plan, the orders that close the gap, what the risk guard lets through, and the cash a…
-- L849 `def executions_markdown(executions)` The real account's matched trades of the day.
-- L857 `def paper_orders_markdown(decisions)` The paper account's orders for the session, as the guard let them through.
-- L864 `def paper_evening_markdown(p)` The paper account after the day's fills: equity, returns, the fills and what expired.
-- L877 `def review_markdown(review, holdings)` The strategy for each listing held: a table of levels, then each one's reasons.
-- L894 `def history_rows(history, holdings)` One row per listing held: since when, how many evenings, its price then and now, its range, its cost and its…
-- L908 `def holdings_entries(review, holdings, history, suggested, runs)` The holdings section's entries: the strategy, the history, the full analyses.
-- L927 `def morning_parts(r)` The morning's report in reading order, as ``reporting`` lays sections out.
-- L964 `def reports_markdown(scan)` What the evening's look at the broker's list found, with what it could not do in plain view.
-- L975 `def evening_parts(r)` The evening's report in reading order.
-- L1014 `def write_parts_dir(dir_path, header, parts)` Write *parts* as a directory tree with an ``_index.md`` at the root.
-- L1042 `def write_report(config, kind, basket, day, parts)` The routine's report as a directory in ``final_reports_dir`` and as an HTML page under ``results_dir/reports`…
+- L50 `def _path(config, basket, day)`
+- L54 `def read_day(config, basket, day)`
+- L67 `def _update_day(config, basket, day, change)` Read the day's journal, ``change`` it, write it back whole, one writer at a time.
+- L80 `def write_day(config, basket, day, part, record)` Keep ``record`` as the day's ``part`` (morning or evening), the other part untouched.
+- L92 `def write_top(config, basket, day, key, value)` Keep ``value`` under ``key`` in the day's journal, beside its morning and evening.
+- L97 `def update_top(config, basket, day, key, change)` Replace the day's ``key`` with ``change(its current value or None)``, read and written under the lock, so tha…
+- L104 `def journal(config, basket)` Every recorded day of the basket, oldest first.
+- L111 `def account(plan, book)` The account as the rebalance priced it: capital, cash, each position (with its average cost when ``book`` has…
+- L121 `def drift(plan)` How far the account is from the plan: half the summed gaps, in percentage points of capital (0 when it matche…
+- L127 `def orders(plan)`
+- L132 `def carried_out(morning, positions)` The morning's orders against the evening's positions: each one done, partly done or not done, from the change…
+- L150 `def guard_real(config, basket, plan, day)` The risk guard's decisions on the real account's orders: what the limits would let through.
+- L161 `def decisions_record(decisions)`
+- L166 `def rerank_signals(w, plan, history, sessions)` Why the plan should be ranked again, if it should: its cut has triggered, several picks sit under their stops…
+- L189 `def sessions_since(bars, day)` Trading sessions after ``day`` in an index's bars.
+- L200 `def position_history(config, basket, day, held)` For each listing held, what the journal's evenings before ``day`` recorded of it: the first evening of the cu…
+- L221 `def history_line(h, price)`
+- L234 `def deep_candidates(holdings, review, alerts)` The listings held that deserve a full analysis, each with why: most of the capital in one name, high-severity…
+- L254 `def analysed_on(config, code, day)` The latest full analysis of the listing dated ``day`` in ``final_reports_dir`` (its rating, its decision's su…
+- L273 `def deep_analysis(config, code, day, book, graph)` A full run of the analysis (analysts, debate, trader, risk, portfolio manager) on the listing against the rea…
+- L285 `def _deep(config, holdings, review, alerts, day, book, deep, graph)` The suggestions (listings not yet analysed today) and the analyses: today's earlier ones for the listings tha…
+- L307 `class Evening`
+- L331 `def evening(config, basket, book, today, index_bars, price, rows, holdings, llm, metrics, deep, graph, progress, paper_bar, paper_minutes, executions, reports)` The day's record after the close (see the module's docstring).
+- L441 `def _sync_warehouse(config, basket, day)` Bring the warehouse up to date with the day just written; a failure only warns.
+- L451 `def share_text(width)`
+- L457 `def _performance(result, config, basket, ranked_on, record)` The account's return since the plan's first recorded evening, and the VN30's.
+- L475 `class NewsAlert(BaseModel)`
+- L483 `class NewsAlerts(BaseModel)`
+- L488 `class HoldingStrategy(BaseModel)` What to do with one listing held, and the levels that say so.
+- L502 `class HoldingsReview(BaseModel)`
+- L508 `class Morning`
+- L528 `def headlines(text)` The headlines of a news block, "title (outlet, when)".
+- L533 `def _since(day)` The first calendar day the morning's news covers: the last session's, so a Monday reads the weekend.
+- L541 `def overnight_news(symbols, day, fetch)` Each listing's headlines since the last session.
+- L556 `def news_alerts(llm, news, context, day)` The headlines that matter for the plan, read by one quick model call.
+- L579 `def _commentary(start, end)`
+- L589 `def _plan_context(w, held)`
+- L598 `def holding_inputs(config, book, plan, w, day, news, metrics, history, recall)` What the review reads about each listing held: shares, cost, price, profit, weight, what the plan does with i…
+- L638 `def _holding_block(h)`
+- L654 `def review_holdings(llm, holdings, day, cash, capital, context, session)` The strategy for each listing held: one quick model call over all of them.
+- L684 `def morning(config, basket, book, today, news, llm, index_bars, price, fetch_news, world_closes, commentary, holdings, metrics, deep, graph, progress)` The day's orders and news before the session (see the module's docstring).
+- L777 `def vi(text)` The rebalance's plan and notes in Vietnamese.
+- L784 `def _table(headers, rows)`
+- L790 `def _money(v)`
+- L794 `def _pct(v, signed)`
+- L798 `def plan_markdown(w)` The plan: its stance, its triggers and their state, and each pick's share today.
+- L826 `def guard_text(d)`
+- L833 `def orders_markdown(plan, decisions)` The account against the plan, the orders that close the gap, what the risk guard lets through, and the cash a…
+- L850 `def executions_markdown(executions)` The real account's matched trades of the day.
+- L858 `def paper_orders_markdown(decisions)` The paper account's orders for the session, as the guard let them through.
+- L865 `def paper_evening_markdown(p)` The paper account after the day's fills: equity, returns, the fills and what expired.
+- L878 `def review_markdown(review, holdings)` The strategy for each listing held: a table of levels, then each one's reasons.
+- L895 `def history_rows(history, holdings)` One row per listing held: since when, how many evenings, its price then and now, its range, its cost and its…
+- L909 `def holdings_entries(review, holdings, history, suggested, runs)` The holdings section's entries: the strategy, the history, the full analyses.
+- L928 `def morning_parts(r)` The morning's report in reading order, as ``reporting`` lays sections out.
+- L965 `def reports_markdown(scan)` What the evening's look at the broker's list found, with what it could not do in plain view.
+- L976 `def evening_parts(r)` The evening's report in reading order.
+- L1015 `def write_parts_dir(dir_path, header, parts)` Write *parts* as a directory tree with an ``_index.md`` at the root.
+- L1043 `def write_report(config, kind, basket, day, parts)` The routine's report as a directory in ``final_reports_dir`` and as an HTML page under ``results_dir/reports`…
 
 ## tradingagents/default_config.py
 
-- L43 `def _coerce(value, reference)` Coerce env-var string to the type of the existing default value.
-- L66 `def _apply_env_overrides(config)` Apply TRADINGAGENTS_* env vars to the config dict in-place.
-- L79 `def build_default_config()` The built-in defaults with the TRADINGAGENTS_* environment folded in.
+- L46 `def _coerce(value, reference)` Coerce env-var string to the type of the existing default value.
+- L69 `def _apply_env_overrides(config)` Apply TRADINGAGENTS_* env vars to the config dict in-place.
+- L82 `def build_default_config()` The built-in defaults with the TRADINGAGENTS_* environment folded in.
 
 ## tradingagents/executions.py
 
@@ -1325,10 +1325,19 @@ Every class (with its public methods) and top-level function: `L<line>` and its 
 
 ## tradingagents/ui/app.py
 
-- L31 `def parse_moves(params)` ``all=<pct>``, ``pct.<CODE>=<pct>``, ``price.<CODE>=<VND>`` as ``views.account``'s moves; anything else, or a…
-- L57 `def sse_stream(version, build, disconnected, sleep, poll_s, keepalive_s)` The overview each time the loop's ``version`` moves, and a comment now and then so that nothing between the b…
-- L89 `def _sse_with_replay(version, build, disconnected, poll_s, keepalive_s)`
-- L126 `def create_app(config, basket, loop, now, dist, allowed_hosts, replay, runner)`
+- L32 `def parse_moves(params)` ``all=<pct>``, ``pct.<CODE>=<pct>``, ``price.<CODE>=<VND>`` as ``views.account``'s moves; anything else, or a…
+- L58 `def sse_stream(version, build, disconnected, sleep, poll_s, keepalive_s)` The overview each time the loop's ``version`` moves, and a comment now and then so that nothing between the b…
+- L90 `def _sse_with_replay(version, build, disconnected, poll_s, keepalive_s)`
+- L127 `class _AccessGate` Pure ASGI middleware: a request on a public host name needs a valid Cloudflare Access JWT.
+- L166 `def create_app(config, basket, loop, now, dist, allowed_hosts, replay, runner, public_hosts, access)`
+
+## tradingagents/ui/cf_access.py
+
+- L18 `def _b64d(part)`
+- L22 `def _fetch_certs(team)`
+- L30 `class AccessVerifier`
+  - L63 `.verify(token)`
+- L99 `def ui_public_settings(config)` The public host names the UI accepts and the verifier guarding them; ((), None) when unset.
 
 ## tradingagents/ui/pnl.py
 
@@ -1379,10 +1388,10 @@ Every class (with its public methods) and top-level function: `L<line>` and its 
   - L42 `.close()`
 - L49 `class _DequeHandler(logging.Handler)` Logging handler that appends formatted records to a deque.
   - L56 `.emit(record)`
-- L63 `class CommandRunner`
-  - L77 `.start(command, config, basket, ticker)`
-  - L97 `.status()`
-  - L108 `.log(since)`
+- L61 `class CommandRunner`
+  - L75 `.start(command, config, basket, ticker)`
+  - L95 `.status()`
+  - L106 `.log(since)`
 
 ## tradingagents/ui/scanloop.py
 
@@ -1401,34 +1410,46 @@ Every class (with its public methods) and top-level function: `L<line>` and its 
 
 ## tradingagents/ui/views.py
 
-- L21 `def _hm(t)`
-- L25 `def _recent(config, basket, day, keep)` The last ``keep`` recorded days up to ``day``, oldest first: the tail of ``daily.journal``.
-- L31 `def _evenings(days, day)`
-- L35 `def _latest(days, part, day)`
-- L39 `def _stops(days, day)` Each holding's stop from the latest review in ``days`` (as ``scan.latest_levels`` reads it).
-- L51 `def _ranking(config, basket)`
-- L56 `def _zones(ranking, prices)` Each pick's entry zone; with the listing's price known, only levels within half to double of it.
-- L69 `def scan_status(loop, now, state)` The scan loop's health for the banner, from one snapshot of its state.
-- L81 `def account(config, basket, loop, now, moves, *, state, days, ranking)` The real account's rows and totals (``pnl.table``), or after ``moves`` (``pnl.whatif``): in the session from…
-- L131 `def _indices(scans, evenings, day, closed)` The indices: today's scan (``live``, or ``last`` once the session is over) until the evening is written, else…
-- L149 `def _plan(ranking, evenings)`
-- L159 `def _bars(config, symbols, day)` Each listing's minute closes of the latest collected day up to ``day``, as ``[HH:MM, close]``, and that day.
-- L185 `def _tiles(config, scans, acc, ranking, day, kind)` A tile per holding and pick.
-- L226 `def _tcbs(now)`
-- L238 `def overview(config, basket, loop, now, *, account_rows)` The home screen: indices, plan, alerts, the account and a tile per listing, each with its time and kind.
-- L269 `def _last_collect(config)`
-- L285 `def status(config, loop, now)` The status page: the scan loop, the TCBS sign-in, DocGraph and the last collection.
-- L293 `def _candle(points, t)` One candle from ``[time, price]`` points (no volume is known for them).
-- L299 `def chart(config, basket, symbol, loop, now, tf, days)` Everything the chart of one listing draws: daily candles from ``market.db``, today's line (scan points, else…
-- L371 `def _room(room_id, name, href, metrics, note)`
-- L376 `def _href(symbol, indices)`
-- L380 `def _analysis(config, report)` One saved analysis: its lines, and the final rating from its header in lower case.
-- L393 `def _debate_rooms(config, today)` The news and the bull/bear rooms, from the newest analysis of each listing among ``today``'s.
-- L419 `def _rooms(config, o, today, killed)`
-- L451 `def _agent(agent_id, name, state, detail)`
-- L455 `def _agents(scan, tcbs, docgraph, run)` What each agent is doing (ready, running, blocked or off), with a line saying more.
-- L484 `def _attention(o, run, killed)` What needs a person: the failures first, then the warnings.
-- L510 `def _report_activity(r)` A report as an activity, timed by its name (``""`` when the name has no time).
-- L519 `def _activity(o, today, run)` The day's alerts, the runner's last run and the day's reports, newest first.
-- L536 `def _board(acc, tiles, rows)` The price board: a row per listing held, with its price against the reference.
-- L548 `def office(config, basket, loop, now, runner)` The office screen: the rooms, the agents, what needs attention, what has happened today and the price board o…
+- L22 `def _hm(t)`
+- L26 `def _recent(config, basket, day, keep)` The last ``keep`` recorded days up to ``day``, oldest first: the tail of ``daily.journal``.
+- L32 `def _evenings(days, day)`
+- L36 `def _latest(days, part, day)`
+- L40 `def _stops(days, day)` Each holding's stop from the latest review in ``days`` (as ``scan.latest_levels`` reads it).
+- L52 `def _ranking(config, basket)`
+- L57 `def _zones(ranking, prices)` Each pick's entry zone; with the listing's price known, only levels within half to double of it.
+- L70 `def scan_status(loop, now, state)` The scan loop's health for the banner, from one snapshot of its state.
+- L82 `def account(config, basket, loop, now, moves, *, state, days, ranking)` The real account's rows and totals (``pnl.table``), or after ``moves`` (``pnl.whatif``): in the session from…
+- L132 `def _indices(scans, evenings, day, closed)` The indices: today's scan (``live``, or ``last`` once the session is over) until the evening is written, else…
+- L150 `def _plan(ranking, evenings)`
+- L160 `def _bars(config, symbols, day)` Each listing's minute closes of the latest collected day up to ``day``, as ``[HH:MM, close]``, and that day.
+- L186 `def _tiles(config, scans, acc, ranking, day, kind)` A tile per holding and pick.
+- L227 `def _tcbs(now)`
+- L239 `def overview(config, basket, loop, now, *, account_rows)` The home screen: indices, plan, alerts, the account and a tile per listing, each with its time and kind.
+- L270 `def _last_collect(config)`
+- L286 `def status(config, loop, now)` The status page: the scan loop, the TCBS sign-in, DocGraph and the last collection.
+- L294 `def _candle(points, t)` One candle from ``[time, price]`` points (no volume is known for them).
+- L300 `def chart(config, basket, symbol, loop, now, tf, days)` Everything the chart of one listing draws: daily candles from ``market.db``, today's line (scan points, else…
+- L372 `def _room(room_id, name, href, metrics, note, details)`
+- L379 `def _row(kind, href, **values)` One line of a room's details: its kind first, where it leads last.
+- L384 `def _href(symbol, indices)`
+- L388 `def _symbol_href(symbol, indices)` A detail row's link to one listing's chart: the code upper-case without its exchange suffix, and the dashboar…
+- L395 `def _report_href(name)`
+- L399 `def _report_time(name)` ``HH:MM`` from a report's name; ``None`` when the name has no time.
+- L405 `def _analysis(config, report)` One saved analysis: its lines, and the final rating from its header in lower case.
+- L418 `def _debate_rooms(config, today)` The news and the bull/bear rooms, from the newest analysis of each listing among ``today``'s.
+- L458 `def _listings(width)` How many listings are up and down: the width holds shares of the basket.
+- L465 `def _market_details(o)`
+- L480 `def _strategy_details(o, ranking)`
+- L496 `def _analyst_details(today)`
+- L501 `def _trading_details(o, account_rows)`
+- L509 `def _risk_details(o, killed)`
+- L516 `def _account_details(o, account_rows)`
+- L525 `def _rooms(config, o, today, killed, account_rows, ranking)`
+- L559 `def _agent(agent_id, name, state, detail)`
+- L563 `def _agents(scan, tcbs, docgraph, run)` What each agent is doing (ready, running, blocked or off), with a line saying more.
+- L596 `def _alert_link(a, indices)` Where an alert opens: its listing's chart, or the market room for an index or a code the chart route does not…
+- L605 `def _attention(o, run, killed)` What needs a person: the failures first, then the warnings.
+- L632 `def _report_activity(r)` A report as an activity, timed by its name (``""`` when the name has no time).
+- L640 `def _activity(o, today, run)` The day's alerts, the runner's last run and the day's reports, newest first.
+- L660 `def _board(acc, tiles, rows)` The price board: a row per listing held, with its price against the reference.
+- L672 `def office(config, basket, loop, now, runner)` The office screen: the rooms (each with its detail rows), the agents, what needs attention, what has happened…

@@ -123,3 +123,180 @@ def test_remote_writes_env_parsing(monkeypatch, raw, expected):
 def test_get_ignores_guard_header_and_origin(client):
     r = client.get("/api/settings", headers={"Origin": "http://evil.example"})
     assert r.status_code == 200 and "groups" in r.json()
+
+
+# ---- PUT /api/settings/{name} ----
+
+LEAK = "sk-SECRET-should-not-leak-123"
+HDR = {"X-TradingAgents-Settings": "1"}
+
+
+def put(c, name="OPENAI_API_KEY", value=LEAK, headers=HDR, **kw):
+    if "content" in kw:
+        return c.put(f"/api/settings/{name}", headers=headers, **kw)
+    return c.put(f"/api/settings/{name}", headers=headers, json={"value": value})
+
+
+def audit_lines():
+    try:
+        return open(ss.AUDIT_FILE).read().splitlines()
+    except FileNotFoundError:
+        return []
+
+
+def assert_untouched(name="OPENAI_API_KEY"):
+    import os
+    import pathlib
+    assert name not in os.environ and audit_lines() == []
+    assert not pathlib.Path(ss.STORE_FILE).exists()
+
+
+@pytest.fixture
+def pub_client(tmp_path):
+    verifier = AccessVerifier(TEAM, AUD, lambda: [jwk(KEY, "k1")], lambda: NOW)
+    return TestClient(make_app(tmp_path, (PUB,), verifier), base_url="http://127.0.0.1")
+
+
+def test_public_host_write_refused_even_with_jwt(pub_client):
+    h = {**HDR, "Cf-Access-Jwt-Assertion": token(KEY), "Origin": f"https://{PUB}", "Host": PUB}
+    r = pub_client.put("/api/settings/OPENAI_API_KEY", headers=h, json={"value": LEAK})
+    assert r.status_code == 403 and "127.0.0.1" in r.json()["detail"] and LEAK not in r.text
+    assert_untouched()
+
+
+@pytest.mark.parametrize("extra", [{"Cf-Access-Jwt-Assertion": "x"}, {"Cf-Connecting-IP": "1.2.3.4"}])
+def test_loopback_with_cloudflare_headers_refused(client, extra):
+    r = put(client, headers={**HDR, **extra})
+    assert r.status_code == 403 and "127.0.0.1" in r.json()["detail"]
+    assert_untouched()
+
+
+def test_remote_writes_lets_public_through(tmp_path):
+    verifier = AccessVerifier(TEAM, AUD, lambda: [jwk(KEY, "k1")], lambda: NOW)
+    (tmp_path / "index.html").write_text("x")
+    app = ui_app.create_app({"results_dir": str(tmp_path), "market_db_path": str(tmp_path / "m.db")}, "VN30",
+                            dist=tmp_path, public_hosts=(PUB,), access=verifier, settings_remote_writes=True)
+    c = TestClient(app, base_url="http://127.0.0.1")
+    jwt = {"Cf-Access-Jwt-Assertion": token(KEY), "Host": PUB}
+    assert c.put("/api/settings/OPENAI_API_KEY", headers=jwt, json={"value": LEAK}).status_code == 403  # no header
+    r = c.put("/api/settings/OPENAI_API_KEY", headers={**jwt, **HDR}, json={"value": LEAK})
+    assert r.status_code == 200 and r.json()["source"] == "store"
+
+
+@pytest.mark.parametrize("hdrs", [{}, {"X-TradingAgents-Settings": "0"}, {"X-TradingAgents-Settings": "true"},
+                                  {"X-TradingAgents-Settings": ""}])
+def test_guard_header_required(client, hdrs):
+    r = put(client, headers=hdrs)
+    assert r.status_code == 403 and LEAK not in r.text
+    assert_untouched()
+
+
+def test_guard_before_name_lookup(client):
+    assert put(client, name="FOO_BAR", headers={}).status_code == 403
+
+
+@pytest.mark.parametrize("origin", ["http://evil.example", "http://127.0.0.1:9999", "null"])
+def test_foreign_origin_refused(client, origin):
+    r = put(client, headers={**HDR, "Origin": origin, "Host": "127.0.0.1:8700"})
+    assert r.status_code == 403
+    assert_untouched()
+
+
+def test_matching_or_missing_origin_passes(client):
+    r = put(client, headers={**HDR, "Origin": "http://localhost:8700", "Host": "localhost:8700"})
+    assert r.status_code == 200
+    assert put(client, value="sk-another-key-123456").status_code == 200
+
+
+def test_unknown_name_404(client):
+    for n in ("FOO_BAR", "openai_api_key"):
+        r = put(client, name=n)
+        assert r.status_code == 404 and LEAK not in r.text
+    assert_untouched()
+
+
+@pytest.mark.parametrize("kw", [{"content": b"not json"}, {"content": b"[1]"}, {"content": b"{}"},
+                                {"content": b'{"value": 5}'}, {"content": b'{"value": null}'}, {"content": b""}])
+def test_bad_bodies_400(client, kw):
+    r = put(client, **kw)
+    assert r.status_code == 400
+    assert_untouched()
+
+
+def test_env_sourced_409(client, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", SECRET_ENV)
+    r = put(client)
+    assert r.status_code == 409 and "OPENAI_API_KEY" in r.json()["detail"] and ".env" in r.json()["detail"]
+    assert LEAK not in r.text and SECRET_ENV not in r.text
+    assert audit_lines() == []
+
+
+def test_dotenv_sourced_409(client, monkeypatch):
+    monkeypatch.setattr(ss, "source", lambda n: "dotenv")
+    assert put(client).status_code == 409
+
+
+@pytest.mark.parametrize("name,value", [("TRADINGAGENTS_MAX_DEBATE_ROUNDS", "abc"), ("OLLAMA_BASE_URL", "not a url"),
+                                        ("OPENAI_API_KEY", ""), ("OPENAI_API_KEY", "   "),
+                                        ("OPENAI_API_KEY", "a\nb")])
+def test_invalid_values_400(client, name, value):
+    r = put(client, name=name, value=value)
+    assert r.status_code == 400 and r.json()["detail"]
+    assert audit_lines() == []
+
+
+def test_success_path(client):
+    import json
+    import os
+    r = put(client, value=f"  {LEAK}  ")
+    assert r.status_code == 200
+    assert r.json() == {"name": "OPENAI_API_KEY", "source": "store", "is_set": True, "value": "••••-123",
+                        "restart_required": False}
+    assert LEAK not in r.text
+    assert os.environ["OPENAI_API_KEY"] == LEAK
+    assert flat(client.get("/api/settings").json())["OPENAI_API_KEY"]["source"] == "store"
+    lines = audit_lines()
+    assert len(lines) == 1 and LEAK not in lines[0]
+    rec = json.loads(lines[0])
+    assert (rec["name"], rec["action"], rec["origin"]) == ("OPENAI_API_KEY", "set", "ui")
+
+
+def test_non_secret_value_full(client):
+    assert put(client, name="TRADINGAGENTS_MAX_DEBATE_ROUNDS", value="4").json()["value"] == "4"
+
+
+def test_runtime_error_503(client, monkeypatch):
+    def boom(*_a):
+        raise RuntimeError("Kho cài đặt không đọc được.")
+    monkeypatch.setattr(ss, "set_value", boom)
+    r = put(client)
+    assert r.status_code == 503 and r.json()["detail"] == "Kho cài đặt không đọc được."
+
+
+@pytest.mark.parametrize("name,value,flag", [
+    ("TRADINGAGENTS_UI_ALLOWED_HOSTS", "a.example.com", True),
+    ("TRADINGAGENTS_CF_ACCESS_TEAM", "myteam", True),
+    ("TRADINGAGENTS_CF_ACCESS_AUD", "a" * 20, True),
+    ("TRADINGAGENTS_MAX_DEBATE_ROUNDS", "2", False)])
+def test_restart_required(client, name, value, flag):
+    r = put(client, name=name, value=value)
+    assert r.status_code == 200, r.text
+    assert r.json()["restart_required"] is flag
+
+
+def test_no_echo_in_any_outcome(client, monkeypatch, caplog):
+    import logging
+    caplog.set_level(logging.DEBUG)
+    outs = [put(client, headers={}), put(client, name="NOPE"), put(client, content=LEAK.encode()),
+            put(client, name="OLLAMA_BASE_URL"), put(client)]
+    monkeypatch.setenv("ANTHROPIC_API_KEY", SECRET_ENV)
+    outs.append(put(client, name="ANTHROPIC_API_KEY"))
+
+    def boom(*_a):
+        raise RuntimeError("hỏng")
+    monkeypatch.setattr(ss, "set_value", boom)
+    outs.append(put(client, name="GOOGLE_API_KEY"))
+    assert [r.status_code for r in outs] == [403, 404, 400, 400, 200, 409, 503]
+    for r in outs:
+        assert LEAK not in r.text
+    assert all(LEAK not in rec.getMessage() and LEAK not in str(rec.args) for rec in caplog.records)

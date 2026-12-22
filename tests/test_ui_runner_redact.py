@@ -99,3 +99,63 @@ def test_lines_without_secret_unchanged(tmp_path, monkeypatch):
     lines = r.log()["lines"]
     assert "hello red" in lines
     assert "▶ Bắt đầu morning…" in lines
+
+
+def _m(v):
+    from tradingagents.settings_store import mask
+    return mask(v)
+
+
+def test_ac14_mask_in_stdout_line(tmp_path, monkeypatch):
+    r = _run(monkeypatch, tmp_path, lambda: print(f"url?key={_KEY} ok"))
+    lines = r.log()["lines"]
+    assert not any(_KEY in ln for ln in lines)
+    assert f"url?key={_m(_KEY)} ok" in lines
+
+
+def test_ac15_mask_in_stderr_and_split(tmp_path, monkeypatch):
+    def body():
+        print(f"err {_KEY}", file=sys.stderr)
+        sys.stdout.write("a " + _KEY[:5])
+        sys.stdout.write(_KEY[5:12])
+        sys.stdout.write(_KEY[12:] + " z\n")
+
+    lines = _run(monkeypatch, tmp_path, body).log()["lines"]
+    assert f"err {_m(_KEY)}" in lines
+    assert f"a {_m(_KEY)} z" in lines
+    assert not any(_KEY in ln for ln in lines)
+
+
+def test_ac16_mask_in_trailing_line(tmp_path, monkeypatch):
+    lines = _run(monkeypatch, tmp_path, lambda: sys.stdout.write(f"tail {_KEY}")).log()["lines"]
+    assert f"tail {_m(_KEY)}" in lines
+
+
+def test_ac17_mask_in_logging_record(tmp_path, monkeypatch):
+    lines = _run(monkeypatch, tmp_path,
+                 lambda: logging.getLogger("vendor").warning("GET https://x/?k=%s", _KEY)).log()["lines"]
+    assert f"vendor: GET https://x/?k={_m(_KEY)}" in lines
+
+
+def test_ac18_error_has_mask_and_no_traceback_leak(tmp_path, monkeypatch):
+    def body():
+        raise RuntimeError(f"boom {_KEY}")
+
+    r = _run(monkeypatch, tmp_path, body)
+    s = r.status()
+    assert s["status"] == "error"
+    assert _KEY not in s["error"] and _m(_KEY) in s["error"]
+    assert not any(_KEY in ln for ln in r.log()["lines"])
+    assert any("Traceback" in ln for ln in r.log()["lines"])
+
+
+def test_ac19_tcbs_mask(tmp_path, monkeypatch):
+    def bad():
+        raise RuntimeError(f"auth {_TOK}")
+
+    monkeypatch.setattr("tradingagents.dataflows.vendors.tcbs.portfolio", bad)
+    r = _run(monkeypatch, tmp_path, lambda: None, portfolio="tcbs")
+    r._load_book()
+    lines = [ln for ln in r.log()["lines"] if "Không đọc được tài khoản TCBS" in ln]
+    assert lines and _m(_TOK) in lines[-1]
+    assert not any(_TOK in ln for ln in r.log()["lines"])

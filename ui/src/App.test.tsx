@@ -41,6 +41,8 @@ test.each([
   ["", "Office screen", "Văn phòng AI"],
   ["#/office", "Office screen", "Văn phòng AI"],
   ["#/xyz", "Office screen", "Văn phòng AI"],
+  ["#/settingsx", "Office screen", "Văn phòng AI"],
+  ["#/settings/x", "Office screen", "Văn phòng AI"],
   ["#/", "Dashboard screen", "Dashboard"],
   ["#/control", "Control screen", "Điều khiển"],
   ["#/control?report=VN30%20basket%2Fa.md", "Control screen", "Điều khiển"],

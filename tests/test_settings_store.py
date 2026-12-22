@@ -341,6 +341,7 @@ def _clean_env(d):
     env = {k: v for k, v in os.environ.items() if not k.startswith("TRADINGAGENTS_")}
     env["TRADINGAGENTS_SETTINGS_DIR"] = str(d)
     env["PYTHONPATH"] = str(ROOT)
+    env["PYTHON_KEYRING_BACKEND"] = "keyring.backends.fail.Keyring"
     return env
 
 

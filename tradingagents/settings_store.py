@@ -264,9 +264,12 @@ def _write_atomic(path: str, data: bytes) -> None:
     """Write ``path`` whole at mode 0600 through a temp file beside it."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
     temp = f"{path}.{uuid.uuid4().hex}.tmp"
-    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    # O_BINARY: without it Windows would translate the line endings of a rewritten .env.
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
     try:
         with os.fdopen(fd, "wb") as handle:
+            if hasattr(os, "fchmod"):
+                os.fchmod(handle.fileno(), 0o600)  # whatever the umask
             handle.write(data)
         os.replace(temp, path)
     except BaseException:

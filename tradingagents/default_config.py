@@ -76,6 +76,10 @@ def _apply_env_overrides(config: dict) -> dict:
             config[key] = _coerce(raw, config.get(key))
         except ValueError as exc:
             raise ValueError(f"Invalid value for {env_var}: {exc}") from exc
+    # Strict on purpose: only exactly "true" / "1" (any case) lets the UI write settings from a public host.
+    config["ui_settings_remote_writes"] = (
+        os.environ.get("TRADINGAGENTS_UI_SETTINGS_REMOTE_WRITES", "").strip().lower() in ("true", "1")
+    )
     return config
 
 
@@ -122,6 +126,9 @@ def build_default_config() -> dict:
         "ui_allowed_hosts": None,
         "cf_access_team": None,
         "cf_access_aud": None,
+        # Allow PUT/DELETE /api/settings through a public host (env TRADINGAGENTS_UI_SETTINGS_REMOTE_WRITES,
+        # only "true" or "1" turns it on). Off: settings are written from loopback only.
+        "ui_settings_remote_writes": False,
         # Pid files and logs of what `tradingagents up` starts (see services.py).
         "services_dir": os.getenv("TRADINGAGENTS_SERVICES_DIR") or os.path.join(_TRADINGAGENTS_HOME, "run"),
         "docgraph_folder": "tradingagents",

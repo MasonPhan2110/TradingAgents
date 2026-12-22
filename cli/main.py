@@ -1276,7 +1276,8 @@ def ui(
     try:
         # An open tab holds an endless stream: without a limit, Ctrl+C would wait for it forever.
         uvicorn.run(create_app(config, basket.upper(), loop, replay=replay, runner=runner,
-                               public_hosts=public_hosts, access=access),
+                               public_hosts=public_hosts, access=access,
+                               settings_remote_writes=bool(config.get("ui_settings_remote_writes"))),
                     host=HOST, port=port, log_level="warning", timeout_graceful_shutdown=2)
     finally:
         loop.stop()

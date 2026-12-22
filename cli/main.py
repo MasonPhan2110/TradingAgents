@@ -724,7 +724,7 @@ def paper_status(basket: Annotated[str, typer.Option("--basket", help="VN30")] =
                   f"{len(state['pending'])} lệnh đang chờ phiên.")
 
 
-settings_app = typer.Typer(help="Xem và xóa các cài đặt trong kho mã hóa (khóa API, mô hình, đường dẫn).")
+settings_app = typer.Typer(help="Xem, đặt và xóa các cài đặt trong kho mã hóa (khóa API, mô hình, đường dẫn).")
 app.add_typer(settings_app, name="settings")
 
 _SOURCE_LABELS = {"env": "Biến môi trường", "dotenv": ".env", "store": "Đã lưu mã hóa", "none": "Chưa đặt"}
@@ -748,7 +748,7 @@ def _display_value(name: str, value: str) -> str:
 
 
 def _refuse_store_error(exc: Exception) -> NoReturn:
-    """Refuse with the store's message for a StoreError, RuntimeError or OSError."""
+    """Refuse with the store's message for a StoreError, RuntimeError, OSError or ValueError."""
     if isinstance(exc, settings_store.StoreError):
         _refuse(settings_store.unreadable_message())
     if isinstance(exc, OSError):
@@ -771,6 +771,24 @@ def settings_list():
             if source != "none":
                 line += f"  {_display_value(name, os.environ.get(name, ''))}"
             console.print(line, **plain)
+
+
+@settings_app.command("set")
+def settings_set(name: Annotated[str, typer.Argument(help="Tên cài đặt, ví dụ OPENAI_API_KEY")]):
+    """Lưu một cài đặt vào kho mã hóa. Giá trị được hỏi và ẩn khi gõ, không nhận trên dòng lệnh."""
+    _check_setting_name(name)
+    # default="" hands empty input back to be refused, instead of asking again.
+    value = typer.prompt(f"Giá trị cho {name}", hide_input=True, default="", show_default=False)
+    try:
+        settings_store.set_value(name, value, "cli")
+    except (ValueError, settings_store.StoreError, RuntimeError, OSError) as exc:
+        _refuse_store_error(exc)
+    console.print(f"Đã lưu {name} vào kho mã hóa.", soft_wrap=True, highlight=False)
+    source = settings_store.source(name)
+    if source in ("env", "dotenv"):
+        where = "biến môi trường" if source == "env" else "tệp .env"
+        console.print(f"[yellow]{name} đang được đặt bởi {where}, được ưu tiên hơn kho: giá trị vừa lưu "
+                      f"chưa có hiệu lực cho đến khi gỡ khỏi {where}.[/yellow]", soft_wrap=True, highlight=False)
 
 
 @settings_app.command("unset")

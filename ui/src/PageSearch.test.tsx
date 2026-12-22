@@ -35,6 +35,11 @@ test("matching ignores case and Vietnamese marks", () => {
   expect(suggest("van phong").map((s) => s.label)).toEqual(["Văn phòng AI"]);
 });
 
+test("the search offers the settings page under its group", () => {
+  expect(suggest("cai").map((s) => s.label)).toEqual(["Cài đặt", "Chart CAI"]);
+  expect(suggest("cai")[0]).toMatchObject({ hint: "Hệ thống", href: "#/settings" });
+});
+
 test.each([
   ["t", false], ["tc", true], ["tcb", true], ["e1vfv", true], ["abcdef", false], ["t-b", false], [" tcb ", true],
 ])("chart suggestion for %j: %s", (query, offered) => {

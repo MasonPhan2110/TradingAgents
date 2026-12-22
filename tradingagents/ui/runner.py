@@ -11,6 +11,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from tradingagents.settings_store import redact
+
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 logger = logging.getLogger(__name__)
@@ -31,7 +33,7 @@ class _LogWriter(io.TextIOBase):
         self._partial += s
         while "\n" in self._partial:
             line, self._partial = self._partial.split("\n", 1)
-            line = _ANSI_RE.sub("", line).rstrip()
+            line = redact(_ANSI_RE.sub("", line).rstrip())
             if line:
                 self._buf.append(line)
         return len(s)
@@ -41,7 +43,7 @@ class _LogWriter(io.TextIOBase):
 
     def close(self) -> None:
         if self._partial:
-            self._buf.append(self._partial)
+            self._buf.append(redact(self._partial))
             self._partial = ""
         super().close()
 
@@ -55,7 +57,7 @@ class _DequeHandler(logging.Handler):
 
     def emit(self, record: logging.LogRecord) -> None:
         with contextlib.suppress(Exception):
-            self._buf.append(_ANSI_RE.sub("", self.format(record)))
+            self._buf.append(redact(_ANSI_RE.sub("", self.format(record))))
 
 
 class CommandRunner:
@@ -109,10 +111,15 @@ class CommandRunner:
             return {"lines": lines[since:], "total": len(lines)}
 
     def _load_book(self):
-        if self._portfolio == "tcbs":
-            from tradingagents.dataflows.vendors import tcbs
+        """The TCBS account, or None with a warning when it cannot be read (the routine goes on)."""
+        if self._portfolio != "tcbs":
+            return None
+        from tradingagents.dataflows.vendors import tcbs
+        try:
             return tcbs.portfolio()
-        return None
+        except Exception as exc:  # noqa: BLE001 — external calls degrade, they don't abort
+            self._log_lines.append(redact(f"⚠ Không đọc được tài khoản TCBS, chạy tiếp không có tài khoản: {exc}"))
+            return None
 
     def _find_report(self, config: dict, start_time: float) -> str | None:
         folder = config.get("final_reports_dir")
@@ -152,10 +159,10 @@ class CommandRunner:
         if root.level > logging.INFO:
             root.setLevel(logging.INFO)
         root.addHandler(log_handler)
-        self._log_lines.append(f"▶ Bắt đầu {command}…")
+        self._log_lines.append(redact(f"▶ Bắt đầu {command}…"))
         try:
             def say(msg: str) -> None:
-                self._log_lines.append(msg)
+                self._log_lines.append(redact(msg))
 
             with contextlib.redirect_stdout(writer), contextlib.redirect_stderr(writer):
                 if command == "morning":
@@ -197,7 +204,7 @@ class CommandRunner:
             with self._lock:
                 self._status = "error"
                 self._finished_at = datetime.now().strftime("%H:%M")
-                self._error = str(exc)
+                self._error = redact(str(exc))
         finally:
             root.removeHandler(log_handler)
             root.setLevel(prev_level)

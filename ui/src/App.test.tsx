@@ -10,6 +10,7 @@ vi.mock("./Replay", () => ({ default: () => <div>Backtest screen</div> }));
 vi.mock("./StatusBar", () => ({ default: () => <div data-testid="statusbar">status</div> }));
 vi.mock("./Account", () => ({ default: () => <div>Account screen</div> }));
 vi.mock("./Chart", () => ({ default: ({ symbol }: { symbol: string }) => <h1>{symbol}</h1> }));
+vi.mock("./Settings", () => ({ default: () => <div>Settings screen</div> }));
 
 const answer = (body: unknown, ok = true) =>
   vi.fn(() => Promise.resolve({ ok, status: ok ? 200 : 500, json: () => Promise.resolve(body) } as Response));
@@ -30,9 +31,9 @@ test("sidebar: title, groups and items in order with their hrefs", () => {
   const { container } = render(<App />);
   expect(container.querySelector("aside.sidebar#sidebar")).toContainElement(nav());
   expect(nav().textContent).toMatch(
-    /TradingAgents.*TỔNG QUAN.*Văn phòng AI.*Dashboard.*GIAO DỊCH.*Điều khiển.*Backtest.*Tài khoản/);
+    /TradingAgents.*TỔNG QUAN.*Văn phòng AI.*Dashboard.*GIAO DỊCH.*Điều khiển.*Backtest.*Tài khoản.*HỆ THỐNG.*Cài đặt/);
   expect(within(nav()).getAllByRole("link").map((a) => a.getAttribute("href")))
-    .toEqual(["#/office", "#/", "#/control", "#/replay", "#/account"]);
+    .toEqual(["#/office", "#/", "#/control", "#/replay", "#/account", "#/settings"]);
   expect(container.querySelector(".nav")).toBeNull();
 });
 
@@ -40,12 +41,16 @@ test.each([
   ["", "Office screen", "Văn phòng AI"],
   ["#/office", "Office screen", "Văn phòng AI"],
   ["#/xyz", "Office screen", "Văn phòng AI"],
+  ["#/settingsx", "Office screen", "Văn phòng AI"],
+  ["#/settings/x", "Office screen", "Văn phòng AI"],
   ["#/", "Dashboard screen", "Dashboard"],
   ["#/control", "Control screen", "Điều khiển"],
   ["#/control?report=VN30%20basket%2Fa.md", "Control screen", "Điều khiển"],
   ["#/control?report=%E0", "Control screen", "Điều khiển"],
   ["#/replay", "Backtest screen", "Backtest"],
   ["#/account", "Account screen", "Tài khoản"],
+  ["#/settings", "Settings screen", "Cài đặt"],
+  ["#/settings?x=1", "Settings screen", "Cài đặt"],
 ])("hash %j shows %s and marks only %s as current", (hash, text, label) => {
   window.location.hash = hash;
   render(<App />);

@@ -11,3 +11,9 @@ from dotenv import find_dotenv, load_dotenv
 # caller has already exported are never overridden.
 load_dotenv(find_dotenv(usecwd=True))
 load_dotenv(find_dotenv(".env.enterprise", usecwd=True), override=False)
+
+# Stored settings come after .env and the environment, which keep precedence, and
+# before anything imports default_config.
+from tradingagents import settings_store  # noqa: E402
+
+settings_store.load_into_environ()

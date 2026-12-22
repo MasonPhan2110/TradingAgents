@@ -12,4 +12,8 @@ export const NAV = [
       { href: "#/account", label: "Tài khoản" },
     ],
   },
+  {
+    label: "HỆ THỐNG", title: "Hệ thống",
+    items: [{ href: "#/settings", label: "Cài đặt" }],
+  },
 ];

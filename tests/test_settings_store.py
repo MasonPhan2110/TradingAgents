@@ -1,9 +1,14 @@
+import json
 import os
 import re
 import stat
+import subprocess
+import sys
+import warnings
 from pathlib import Path
 
 import pytest
+from cryptography.fernet import Fernet
 
 from tradingagents import settings_store as ss
 
@@ -293,14 +298,6 @@ def test_error_names_setting_for_blank(home):
 
 
 # --- stream s3: loading, precedence, source, corrupt store ---------------------
-
-import json
-import subprocess
-import sys
-import warnings
-
-from cryptography.fernet import Fernet
-
 
 @pytest.fixture
 def fresh(home, monkeypatch):

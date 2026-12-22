@@ -20,6 +20,7 @@ def _wait(runner, timeout: float = 10.0):
 
 def _run(monkeypatch, tmp_path, body, portfolio=None):
     from types import SimpleNamespace
+
     from tradingagents.ui.runner import CommandRunner
 
     monkeypatch.setenv("OPENAI_API_KEY", _KEY)

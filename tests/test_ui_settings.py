@@ -3,8 +3,10 @@ import pytest
 pytest.importorskip("fastapi")
 from fastapi.testclient import TestClient  # noqa: E402
 
-from tradingagents import default_config as dc  # noqa: E402
-from tradingagents import settings_store as ss  # noqa: E402
+from tradingagents import (
+    default_config as dc,  # noqa: E402
+    settings_store as ss,  # noqa: E402
+)
 from tradingagents.ui import app as ui_app  # noqa: E402
 from tradingagents.ui.cf_access import AccessVerifier  # noqa: E402
 

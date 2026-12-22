@@ -14,7 +14,7 @@ import uuid
 import warnings
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from urllib.parse import urlparse
 
 G_LLM = "Nhà cung cấp LLM"
@@ -347,7 +347,7 @@ def _read_store() -> dict[str, str]:
 def _write_store(values: dict[str, str]) -> None:
     from cryptography.fernet import Fernet
 
-    payload = json.dumps(dict(schema_version=SCHEMA_VERSION, values=values)).encode("utf-8")
+    payload = json.dumps({"schema_version": SCHEMA_VERSION, "values": values}).encode("utf-8")
     _write_atomic(STORE_FILE, Fernet(_load_key()).encrypt(payload))
 
 
@@ -364,7 +364,7 @@ def _check_origin(name: str, origin: str) -> None:
 def _audit(name: str, action: str, origin: str) -> None:
     """Append one value-free line to the audit log (0600)."""
     line = json.dumps(
-        {"time": datetime.now(timezone.utc).isoformat(), "name": name, "action": action, "origin": origin}
+        {"time": datetime.now(UTC).isoformat(), "name": name, "action": action, "origin": origin}
     )
     os.makedirs(os.path.dirname(AUDIT_FILE), exist_ok=True)
     fd = os.open(AUDIT_FILE, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)

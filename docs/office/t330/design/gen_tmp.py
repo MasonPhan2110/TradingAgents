@@ -6,7 +6,7 @@ css = (here / "../../../../ui/src/styles.css").resolve().read_text()
 
 
 def theme(n):
-    return re.search(r'\[data-theme="%s"\] \{(.*?)\n\}' % n, css, re.S).group(1)
+    return re.search(r'\[data-theme="' + n + r'"\] \{(.*?)\n\}', css, re.S).group(1)
 
 
 B = {"store": "Đã lưu mã hóa", "env": "Biến môi trường", "dotenv": ".env", "none": "Chưa đặt"}
@@ -60,12 +60,12 @@ def screen(b):
     return f'<div class="settings-screen">{HEAD}{b}</div>'
 
 
-O = ("OPENAI_API_KEY", "Khóa API OpenAI.")
+OPENAI = ("OPENAI_API_KEY", "Khóa API OpenAI.")
 R = ("TRADINGAGENTS_MAX_DEBATE_ROUNDS", "Số vòng tranh luận tối đa.")
 H = ("TRADINGAGENTS_UI_ALLOWED_HOSTS", "Các tên miền được phép vào giao diện web, cách nhau bằng dấu phẩy.")
 main = screen(
     group("Nhà cung cấp LLM",
-          row(*O, "store", "••••f3Qa"),
+          row(*OPENAI, "store", "••••f3Qa"),
           row("ANTHROPIC_API_KEY", "Khóa API Anthropic (Claude).", "dotenv", "••••9kLm"),
           row("GOOGLE_API_KEY", "Khóa API Google (Gemini).", "env", "••••x7Tz"),
           row("DEEPSEEK_API_KEY", "Khóa API DeepSeek.", "none"),
@@ -95,20 +95,20 @@ BUSY = '<div class="muted">%s</div>'
 SAVED = ok("Đã lưu giá trị mới.")
 long = "llm." + "may-chu-noi-bo-rat-dai." * 6 + "example.com/v1"
 states = [
-    ("Đang gõ khóa mới (ô đang có tiêu điểm)", row(*O, "store", "••••f3Qa", typed="x" * 16, focus=True)),
-    ("Đang lưu: ô đã trống ngay khi gửi", row(*O, "store", "••••f3Qa", busy=True, status=BUSY % "Đang lưu…")),
-    ("Đã lưu", row(*O, "store", "••••Zp81", status=SAVED)),
-    ("Đang xóa", row(*O, "store", "••••f3Qa", busy=True, status=BUSY % "Đang xóa…")),
-    ("Đã xóa", row(*O, "none", status=ok("Đã xóa giá trị đã lưu."))),
+    ("Đang gõ khóa mới (ô đang có tiêu điểm)", row(*OPENAI, "store", "••••f3Qa", typed="x" * 16, focus=True)),
+    ("Đang lưu: ô đã trống ngay khi gửi", row(*OPENAI, "store", "••••f3Qa", busy=True, status=BUSY % "Đang lưu…")),
+    ("Đã lưu", row(*OPENAI, "store", "••••Zp81", status=SAVED)),
+    ("Đang xóa", row(*OPENAI, "store", "••••f3Qa", busy=True, status=BUSY % "Đang xóa…")),
+    ("Đã xóa", row(*OPENAI, "none", status=ok("Đã xóa giá trị đã lưu."))),
     ("Đã lưu, cần khởi động lại", row(*H, "store", "trade.example.com", secret=False, status=SAVED + RESTART)),
     ("400: giá trị không bí mật giữ chữ đã gõ", row(*R, "store", "2", secret=False, typed="hai",
         error="TRADINGAGENTS_MAX_DEBATE_ROUNDS: giá trị không hợp lệ, cần một số nguyên.")),
-    ("403: mở qua tên miền công khai", row(*O, "store", "••••f3Qa",
+    ("403: mở qua tên miền công khai", row(*OPENAI, "store", "••••f3Qa",
         error="Chỉ có thể thay đổi cài đặt từ chính máy chạy dịch vụ (127.0.0.1 / localhost).")),
-    ("409: vừa được đặt trong .env", row(*O, "none",
+    ("409: vừa được đặt trong .env", row(*OPENAI, "none",
         error="OPENAI_API_KEY đang được đặt trong .env hoặc biến môi trường; hãy xóa nó khỏi .env "
               "(hoặc môi trường) trước rồi mới đổi ở đây.")),
-    ("Mất kết nối", row(*O, "store", "••••f3Qa",
+    ("Mất kết nối", row(*OPENAI, "store", "••••f3Qa",
         error="Không gửi được yêu cầu. Kiểm tra tradingagents ui còn chạy không.")),
     ("Giá trị rất dài", row("TRADINGAGENTS_LLM_BACKEND_URL", "Địa chỉ API của nhà cung cấp LLM.", "store", long,
         secret=False)),

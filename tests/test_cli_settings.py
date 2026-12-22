@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -283,8 +284,10 @@ def test_set_takes_no_value_on_the_command_line(home, extra):
 def test_set_help_has_no_value_option(home):
     result = invoke("set", "--help")
     assert result.exit_code == 0, result.output
-    assert "NAME" in result.output
-    assert "--value" not in result.output
+    # Colour codes can split a word, and typer versions write the argument as NAME or {name}.
+    shown = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
+    assert "name" in shown.lower()
+    assert "--value" not in shown
 
 
 @pytest.mark.parametrize("name", ["NOT_A_SETTING", "openai_api_key"])

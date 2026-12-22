@@ -328,14 +328,14 @@ def stored_names() -> set[str]:
     return set(_read_store())
 
 
-def _check_origin(origin: str) -> None:
+def _check_origin(name: str, origin: str) -> None:
     if origin not in ORIGINS:
-        raise ValueError("origin phải là 'ui' hoặc 'cli'.")
+        raise ValueError(f"{name}: origin phải là 'ui' hoặc 'cli'.")
 
 
 def set_value(name: str, value: str, origin: str) -> None:
     """Validate and store one setting, and expose it in this process."""
-    _check_origin(origin)
+    _check_origin(name, origin)
     setting = SETTINGS.get(name) if isinstance(name, str) else None
     if setting is None:
         raise ValueError("Tên cài đặt không được hỗ trợ.")

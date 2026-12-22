@@ -14,6 +14,7 @@ import uuid
 import warnings
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from urllib.parse import urlparse
 
 G_LLM = "Nhà cung cấp LLM"
@@ -332,6 +333,20 @@ def _check_origin(name: str, origin: str) -> None:
         raise ValueError(f"{name}: origin phải là 'ui' hoặc 'cli'.")
 
 
+def _audit(name: str, action: str, origin: str) -> None:
+    """Append one value-free line to the audit log (0600)."""
+    line = json.dumps(
+        {"time": datetime.now(timezone.utc).isoformat(), "name": name, "action": action, "origin": origin}
+    )
+    os.makedirs(os.path.dirname(AUDIT_FILE), exist_ok=True)
+    fd = os.open(AUDIT_FILE, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        os.write(fd, (line + "\n").encode("utf-8"))
+    finally:
+        os.close(fd)
+
+
 def set_value(name: str, value: str, origin: str) -> None:
     """Validate and store one setting, and expose it in this process."""
     _check_origin(name, origin)
@@ -359,6 +374,28 @@ def set_value(name: str, value: str, origin: str) -> None:
     if before in ("store", "none"):
         os.environ[name] = value
         _provided[name] = value
+    _audit(name, "set", origin)
+
+
+def unset(name: str, origin: str) -> None:
+    """Remove one setting from the store (and from os.environ when it came from the store)."""
+    _check_origin(name, origin)
+    if not isinstance(name, str) or name not in SETTINGS:
+        raise ValueError(f"{name}: tên cài đặt không được hỗ trợ.")
+
+    from tradingagents.dataflows.files import locked
+
+    before = source(name)
+    os.makedirs(SETTINGS_DIR, exist_ok=True)
+    with locked(STORE_FILE):
+        values = _read_store_or_raise()
+        if name in values:
+            del values[name]
+            _write_store(values)
+    if before == "store":
+        os.environ.pop(name, None)
+        _provided.pop(name, None)
+    _audit(name, "unset", origin)
 
 
 # --- loading into the process (stream s3) ------------------------------------

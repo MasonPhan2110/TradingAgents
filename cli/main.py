@@ -1,7 +1,7 @@
 import os
 import sys
 from enum import StrEnum
-from typing import Annotated
+from typing import Annotated, NoReturn
 
 import typer
 from rich.markup import escape
@@ -10,6 +10,7 @@ from cli.display import console
 from cli.models import AnalystType, AssetType
 from cli.prompts import filter_analysts_for_asset_type, parse_analysts
 from cli.run import run_analysis
+from tradingagents import settings_store
 from tradingagents.backtest import iter_grid, run_backtest, summarize
 from tradingagents.default_config import DEFAULT_CONFIG
 from tradingagents.llm_clients.signed_in import SIGNED_IN_PROVIDERS
@@ -721,6 +722,73 @@ def paper_status(basket: Annotated[str, typer.Option("--basket", help="VN30")] =
     fees = sum(t["fees"] for t in state["trades"])
     console.print(f"{len(state['trades'])} lệnh khớp, phí và thuế {fees:,.0f} VND; "
                   f"{len(state['pending'])} lệnh đang chờ phiên.")
+
+
+settings_app = typer.Typer(help="Xem và xóa các cài đặt trong kho mã hóa (khóa API, mô hình, đường dẫn).")
+app.add_typer(settings_app, name="settings")
+
+_SOURCE_LABELS = {"env": "Biến môi trường", "dotenv": ".env", "store": "Đã lưu mã hóa", "none": "Chưa đặt"}
+
+
+def _refuse(message: str) -> NoReturn:
+    """Print one red line and leave with exit code 1."""
+    console.print(f"[red]{escape(message)}[/red]", soft_wrap=True, highlight=False, emoji=False)
+    raise typer.Exit(code=1)
+
+
+def _check_setting_name(name: str) -> None:
+    """Refuse a name that is not in the registry (case matters)."""
+    if name not in settings_store.SETTINGS:
+        _refuse(f"{name}: tên cài đặt không được hỗ trợ. Xem `tradingagents settings list`.")
+
+
+def _display_value(name: str, value: str) -> str:
+    """A value as it may be shown: masked when the setting is secret."""
+    return settings_store.mask(value) if settings_store.SETTINGS[name].secret else value
+
+
+def _refuse_store_error(exc: Exception) -> NoReturn:
+    """Refuse with the store's message for a StoreError, RuntimeError or OSError."""
+    if isinstance(exc, settings_store.StoreError):
+        _refuse(settings_store.unreadable_message())
+    if isinstance(exc, OSError):
+        _refuse(f"Không ghi được kho cài đặt {settings_store.STORE_FILE}: {type(exc).__name__}.")
+    _refuse(str(exc))
+
+
+@settings_app.command("list")
+def settings_list():
+    """Liệt kê mọi cài đặt, nguồn của giá trị và giá trị (khóa bí mật được che)."""
+    # Plain text: no markup, emoji codes or wrapping, so names and values show exactly.
+    plain = {"markup": False, "emoji": False, "highlight": False, "soft_wrap": True}
+    for group in settings_store.GROUPS:
+        console.print(group, style="bold", **plain)
+        for name, setting in settings_store.SETTINGS.items():
+            if setting.group != group:
+                continue
+            source = settings_store.source(name)
+            line = f"  {name}  [{_SOURCE_LABELS[source]}]"
+            if source != "none":
+                line += f"  {_display_value(name, os.environ.get(name, ''))}"
+            console.print(line, **plain)
+
+
+@settings_app.command("unset")
+def settings_unset(name: Annotated[str, typer.Argument(help="Tên cài đặt, ví dụ OPENAI_API_KEY")]):
+    """Xóa một cài đặt khỏi kho mã hóa (không sửa .env)."""
+    _check_setting_name(name)
+    try:
+        if name not in settings_store.stored_names():
+            console.print(f"{name}: không có gì được lưu trong kho.", soft_wrap=True, highlight=False)
+            return
+        settings_store.unset(name, "cli")
+    except (settings_store.StoreError, RuntimeError, OSError) as exc:
+        _refuse_store_error(exc)
+    console.print(f"Đã xóa {name} khỏi kho mã hóa.", soft_wrap=True, highlight=False)
+    remaining = settings_store.source(name)
+    if remaining != "none":
+        where = "biến môi trường" if remaining == "env" else "tệp .env"
+        console.print(f"[yellow]{name} vẫn được đặt bởi {where}.[/yellow]", soft_wrap=True, highlight=False)
 
 
 @app.command()

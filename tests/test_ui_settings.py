@@ -118,3 +118,8 @@ def test_remote_writes_env_parsing(monkeypatch, raw, expected):
     else:
         monkeypatch.setenv("TRADINGAGENTS_UI_SETTINGS_REMOTE_WRITES", raw)
     assert dc.build_default_config()["ui_settings_remote_writes"] is expected
+
+
+def test_get_ignores_guard_header_and_origin(client):
+    r = client.get("/api/settings", headers={"Origin": "http://evil.example"})
+    assert r.status_code == 200 and "groups" in r.json()

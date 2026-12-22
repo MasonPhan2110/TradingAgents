@@ -197,7 +197,7 @@ def test_secret_not_in_error(home):
         ss.set_value("TRADINGAGENTS_MAX_TOKENS", secret, "cli")
     assert secret not in str(e.value)
     with pytest.raises(ValueError) as e:
-        ss.set_value("FRED_API_KEY", secret + "\n", "cli")
+        ss.set_value("FRED_API_KEY", secret + "\nx", "cli")
     assert secret not in str(e.value)
 
 

@@ -300,3 +300,63 @@ def test_no_echo_in_any_outcome(client, monkeypatch, caplog):
     for r in outs:
         assert LEAK not in r.text
     assert all(LEAK not in rec.getMessage() and LEAK not in str(rec.args) for rec in caplog.records)
+
+
+# ---- DELETE /api/settings/{name} ----
+
+def delete(c, name="OPENAI_API_KEY", headers=HDR):
+    return c.delete(f"/api/settings/{name}", headers=headers)
+
+
+def test_delete_guards(client, pub_client):
+    assert delete(client, headers={}).status_code == 403
+    assert delete(client, headers={**HDR, "Origin": "http://evil.example"}).status_code == 403
+    assert delete(pub_client, headers={**HDR, "Host": PUB}).status_code == 403
+    assert audit_lines() == []
+
+
+def test_delete_unknown_404(client):
+    assert delete(client, "FOO_BAR").status_code == 404
+    assert audit_lines() == []
+
+
+def test_delete_store_key(client):
+    import json
+    import os
+    put(client)
+    r = delete(client)
+    assert r.status_code == 200
+    assert r.json() == {"name": "OPENAI_API_KEY", "source": "none", "is_set": False, "value": "",
+                        "restart_required": False}
+    assert "OPENAI_API_KEY" not in os.environ and ss.source("OPENAI_API_KEY") == "none"
+    rec = json.loads(audit_lines()[-1])
+    assert (rec["action"], rec["origin"]) == ("unset", "ui")
+
+
+def test_delete_idempotent_with_audit(client):
+    import json
+    assert delete(client).status_code == 200
+    assert delete(client).status_code == 200
+    recs = [json.loads(x) for x in audit_lines()]
+    assert [(r["action"], r["origin"]) for r in recs] == [("unset", "ui")] * 2
+
+
+def test_delete_env_key_unchanged(client, monkeypatch):
+    import os
+    monkeypatch.setenv("OPENAI_API_KEY", SECRET_ENV)
+    r = delete(client)
+    assert r.status_code == 200 and r.json()["source"] == "env" and r.json()["is_set"] is True
+    assert os.environ["OPENAI_API_KEY"] == SECRET_ENV and SECRET_ENV not in r.text
+
+
+def test_delete_runtime_error_503(client, monkeypatch):
+    def boom(*_a):
+        raise RuntimeError("Kho cài đặt không đọc được.")
+    monkeypatch.setattr(ss, "unset", boom)
+    r = delete(client)
+    assert r.status_code == 503 and r.json()["detail"] == "Kho cài đặt không đọc được."
+
+
+def test_delete_restart_required(client):
+    assert delete(client, "TRADINGAGENTS_UI_ALLOWED_HOSTS").json()["restart_required"] is True
+    assert delete(client, "TRADINGAGENTS_MAX_DEBATE_ROUNDS").json()["restart_required"] is False

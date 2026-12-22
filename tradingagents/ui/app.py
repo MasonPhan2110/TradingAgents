@@ -1,7 +1,10 @@
 """The UI's web server: read-only routes over ``views``, a server-sent event stream that carries
 the overview after each scan, and the React build. The CLI binds it to 127.0.0.1; it has no
-route that places an order. Writes: the TCBS login and the settings routes (``/api/settings``,
-over ``settings_store``: GET lists every setting with its source and a masked secret, never a plaintext)."""
+route that places an order. Writes: the TCBS login and the settings routes (``PUT`` and ``DELETE``
+``/api/settings/{name}``, over ``settings_store``). The settings writes are loopback-only by default
+(a switch turns that off), need the ``X-TradingAgents-Settings: 1`` header and a matching Origin, and
+refuse keys held by the environment or ``.env``. ``GET /api/settings`` lists every setting with its source;
+no settings route ever returns a secret in plaintext."""
 
 from __future__ import annotations
 
@@ -476,6 +479,18 @@ def create_app(config: dict, basket: str = "VN30", loop=None, now: Callable = ra
                                      "hãy xóa nó khỏi .env (hoặc môi trường) trước rồi mới đổi ở đây.")
         try:
             await run_in_threadpool(settings_store.set_value, name, value, "ui")
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+        except RuntimeError as exc:
+            raise HTTPException(503, str(exc)) from None
+        return settings_write_result(name)
+
+    @app.delete("/api/settings/{name}", dependencies=[Depends(settings_write_guard)])
+    async def settings_delete(name: str):
+        if name not in settings_store.SETTINGS:
+            raise HTTPException(404, "Không có cài đặt này.")
+        try:
+            await run_in_threadpool(settings_store.unset, name, "ui")
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from None
         except RuntimeError as exc:

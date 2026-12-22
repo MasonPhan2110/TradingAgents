@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="vi" data-theme="dark">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>t330: Cài đặt</title>
+<style>
+:root { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 14px; }
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #121110; --panel: #1c1a17; --panel-2: #24211c; --text: #efe9df; --muted: #a39a8c; --line: #3a342b;
+  --accent: #f0a640; --accent-bg: #3a2a12; --info: #6cb4ff;
+  --up: #4cc27f; --down: #ef6b6b; --warn: #e2a64a; --bad-bg: #3a1f1f; --warn-bg: #3a2f1c;
+  --floor: #15130f; --floor-line: #221f19; --wall: #5b5243; --room-floor: #1f1b15; --desk: #6e5a3c;
+  --screen: #2c4a68; --board-bg: #060606;
+}
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f7f7f5; --panel: #ffffff; --panel-2: #f1efe9; --text: #1d1d1b; --muted: #6b6b66; --line: #e2e1dc;
+  --accent: #9a5a00; --accent-bg: #fdf3e1; --info: #1f63b0;
+  --up: #187a42; --down: #c93b3b; --warn: #8a5a12; --bad-bg: #fbe9e9; --warn-bg: #fdf3e1;
+  --floor: #e6e1d6; --floor-line: #d6cfc0; --wall: #857a68; --room-floor: #faf6ee; --desk: #c4a274;
+  --screen: #3d5f84; --board-bg: #161513;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); }
+/* existing product rules */
+.shell { display: grid; grid-template-columns: 220px minmax(0, 1fr); border: 1px solid var(--line); }
+.sidebar { padding-bottom: 16px; background: var(--panel); border-right: 1px solid var(--line); }
+.brand { padding: 14px 16px; font-size: 16px; font-weight: 700; }
+.label { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.nav-group { padding: 14px 16px 4px; }
+.nav-item { display: flex; align-items: center; height: 36px; margin: 0 8px; padding: 0 16px 0 13px; border-left: 3px solid transparent; border-radius: 6px; }
+.nav-item.on { background: var(--accent-bg); color: var(--accent); font-weight: 600; border-left-color: var(--accent); }
+.content { min-width: 0; padding: 16px; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+.muted { color: var(--muted); font-size: 12px; }
+.banner { padding: 8px 12px; border-radius: 6px; margin-bottom: 8px; background: var(--warn-bg); overflow-wrap: anywhere; }
+.banner.bad { background: var(--bad-bg); }
+.office-title { margin: 0; font-size: 18px; font-weight: 600; }
+/* new: Settings (t330) */
+.settings-screen { display: flex; flex-direction: column; gap: 12px; max-width: 900px; }
+.settings-screen > .banner { margin-bottom: 0; }
+.settings-screen > p { margin: 0; }
+.settings-group h2 { margin: 0 0 4px; font-size: 15px; font-weight: 600; }
+.settings-list { list-style: none; margin: 0; padding: 0; }
+.settings-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 16px; padding: 10px 0;
+  border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.settings-row:last-child { border-bottom: 0; }
+.settings-id { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 4px; }
+.settings-id code { min-width: 0; color: var(--muted); font-size: 12px; }
+.source-badge { padding: 1px 6px; border: 1px solid; border-radius: 8px; font-size: 11px; white-space: nowrap; color: var(--muted); }
+.source-badge.store { color: var(--up); }
+.source-badge.env, .source-badge.dotenv { color: var(--warn); background: var(--warn-bg); }
+.settings-side { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.settings-value { font-family: ui-monospace, monospace; font-size: 13px; }
+.settings-form { display: flex; gap: 8px; }
+.settings-form input { flex: 1; min-width: 0; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--bg); color: var(--text); font-size: 13px; }
+.settings-form input::placeholder { color: var(--muted); opacity: 1; }
+.settings-screen button, .settings-form button, .bar button { padding: 6px 14px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--panel); color: var(--text); font-size: 13px; cursor: pointer; }
+.settings-form .settings-delete { color: var(--down); }
+.settings-form :disabled { opacity: .5; cursor: not-allowed; }
+.settings-form :focus-visible, .settings-screen button:focus-visible, .settings-form .focus { outline: 2px solid var(--accent); outline-offset: 2px; }
+.settings-msg { grid-column: 1 / -1; font-size: 13px; }
+.settings-msg [role="status"] > *, .settings-msg .banner { margin: 8px 0 0; }
+.settings-ok { color: var(--up); }
+/* the product does this below 600px */
+.narrow .settings-row { grid-template-columns: minmax(0, 1fr); row-gap: 8px; }
+.narrow .settings-msg { margin-top: -8px; }
+.narrow .settings-form { flex-wrap: wrap; }
+.narrow .settings-form input { flex: 1 0 100%; }
+/* mock-up frame only */
+.sheet { padding: 24px; max-width: 1240px; margin: 0 auto; }
+.sheet > h2 { margin: 32px 0 12px; font-size: 16px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 540px), 1fr)); gap: 16px; }
+.card { min-width: 0; }
+.card h3 { margin: 0 0 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.pages .card > div { border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+.phone { width: 360px; max-width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 12px 10px; }
+.bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+@media (max-width: 760px) { .shell { grid-template-columns: minmax(0, 1fr); } .sidebar { display: none; } }
+</style></head>
+<body><div class="sheet">
+<div class="bar"><strong>t330 · Cài đặt (#/settings) · bản thiết kế, giá trị minh họa</strong>
+<button type="button" onclick="const r=document.documentElement;r.dataset.theme=r.dataset.theme==='dark'?'light':'dark'">Đổi sáng / tối</button></div>
+<h2>1. Trang chính</h2><div class="shell"><div class="sidebar"><div class="brand">TradingAgents</div><div class="nav-group label">TỔNG QUAN</div><div class="nav-item">Văn phòng AI</div><div class="nav-item">Dashboard</div><div class="nav-group label">GIAO DỊCH</div><div class="nav-item">Điều khiển</div><div class="nav-item">Backtest</div><div class="nav-item">Tài khoản</div><div class="nav-group label">HỆ THỐNG</div><div class="nav-item on">Cài đặt</div></div><div class="content"><div class="settings-screen"><h1 class="office-title">Cài đặt</h1><div class="banner">Giá trị lưu ở đây được mã hóa trên máy này. Khóa bí mật không bao giờ được gửi đầy đủ về trình duyệt, chỉ hiện dạng che.</div>
+<section class="panel settings-group"><h2>Nhà cung cấp LLM</h2><ul class="settings-list">
+<li class="settings-row"><div><div>Khóa API OpenAI.</div><div class="settings-id"><code>OPENAI_API_KEY</code><span class="source-badge store">Đã lưu mã hóa</span></div></div><div class="settings-side"><div><span class="muted">Giá trị (đã che):</span> <span class="settings-value">••••f3Qa</span></div><div class="settings-form"><input type="password" autocomplete="off" aria-label="Giá trị mới cho OPENAI_API_KEY" placeholder="Nhập giá trị mới để thay" value=""><button type="button" aria-label="Lưu OPENAI_API_KEY" disabled>Lưu</button><button type="button" class="settings-delete" aria-label="Xóa OPENAI_API_KEY">Xóa</button></div></div><div class="settings-msg"><div role="status"></div></div></li>
+<li class="settings-row"><div><div>Khóa API Anthropic (Claude).</div><div class="settings-id"><code>ANTHROPIC_API_KEY</code><span class="source-badge dotenv">.env</span></div></div><div class="settings-side"><div><span class="muted">Giá trị (đã che):</span> <span class="settings-value">••••9kLm</span></div><div class="muted">Chỉ đọc. Muốn sửa ở đây, hãy xóa dòng của cài đặt này khỏi file .env rồi khởi động lại <code>tradingagents ui</code>.</div></div><div class="settings-msg"><div role="status"></div></div></li>
+<li class="settings-row"><div><div>Khóa API Google (Gemini).</div><div class="settings-id"><code>GOOGLE_API_KEY</code><span class="source-badge env">Biến môi trường</span></div></div><div class="settings-side"><div><span class="muted">Giá trị (đã che):</span> <span class="settings-value">••••x7Tz</span></div><div class="muted">Chỉ đọc. Muốn sửa ở đây, hãy xóa biến môi trường này rồi khởi động lại <code>tradingagents ui</code>.</div></div><div class="settings-msg"><div role="status"></div></div></li>
+<li class="settings-row"><div><div>Khóa API DeepSeek.</div><div class="settings-id"><code>DEEPSEEK_API_KEY</code><span class="source-badge none">Chưa đặt</span></div></div><div class="settings-side"><div class="settings-form"><input type="password" autocomplete="off" aria-label="Giá trị mới cho DEEPSEEK_API_KEY" placeholder="Nhập giá trị" value=""><button type="button" aria-label="Lưu DEEPSEEK_API_KEY" disabled>Lưu</button></div></div><div class="settings-msg"><div role="status"></div></div></li>
+<li class="settings-row"><div><div>Vùng AWS cho Bedrock, ví dụ us-west-2.</div><div class="settings-id"><code>AWS_DEFAULT_REGION</code><span class="source-badge none">Chưa đặt</span></div></div><div class="settings-side"><div class="settings-form"><input type="text" autocomplete="off" aria-label="Giá trị của AWS_DEFAULT_REGION" placeholder="Nhập giá trị" value=""><button type="button" aria-label="Lưu AWS_DEFAULT_REGION" disabled>Lưu</button></div></div><div class="settings-msg"><div role="status"></div></div></li>
+</ul></section>
+<section class="panel settings-group"><h2>Mô hình</h2><ul class="settings-list">
+<li class="settings-row"><div><div>Ngôn ngữ của báo cáo.</div><div class="settings-id"><code>TRADINGAGENTS_OUTPUT_LANGUAGE</code><span class="source-badge store">Đã lưu mã hóa</span></div></div><div class="settings-side"><div><span class="muted">Giá trị:</span> <span class="settings-value">Vietnamese</span></div><div class="settings-form"><input type="text" autocomplete="off" aria-label="Giá trị của TRADINGAGENTS_OUTPUT_LANGUAGE" placeholder="Nhập giá trị" value="Vietnamese"><button type="button" aria-label="Lưu TRADINGAGENTS_OUTPUT_LANGUAGE" disabled>Lưu</button><button type="button" class="settings-delete" aria-label="Xóa TRADINGAGENTS_OUTPUT_LANGUAGE">Xóa</button></div></div><div class="settings-msg"><div role="status"></div></div></li>
+<li class="settings-row"><div><div>Số vòng tranh luận tối đa.</div><div class="settings-id"><code>TRADINGAGENTS_MAX_DEBATE_ROUNDS</code><span class="source-badge dotenv">.env</span></div></div><div class="settings-side"><div><span class="muted">Giá trị:</span> <span class="settings-value">2</span></div><div class="muted">Chỉ đọc. Muốn sửa ở đây, hãy xóa dòng của cài đặt này khỏi file .env rồi khởi động lại <code>tradingagents ui</code>.</div></div><div class="settings-msg"><div role="status"></div></div></li>
+</ul></section>
+</div></div></div>
+<h2>2. Trạng thái của một dòng</h2><div class="cards"><div class="card"><h3>Đang gõ khóa mới (ô đang có tiêu điểm)</h3><div class="panel"><ul class="settings-list"><li class="settings-row"><div><div>Khóa API OpenAI.</div><div class="settings-id"><code>OPENAI_API_KEY</code><span class="source-badge store">Đã lưu mã hóa</span></div></div><div class="settings-side"><div><span class="muted">Giá trị (đã che):</span> <span class="settings-value">••••f3Qa</span></div><div class="settings-form"><input class="focus" type="password" autocomplete="off" aria-label="Giá trị mới cho OPENAI_API_KEY" placeholder="Nhập giá trị mới để thay" value="xxxxxxxxxxxxxxxx"><button type="button" aria-label="Lưu OPENAI_API_KEY">Lưu</button><button type="button" class="settings-delete" aria-label="Xóa OPENAI_API_KEY">Xóa</button></div></div><div class="settings-msg"><div role="status"></div></div></li>
+</ul></div></div>
+<div class="card"><h3>Đang lưu: ô đã trống ngay khi gửi</h3><div class="panel"><ul class="settings-list"><li class="settings-row"><div><div>Khóa API OpenAI.</div><div class="settings-id"><code>OPENAI_API_KEY</code><span class="source-badge store">Đã lưu mã hóa</span></div></div><div class="settings-side"><div><span class="muted">Giá trị (đã che):</span> <span class="settings-value">••••f3Qa</span></div><div class="settings-form"><input type="password" autocomplete="off" aria-label="Giá trị mới cho OPENAI_API_KEY" placeholder="Nhập giá trị mới để thay" value="" disabled><button type="button" aria-label="Lưu OPENAI_API_KEY" disabled>Lưu</button><button type="button" class="settings-delete" aria-label="Xóa OPENAI_API_KEY" disabled>Xóa</button></div></div><div class="settings-msg"><div role="status"><div class="muted">Đang lưu…</div></div></div></li>
+</ul></div></div>
+<div class="card"><h3>Đã lưu</h3><div class="panel"><ul class="settings-list"><li class="settings-row"><div><div>Khóa API OpenAI.</div><div class="settings-id"><code>OPENAI_API_KEY</code><span class="source-badge store">Đã lưu mã hóa</span></div></div><div class="settings-side"><div><span class="muted">Giá trị (đã che):</span> <span class="settings-value">••••Zp81</span></div><div class="settings-form"><input type="password" autocomplete="off" aria-label="Giá trị mới cho OPENAI_API_KEY" placeholder="Nhập giá trị mới để thay" value=""><button type="button" aria-label="Lưu OPENAI_API_KEY" disabled>Lưu</button><button type="button" class="settings-delete" aria-label="Xóa OPENAI_API_KEY">Xóa</button></div></div><div class="settings-msg"><div role="status"><div class="settings-ok">Đã lưu giá trị mới.</div></div></div></li>
+</ul></div></div>
+<div class="card"><h3>Đang xóa</h3><div class="panel"><ul class="settings-list"><li class="settings-row"><div><div>Khóa API OpenAI.</div><div class="settings-id"><code>OPENAI_API_KEY</code><span class="source-badge store">Đã lưu mã hóa</span></div></div><div class="settings-side"><div><span class="muted">Giá trị (đã che):</span> <span class="settings-value">••••f3Qa</span></div><div class="settings-form"><input type="password" autocomplete="off" aria-label="Giá trị mới cho OPENAI_API_KEY" placeholder="Nhập giá trị mới để thay" value="" disabled><button type="button" aria-label="Lưu OPENAI_API_KEY" disabled>Lưu</button><button type="button" class="settings-delete" aria-label="Xóa OPENAI_API_KEY" disabled>Xóa</button></div></div><div class="settings-msg"><div role="status"><div class="muted">Đang xóa…</div></div></div></li>
+</ul></div></div>
+<div class="card"><h3>Đã xóa</h3><div class="panel"><ul class="settings-list"><li class="settings-row"><div><div>Khóa API OpenAI.</div><div class="settings-id"><code>OPENAI_API_KEY</code><span class="source-badge none">Chưa đặt</span></div></div><div class="settings-side"><div class="settings-form"><input type="password" autocomplete="off" aria-label="Giá trị mới cho OPENAI_API_KEY" placeholder="Nhập giá trị" value=""><button type="button" aria-label="Lưu OPENAI_API_KEY" disabled>Lưu</button></div></div><div class="settings-msg"><div role="status"><div class="settings-ok">Đã xóa giá trị đã lưu.</div></div></div></li>
+</ul></div></div>
+<div class="card"><h3>Đã lưu, cần khởi động lại</h3><div class="panel"><ul class="settings-list"><li class="settings-row"><div><div>Các tên miền được phép vào giao diện web, cách nhau bằng dấu phẩy.</div><div class="settings-id"><code>TRADINGAGENTS_UI_ALLOWED_HOSTS</code><span class="source-badge store">Đã lưu mã hóa</span></div></div><div class="settings-side"><div><span class="muted">Giá trị:</span> <span class="settings-value">trade.example.com</span></div><div class="settings-form"><input type="text" autocomplete="off" aria-label="Giá trị của TRADINGAGENTS_UI_ALLOWED_HOSTS" placeholder="Nhập giá trị" value="trade.example.com"><button type="button" aria-label="Lưu TRADINGAGENTS_UI_ALLOWED_HOSTS" disabled>Lưu</button><button type="button" class="settings-delete" aria-label="Xóa TRADINGAGENTS_UI_ALLOWED_HOSTS">Xóa</button></div></div><div class="settings-msg"><div role="status"><div class="settings-ok">Đã lưu giá trị mới.</div><div class="banner">Khởi động lại <code>tradingagents ui</code> để thay đổi có hiệu lực.</div></div></div></li>
+</ul></div></div>
+<div class="card"><h3>400: giá trị không bí mật giữ chữ đã gõ</h3><div class="panel"><ul class="settings-list"><li class="settings-row"><div><div>Số vòng tranh luận tối đa.</div><div class="settings-id"><code>TRADINGAGENTS_MAX_DEBATE_ROUNDS</code><span class="source-badge store">Đã lưu mã hóa</span></div></div><div class="settings-side"><div><span class="muted">Giá trị:</span> <span class="settings-value">2</span></div><div class="settings-form"><input type="text" autocomplete="off" aria-label="Giá trị của TRADINGAGENTS_MAX_DEBATE_ROUNDS" placeholder="Nhập giá trị" value="hai"><button type="button" aria-label="Lưu TRADINGAGENTS_MAX_DEBATE_ROUNDS">Lưu</button><button type="button" class="settings-delete" aria-label="Xóa TRADINGAGENTS_MAX_DEBATE_ROUNDS">Xóa</button></div></div><div class="settings-msg"><div role="status"></div><div class="banner bad" role="alert">TRADINGAGENTS_MAX_DEBATE_ROUNDS: giá trị không hợp lệ, cần một số nguyên.</div></div></li>
+</ul></div></div>
+<div class="card"><h3>403: mở qua tên miền công khai</h3><div class="panel"><ul class="settings-list"><li class="settings-row"><div><div>Khóa API OpenAI.</div><div class="settings-id"><code>OPENAI_API_KEY</code><span class="source-badge store">Đã lưu mã hóa</span></div></div><div class="settings-side"><div><span class="muted">Giá trị (đã che):</span> <span class="settings-value">••••f3Qa</span></div><div class="settings-form"><input type="password" autocomplete="off" aria-label="Giá trị mới cho OPENAI_API_KEY" placeholder="Nhập giá trị mới để thay" value=""><button type="button" aria-label="Lưu OPENAI_API_KEY" disabled>Lưu</button><button type="button" class="settings-delete" aria-label="Xóa OPENAI_API_KEY">Xóa</button></div></div><div class="settings-msg"><div role="status"></div><div class="banner bad" role="alert">Chỉ có thể thay đổi cài đặt từ chính máy chạy dịch vụ (127.0.0.1 / localhost).</div></div></li>
+</ul></div></div>
+<div class="card"><h3>409: vừa được đặt trong .env</h3><div class="panel"><ul class="settings-list"><li class="settings-row"><div><div>Khóa API OpenAI.</div><div class="settings-id"><code>OPENAI_API_KEY</code><span class="source-badge none">Chưa đặt</span></div></div><div class="settings-side"><div class="settings-form"><input type="password" autocomplete="off" aria-label="Giá trị mới cho OPENAI_API_KEY" placeholder="Nhập giá trị" value=""><button type="button" aria-label="Lưu OPENAI_API_KEY" disabled>Lưu</button></div></div><div class="settings-msg"><div role="status"></div><div class="banner bad" role="alert">OPENAI_API_KEY đang được đặt trong .env hoặc biến môi trường; hãy xóa nó khỏi .env (hoặc môi trường) trước rồi mới đổi ở đây.</div></div></li>
+</ul></div></div>
+<div class="card"><h3>Mất kết nối</h3><div class="panel"><ul class="settings-list"><li class="settings-row"><div><div>Khóa API OpenAI.</div><div class="settings-id"><code>OPENAI_API_KEY</code><span class="source-badge store">Đã lưu mã hóa</span></div></div><div class="settings-side"><div><span class="muted">Giá trị (đã che):</span> <span class="settings-value">••••f3Qa</span></div><div class="settings-form"><input type="password" autocomplete="off" aria-label="Giá trị mới cho OPENAI_API_KEY" placeholder="Nhập giá trị mới để thay" value=""><button type="button" aria-label="Lưu OPENAI_API_KEY" disabled>Lưu</button><button type="button" class="settings-delete" aria-label="Xóa OPENAI_API_KEY">Xóa</button></div></div><div class="settings-msg"><div role="status"></div><div class="banner bad" role="alert">Không gửi được yêu cầu. Kiểm tra tradingagents ui còn chạy không.</div></div></li>
+</ul></div></div>
+<div class="card"><h3>Giá trị rất dài</h3><div class="panel"><ul class="settings-list"><li class="settings-row"><div><div>Địa chỉ API của nhà cung cấp LLM.</div><div class="settings-id"><code>TRADINGAGENTS_LLM_BACKEND_URL</code><span class="source-badge store">Đã lưu mã hóa</span></div></div><div class="settings-side"><div><span class="muted">Giá trị:</span> <span class="settings-value">llm.may-chu-noi-bo-rat-dai.may-chu-noi-bo-rat-dai.may-chu-noi-bo-rat-dai.may-chu-noi-bo-rat-dai.may-chu-noi-bo-rat-dai.may-chu-noi-bo-rat-dai.example.com/v1</span></div><div class="settings-form"><input type="text" autocomplete="off" aria-label="Giá trị của TRADINGAGENTS_LLM_BACKEND_URL" placeholder="Nhập giá trị" value="llm.may-chu-noi-bo-rat-dai.may-chu-noi-bo-rat-dai.may-chu-noi-bo-rat-dai.may-chu-noi-bo-rat-dai.may-chu-noi-bo-rat-dai.may-chu-noi-bo-rat-dai.example.com/v1"><button type="button" aria-label="Lưu TRADINGAGENTS_LLM_BACKEND_URL" disabled>Lưu</button><button type="button" class="settings-delete" aria-label="Xóa TRADINGAGENTS_LLM_BACKEND_URL">Xóa</button></div></div><div class="settings-msg"><div role="status"></div></div></li>
+</ul></div></div>
+</div>
+<h2>3. Trạng thái của cả trang</h2><div class="cards pages"><div class="card"><h3>Đang tải</h3><div class="settings-screen"><h1 class="office-title">Cài đặt</h1><div class="banner">Giá trị lưu ở đây được mã hóa trên máy này. Khóa bí mật không bao giờ được gửi đầy đủ về trình duyệt, chỉ hiện dạng che.</div>
+<p class="muted">Đang tải…</p></div></div>
+<div class="card"><h3>Không tải được</h3><div class="settings-screen"><h1 class="office-title">Cài đặt</h1><div class="banner">Giá trị lưu ở đây được mã hóa trên máy này. Khóa bí mật không bao giờ được gửi đầy đủ về trình duyệt, chỉ hiện dạng che.</div>
+<div class="banner bad">Không đọc được cài đặt: /api/settings: 500</div><div><button type="button">Thử lại</button></div></div></div>
+<div class="card"><h3>Không có cài đặt</h3><div class="settings-screen"><h1 class="office-title">Cài đặt</h1><div class="banner">Giá trị lưu ở đây được mã hóa trên máy này. Khóa bí mật không bao giờ được gửi đầy đủ về trình duyệt, chỉ hiện dạng che.</div>
+<p class="muted">Không có cài đặt nào.</p></div></div>
+</div>
+<h2>4. Cửa sổ hẹp (dưới 600px)</h2><div class="phone narrow"><div class="settings-screen"><h1 class="office-title">Cài đặt</h1><div class="banner">Giá trị lưu ở đây được mã hóa trên máy này. Khóa bí mật không bao giờ được gửi đầy đủ về trình duyệt, chỉ hiện dạng che.</div>
+<section class="panel settings-group"><h2>Truy cập web</h2><ul class="settings-list">
+<li class="settings-row"><div><div>Các tên miền được phép vào giao diện web, cách nhau bằng dấu phẩy.</div><div class="settings-id"><code>TRADINGAGENTS_UI_ALLOWED_HOSTS</code><span class="source-badge store">Đã lưu mã hóa</span></div></div><div class="settings-side"><div><span class="muted">Giá trị:</span> <span class="settings-value">trade.example.com</span></div><div class="settings-form"><input type="text" autocomplete="off" aria-label="Giá trị của TRADINGAGENTS_UI_ALLOWED_HOSTS" placeholder="Nhập giá trị" value="trade.example.com"><button type="button" aria-label="Lưu TRADINGAGENTS_UI_ALLOWED_HOSTS" disabled>Lưu</button><button type="button" class="settings-delete" aria-label="Xóa TRADINGAGENTS_UI_ALLOWED_HOSTS">Xóa</button></div></div><div class="settings-msg"><div role="status"><div class="settings-ok">Đã lưu giá trị mới.</div><div class="banner">Khởi động lại <code>tradingagents ui</code> để thay đổi có hiệu lực.</div></div></div></li>
+<li class="settings-row"><div><div>Mã AUD của ứng dụng Cloudflare Access.</div><div class="settings-id"><code>TRADINGAGENTS_CF_ACCESS_AUD</code><span class="source-badge none">Chưa đặt</span></div></div><div class="settings-side"><div class="settings-form"><input type="password" autocomplete="off" aria-label="Giá trị mới cho TRADINGAGENTS_CF_ACCESS_AUD" placeholder="Nhập giá trị" value=""><button type="button" aria-label="Lưu TRADINGAGENTS_CF_ACCESS_AUD" disabled>Lưu</button></div></div><div class="settings-msg"><div role="status"></div></div></li>
+<li class="settings-row"><div><div>Tên team Cloudflare Zero Trust.</div><div class="settings-id"><code>TRADINGAGENTS_CF_ACCESS_TEAM</code><span class="source-badge dotenv">.env</span></div></div><div class="settings-side"><div><span class="muted">Giá trị:</span> <span class="settings-value">my-team</span></div><div class="muted">Chỉ đọc. Muốn sửa ở đây, hãy xóa dòng của cài đặt này khỏi file .env rồi khởi động lại <code>tradingagents ui</code>.</div></div><div class="settings-msg"><div role="status"></div></div></li>
+</ul></section>
+</div></div>
+</div></body></html>

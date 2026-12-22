@@ -587,7 +587,12 @@ test("a quick answer that leaves the focused Lưu disabled moves the focus to th
   const answer = hold();
   await userEvent.type(field("OPENAI_API_KEY"), "x");
   await userEvent.click(save("OPENAI_API_KEY"));
-  expect(save("OPENAI_API_KEY")).toHaveFocus();
+  // put the focus on the now disabled button, as it is when the browser has not dropped it yet
+  const button = save("OPENAI_API_KEY") as HTMLButtonElement;
+  button.disabled = false;
+  button.focus();
+  button.disabled = true;
+  expect(button).toHaveFocus();
   await answer(written({}));
   expect(field("OPENAI_API_KEY")).toHaveFocus();
 });

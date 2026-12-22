@@ -11,6 +11,7 @@ import json
 import os
 import re
 import uuid
+import warnings
 from collections.abc import Callable
 from dataclasses import dataclass
 from urllib.parse import urlparse
@@ -349,10 +350,80 @@ def set_value(name: str, value: str, origin: str) -> None:
 
     from tradingagents.dataflows.files import locked
 
+    before = source(name)
     os.makedirs(SETTINGS_DIR, exist_ok=True)
     with locked(STORE_FILE):
-        values = _read_store()
+        values = _read_store_or_raise()
         values[name] = value
         _write_store(values)
-    if not os.environ.get(name, "").strip():
+    if before in ("store", "none"):
         os.environ[name] = value
+        _provided[name] = value
+
+
+# --- loading into the process (stream s3) ------------------------------------
+
+# name -> the value this process put into os.environ; source() says 'store' only
+# while os.environ still holds exactly that value.
+_provided: dict[str, str] = {}
+
+
+def _read_store_or_raise() -> dict[str, str]:
+    try:
+        return _read_store()
+    except StoreError:
+        raise RuntimeError(
+            f"Không đọc được kho cài đặt {STORE_FILE}; "
+            "hãy xóa tệp này nếu muốn tạo lại (các giá trị đã lưu sẽ mất)."
+        ) from None
+
+
+def load_into_environ() -> set[str]:
+    """Put stored values into os.environ where it has none. Never raises; returns the names set."""
+    try:
+        values = _read_store()
+    except StoreError:
+        warnings.warn(
+            f"Kho cài đặt {STORE_FILE} không đọc được và đã bị bỏ qua.", RuntimeWarning, stacklevel=2
+        )
+        return set()
+    except Exception:
+        warnings.warn(
+            f"Kho cài đặt {STORE_FILE} gặp lỗi khi đọc và đã bị bỏ qua.", RuntimeWarning, stacklevel=2
+        )
+        return set()
+    done: set[str] = set()
+    for name, value in values.items():
+        if name not in SETTINGS or not value.strip():
+            continue
+        if os.environ.get(name, "").strip():
+            continue
+        os.environ[name] = value
+        _provided[name] = value
+        done.add(name)
+    return done
+
+
+def _dotenv_names() -> set[str]:
+    from dotenv import dotenv_values, find_dotenv
+
+    names: set[str] = set()
+    for filename in (".env", ".env.enterprise"):
+        path = find_dotenv(filename, usecwd=True)
+        if path:
+            names |= {k for k, v in dotenv_values(path).items() if (v or "").strip()}
+    return names
+
+
+def source(name: str) -> str:
+    """Where the current value of a setting comes from: env, dotenv, store or none."""
+    if name not in SETTINGS:
+        raise ValueError(f"{name}: tên cài đặt không được hỗ trợ.")
+    current = os.environ.get(name, "")
+    if not current.strip():
+        return "none"
+    if _provided.get(name) == current:
+        return "store"
+    if name in _dotenv_names():
+        return "dotenv"
+    return "env"

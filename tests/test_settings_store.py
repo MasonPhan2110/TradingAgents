@@ -290,3 +290,260 @@ def test_error_names_setting_for_blank(home):
     with pytest.raises(ValueError) as e:
         ss.set_value("FRED_API_KEY", " ", "cli")
     assert "FRED_API_KEY" in str(e.value)
+
+
+# --- stream s3: loading, precedence, source, corrupt store ---------------------
+
+import json
+import subprocess
+import sys
+import warnings
+
+from cryptography.fernet import Fernet
+
+
+@pytest.fixture
+def fresh(home, monkeypatch):
+    monkeypatch.setattr(ss, "_provided", {})
+    return home
+
+
+def _fresh_load(monkeypatch):
+    """Simulate a new process: forget the key and what this process provided."""
+    for n in list(ss._provided):
+        monkeypatch.delenv(n, raising=False)
+    monkeypatch.setattr(ss, "_key_cache", None)
+    monkeypatch.setattr(ss, "_provided", {})
+    return ss.load_into_environ()
+
+
+def test_round_trip_fresh_load(fresh, monkeypatch):  # AC-9
+    ss.set_value("FRED_API_KEY", "abcdef1234567890", "cli")
+    ss.set_value("TCBS_API_KEY", "tcbs-key-1234567", "ui")
+    ss.set_value("TRADINGAGENTS_MAX_TOOL_ROUNDS", "7", "cli")
+    ss.set_value("FRED_API_KEY", "replaced-value-123", "cli")
+    done = _fresh_load(monkeypatch)
+    assert done == {"FRED_API_KEY", "TCBS_API_KEY", "TRADINGAGENTS_MAX_TOOL_ROUNDS"}
+    assert os.environ["FRED_API_KEY"] == "replaced-value-123"
+    assert os.environ["TCBS_API_KEY"] == "tcbs-key-1234567"
+    assert os.environ["TRADINGAGENTS_MAX_TOOL_ROUNDS"] == "7"
+    assert ss.source("FRED_API_KEY") == "store"
+
+
+def test_no_store_creates_nothing(fresh):  # AC-14
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert ss.load_into_environ() == set()
+    assert not fresh.exists()
+
+
+def _clean_env(d):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("TRADINGAGENTS_")}
+    env["TRADINGAGENTS_SETTINGS_DIR"] = str(d)
+    env["PYTHONPATH"] = str(ROOT)
+    return env
+
+
+def test_import_without_store_creates_no_file(tmp_path):  # AC-14
+    d = tmp_path / "s"
+    r = subprocess.run([sys.executable, "-c", "import tradingagents"], cwd=str(tmp_path),
+                       env=_clean_env(d), capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert not d.exists()
+
+
+def test_init_order_store_reaches_default_config(tmp_path):  # AC-14
+    d = tmp_path / "s"
+    env = _clean_env(d)
+    code = (
+        "from tradingagents import settings_store as ss\n"
+        "ss.set_value('TRADINGAGENTS_MAX_TOOL_ROUNDS','9','cli')\n"
+    )
+    r = subprocess.run([sys.executable, "-c", code], cwd=str(tmp_path), env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    r = subprocess.run(
+        [sys.executable, "-c",
+         "import tradingagents, os\n"
+         "from tradingagents.default_config import DEFAULT_CONFIG as C\n"
+         "print(os.environ['TRADINGAGENTS_MAX_TOOL_ROUNDS'], [v for k, v in C.items() if 'tool_round' in k])"],
+        cwd=str(tmp_path), env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.split()[0] == "9"
+    assert "9" in r.stdout.split(" ", 1)[1]
+
+
+def test_init_calls_load_right_after_dotenv():  # AC-14
+    src = (ROOT / "tradingagents" / "__init__.py").read_text(encoding="utf-8")
+    assert src.index('load_dotenv(find_dotenv(".env.enterprise"') < src.index("settings_store.load_into_environ()")
+
+
+def test_load_never_overwrites_and_skips_unknown(fresh, monkeypatch):  # AC-15
+    ss.set_value("FRED_API_KEY", "store-value-12345", "cli")
+    ss.set_value("TCBS_API_KEY", "store-tcbs-12345", "cli")
+    ss.set_value("VNSTOCK_API_KEY", "store-vns-123456", "cli")
+    values = ss._read_store()
+    values["OLD_REMOVED_NAME"] = "x-value-123456"
+    ss._write_store(values)
+    for n in ("FRED_API_KEY", "TCBS_API_KEY", "VNSTOCK_API_KEY"):
+        monkeypatch.delenv(n, raising=False)
+    monkeypatch.setattr(ss, "_provided", {})
+    monkeypatch.setenv("FRED_API_KEY", "real")
+    monkeypatch.setenv("TCBS_API_KEY", "   ")
+    done = ss.load_into_environ()
+    assert done == {"TCBS_API_KEY", "VNSTOCK_API_KEY"}
+    assert os.environ["FRED_API_KEY"] == "real"
+    assert os.environ["TCBS_API_KEY"] == "store-tcbs-12345"
+    assert "OLD_REMOVED_NAME" not in os.environ
+
+
+def _store_only(monkeypatch):
+    ss.set_value("FRED_API_KEY", "store-value", "cli")
+    monkeypatch.delenv("FRED_API_KEY", raising=False)
+    monkeypatch.setattr(ss, "_provided", {})
+
+
+def _load_dotenv():
+    from dotenv import find_dotenv, load_dotenv
+    load_dotenv(find_dotenv(usecwd=True))
+
+
+def test_precedence_env_beats_all(fresh, monkeypatch, tmp_path):  # AC-16, AC-17
+    _store_only(monkeypatch)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("FRED_API_KEY", "env-value")
+    ss.load_into_environ()
+    assert os.environ["FRED_API_KEY"] == "env-value"
+    assert ss.source("FRED_API_KEY") == "env"
+
+
+def test_precedence_dotenv_beats_store(fresh, monkeypatch, tmp_path):  # AC-16, AC-17
+    _store_only(monkeypatch)
+    (tmp_path / ".env").write_text("FRED_API_KEY=dotenv-value\n")
+    monkeypatch.chdir(tmp_path)
+    _load_dotenv()
+    ss.load_into_environ()
+    assert os.environ["FRED_API_KEY"] == "dotenv-value"
+    assert ss.source("FRED_API_KEY") == "dotenv"
+
+
+def test_precedence_store_only(fresh, monkeypatch, tmp_path):  # AC-16, AC-17
+    _store_only(monkeypatch)
+    monkeypatch.chdir(tmp_path)
+    ss.load_into_environ()
+    assert os.environ["FRED_API_KEY"] == "store-value"
+    assert ss.source("FRED_API_KEY") == "store"
+
+
+def test_precedence_blank_dotenv(fresh, monkeypatch, tmp_path):  # AC-16, AC-17
+    _store_only(monkeypatch)
+    (tmp_path / ".env").write_text("FRED_API_KEY=\n")
+    monkeypatch.chdir(tmp_path)
+    _load_dotenv()
+    ss.load_into_environ()
+    assert os.environ["FRED_API_KEY"] == "store-value"
+    assert ss.source("FRED_API_KEY") == "store"
+
+
+def test_source_none_enterprise_unknown(fresh, monkeypatch, tmp_path):  # AC-17
+    monkeypatch.chdir(tmp_path)
+    assert ss.source("FRED_API_KEY") == "none"
+    monkeypatch.setenv("FRED_API_KEY", "  ")
+    assert ss.source("FRED_API_KEY") == "none"
+    with pytest.raises(ValueError):
+        ss.source("PATH")
+    (tmp_path / ".env.enterprise").write_text("FRED_API_KEY=ent\n")
+    monkeypatch.setenv("FRED_API_KEY", "ent")
+    assert ss.source("FRED_API_KEY") == "dotenv"
+
+
+def test_source_store_lost_when_environ_changed(fresh, monkeypatch, tmp_path):  # AC-17
+    monkeypatch.chdir(tmp_path)
+    ss.set_value("FRED_API_KEY", "store-value", "cli")
+    assert ss.source("FRED_API_KEY") == "store"
+    monkeypatch.setenv("FRED_API_KEY", "other")
+    assert ss.source("FRED_API_KEY") == "env"
+
+
+def test_set_value_respects_higher_precedence(fresh, monkeypatch, tmp_path):  # AC-18
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("FRED_API_KEY", "env-value")
+    ss.set_value("FRED_API_KEY", "store-value", "cli")
+    assert os.environ["FRED_API_KEY"] == "env-value"
+    assert ss.source("FRED_API_KEY") == "env"
+    assert ss._read_store()["FRED_API_KEY"] == "store-value"
+    (tmp_path / ".env").write_text("TCBS_API_KEY=dot-value\n")
+    monkeypatch.setenv("TCBS_API_KEY", "dot-value")
+    ss.set_value("TCBS_API_KEY", "store-tcbs-value", "ui")
+    assert os.environ["TCBS_API_KEY"] == "dot-value"
+    assert ss.source("TCBS_API_KEY") == "dotenv"
+    ss.set_value("VNSTOCK_API_KEY", "vns-value-1234", "cli")
+    assert os.environ["VNSTOCK_API_KEY"] == "vns-value-1234" and ss.source("VNSTOCK_API_KEY") == "store"
+    ss.set_value("VNSTOCK_API_KEY", "vns-value-5678", "cli")
+    assert os.environ["VNSTOCK_API_KEY"] == "vns-value-5678"
+
+
+@pytest.mark.parametrize("variant", ["random", "truncated", "non_object", "other_key", "bad_values"])
+def test_corrupt_store_warns_once(fresh, monkeypatch, variant):  # AC-26, AC-27
+    ss.set_value("FRED_API_KEY", "abcdef1234567890", "cli")
+    key = (fresh / "settings.key").read_bytes()
+    good = (fresh / "settings.enc").read_bytes()
+    if variant == "random":
+        data = os.urandom(80)
+    elif variant == "truncated":
+        data = good[: len(good) // 2]
+    elif variant == "non_object":
+        data = Fernet(key).encrypt(b"[1, 2, 3]")
+    elif variant == "bad_values":
+        data = Fernet(key).encrypt(json.dumps({"schema_version": 1, "values": [1]}).encode())
+    else:
+        data = Fernet(Fernet.generate_key()).encrypt(
+            b'{"schema_version":1,"values":{"FRED_API_KEY":"leakme-123456"}}')
+    (fresh / "settings.enc").write_bytes(data)
+    monkeypatch.delenv("FRED_API_KEY", raising=False)
+    monkeypatch.setattr(ss, "_provided", {})
+    monkeypatch.setattr(ss, "_key_cache", None)
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        assert ss.load_into_environ() == set()
+    assert len(w) == 1
+    msg = str(w[0].message)
+    assert ss.STORE_FILE in msg
+    assert "abcdef1234567890" not in msg and "leakme" not in msg
+    assert "FRED_API_KEY" not in os.environ
+    with pytest.raises(RuntimeError) as e:
+        ss.set_value("TCBS_API_KEY", "zzzzzzzzzzzzzzzz", "cli")
+    assert ss.STORE_FILE in str(e.value)
+    assert (fresh / "settings.enc").read_bytes() == data
+    assert "TCBS_API_KEY" not in os.environ
+
+
+def test_corrupt_store_import_succeeds(tmp_path):  # AC-26
+    d = tmp_path / "s"
+    d.mkdir()
+    (d / "settings.enc").write_bytes(b"not a token")
+    r = subprocess.run([sys.executable, "-c", "import tradingagents"], cwd=str(tmp_path),
+                       env=_clean_env(d), capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert r.stderr.count("settings.enc") == 1
+
+
+@pytest.mark.parametrize("exc", [PermissionError("denied"), OSError("io")])
+def test_unreadable_dir_warns(fresh, monkeypatch, exc):  # AC-28
+    fresh.mkdir(parents=True)
+    (fresh / "settings.enc").write_bytes(b"x")
+    real_open = open
+
+    def fake_open(path, *a, **k):
+        if str(path) == ss.STORE_FILE:
+            raise exc
+        return real_open(path, *a, **k)
+    monkeypatch.setattr("builtins.open", fake_open)
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        assert ss.load_into_environ() == set()
+    assert len(w) == 1 and ss.STORE_FILE in str(w[0].message)
+
+
+def test_conftest_isolates_settings_dir():  # AC-30
+    d = os.environ["TRADINGAGENTS_SETTINGS_DIR"]
+    assert d and not d.startswith(os.path.expanduser("~/.tradingagents"))

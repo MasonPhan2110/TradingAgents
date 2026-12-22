@@ -633,3 +633,105 @@ def test_audit_holds_no_value(fresh):  # AC-25
     for i in range(len(secret) - 4):
         assert secret[i:i + 5] not in text.replace("TELEGRAM_BOT_TOKEN", "")
     assert "TELEGRAM_BOT_TOKEN" in text and "set" in text and "ui" in text
+
+
+# --- redact (t329) ------------------------------------------------------------
+
+def _clear_secrets(monkeypatch):
+    for n, s in ss.SETTINGS.items():
+        if s.secret:
+            monkeypatch.delenv(n, raising=False)
+
+
+def test_redact_long_value(monkeypatch):
+    _clear_secrets(monkeypatch)
+    v = "sk-abcdefghijkl1234"
+    monkeypatch.setenv("OPENAI_API_KEY", v)
+    out = ss.redact(f"error at https://x/?key={v} end")
+    assert out == f"error at https://x/?key={ss.mask(v)} end"
+    assert v not in out
+
+
+def test_redact_length_boundaries(monkeypatch):
+    _clear_secrets(monkeypatch)
+    monkeypatch.setenv("OPENAI_API_KEY", "abcdefgh")
+    assert ss.redact("x abcdefgh y") == "x •••• y"
+    monkeypatch.setenv("OPENAI_API_KEY", "abcdefg")
+    assert ss.redact("x abcdefg y") == "x abcdefg y"
+
+
+def test_redact_all_occurrences_and_several_keys(monkeypatch):
+    _clear_secrets(monkeypatch)
+    a, t = "keyAAAAAAAA1111", "tokBBBBBBBB2222"
+    monkeypatch.setenv("OPENAI_API_KEY", a)
+    monkeypatch.setenv("TCBS_TOKEN", t)
+    out = ss.redact(f"{a} {t} {a}")
+    assert a not in out and t not in out
+    assert out == f"{ss.mask(a)} {ss.mask(t)} {ss.mask(a)}"
+
+
+def test_redact_ignores_non_secret_and_unregistered(monkeypatch):
+    _clear_secrets(monkeypatch)
+    monkeypatch.setenv("TCBS_BASE_URL", "https://example.test/base")
+    monkeypatch.setenv("TRADINGAGENTS_LLM_PROVIDER", "openrouter-x")
+    monkeypatch.setenv("SOME_OTHER_SECRET_VAR", "unregistered-value-123")
+    text = "https://example.test/base openrouter-x unregistered-value-123"
+    assert ss.redact(text) == text
+
+
+def test_redact_longer_value_first(monkeypatch):
+    _clear_secrets(monkeypatch)
+    A, B = "abcdefgh12345678", "abcdefgh"
+    monkeypatch.setenv("OPENAI_API_KEY", B)
+    monkeypatch.setenv("TCBS_TOKEN", A)
+    assert ss.redact(f"v={A}") == f"v={ss.mask(A)}"
+
+
+def test_redact_reads_environment_at_call_time(monkeypatch):
+    _clear_secrets(monkeypatch)
+    v = "late-value-123456"
+    assert ss.redact(v) == v
+    monkeypatch.setenv("OPENAI_API_KEY", v)
+    assert ss.redact(v) == ss.mask(v)
+    monkeypatch.delenv("OPENAI_API_KEY")
+    assert ss.redact(v) == v
+
+
+def test_redact_strips_whitespace(monkeypatch):
+    _clear_secrets(monkeypatch)
+    v = "padded-value-1234"
+    monkeypatch.setenv("OPENAI_API_KEY", f"  {v}  ")
+    assert ss.redact(f"a {v} b") == f"a {ss.mask(v)} b"
+
+
+def test_redact_empty_and_no_secrets(monkeypatch):
+    _clear_secrets(monkeypatch)
+    assert ss.redact("") == ""
+    assert ss.redact("plain text") == "plain text"
+    monkeypatch.setenv("OPENAI_API_KEY", "zzzzzzzzzzzz")
+    assert ss.redact("") == ""
+    assert ss.redact("plain text") == "plain text"
+
+
+def test_redact_never_touches_store_or_audit(home, monkeypatch):
+    def boom(*a, **k):
+        raise AssertionError("store touched")
+    for fn in ("_read_store", "_read_store_or_raise", "_load_key", "_write_store", "_audit"):
+        monkeypatch.setattr(ss, fn, boom)
+    v = "never-touch-12345"
+    monkeypatch.setenv("OPENAI_API_KEY", v)
+    assert ss.redact(f"x{v}") == f"x{ss.mask(v)}"
+    assert ss.redact("weird \x00 ünï \n") == "weird \x00 ünï \n"
+    assert not Path(ss.STORE_FILE).exists()
+    assert not Path(ss.KEY_FILE).exists()
+    assert not Path(ss.AUDIT_FILE).exists()
+
+
+def test_redact_idempotent(monkeypatch):
+    _clear_secrets(monkeypatch)
+    v = "idem-value-123456"
+    monkeypatch.setenv("OPENAI_API_KEY", v)
+    monkeypatch.setenv("TCBS_TOKEN", "short-tok")
+    t = f"a {v} b {v} short-tok"
+    once = ss.redact(t)
+    assert ss.redact(once) == once

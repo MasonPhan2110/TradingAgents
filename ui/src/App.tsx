@@ -9,6 +9,7 @@ import { NAV } from "./nav";
 import Office from "./Office";
 import PageSearch from "./PageSearch";
 import Replay from "./Replay";
+import Settings from "./Settings";
 import StatusBar from "./StatusBar";
 import ThemeButton from "./ThemeButton";
 import TopbarInfo from "./TopbarInfo";
@@ -53,6 +54,7 @@ export default function App() {
           : hash === "#/account" ? <Account />
           : hash === "#/control" ? <Control />
           : hash === "#/replay" ? <Replay />
+          : hash === "#/settings" ? <Settings />
           : <Office />}
       </ErrorBoundary>
     </Shell>

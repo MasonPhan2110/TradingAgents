@@ -12,8 +12,9 @@ import math
 import os
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
+from urllib.parse import urlsplit
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
@@ -171,6 +172,44 @@ def _setting_view(name: str) -> dict:
     current = os.environ.get(name, "") if src != "none" else ""
     return {"name": name, "description": setting.description, "secret": setting.secret, "source": src,
             "is_set": src != "none", "value": settings_store.mask(current) if setting.secret else current}
+
+
+# Settings whose change is only picked up by a restart of the server (shared by PUT and DELETE).
+SETTINGS_RESTART_KEYS = frozenset({
+    "TRADINGAGENTS_UI_ALLOWED_HOSTS", "TRADINGAGENTS_CF_ACCESS_TEAM", "TRADINGAGENTS_CF_ACCESS_AUD"})
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "[::1]"})
+_GUARD_HEADER = "x-tradingagents-settings"
+
+
+def _request_host(raw: str) -> str:
+    host = raw.strip().lower()
+    if host.startswith("["):
+        host = host[:host.find("]") + 1] if "]" in host else host
+    else:
+        host = host.split(":", 1)[0]
+    return host.rstrip(".")
+
+
+def settings_write_guard(request: Request) -> None:
+    """Refuse a settings write unless it is local, carries the guard header and a matching Origin (403)."""
+    headers = request.headers
+    raw_host = headers.get("host", "")
+    loopback = (_request_host(raw_host) in _LOOPBACK_HOSTS and "cf-access-jwt-assertion" not in headers
+                and "cf-connecting-ip" not in headers)
+    if not loopback and not getattr(request.app.state, "settings_remote_writes", False):
+        raise HTTPException(403, "Chỉ có thể thay đổi cài đặt từ chính máy chạy dịch vụ (127.0.0.1 / localhost).")
+    if headers.get(_GUARD_HEADER) != "1":
+        raise HTTPException(403, "Thiếu header X-TradingAgents-Settings: 1; yêu cầu bị từ chối.")
+    origin = headers.get("origin")
+    if origin is not None and urlsplit(origin).netloc.lower() != raw_host.strip().lower():
+        raise HTTPException(403, "Origin của yêu cầu không khớp với máy chủ; yêu cầu bị từ chối.")
+
+
+def settings_write_result(name: str) -> dict:
+    """The body of a successful settings write."""
+    view = _setting_view(name)
+    return {"name": name, "source": view["source"], "is_set": view["is_set"], "value": view["value"],
+            "restart_required": name in SETTINGS_RESTART_KEYS}
 
 
 def create_app(config: dict, basket: str = "VN30", loop=None, now: Callable = rank.hanoi_now,
@@ -420,6 +459,28 @@ def create_app(config: dict, basket: str = "VN30", loop=None, now: Callable = ra
         for name, setting in settings_store.SETTINGS.items():
             by_group[setting.group].append(_setting_view(name))
         return {"groups": [{"group": g, "settings": by_group[g]} for g in settings_store.GROUPS]}
+
+    @app.put("/api/settings/{name}", dependencies=[Depends(settings_write_guard)])
+    async def settings_put(name: str, request: Request):
+        if name not in settings_store.SETTINGS:
+            raise HTTPException(404, "Không có cài đặt này.")
+        try:
+            body = json.loads(await request.body())
+        except ValueError:
+            body = None
+        value = body.get("value") if isinstance(body, dict) else None
+        if not isinstance(value, str):
+            raise HTTPException(400, 'Nội dung yêu cầu phải là JSON {"value": "<chuỗi>"}.')
+        if settings_store.source(name) in ("env", "dotenv"):
+            raise HTTPException(409, f"{name} đang được đặt trong .env hoặc biến môi trường; "
+                                     "hãy xóa nó khỏi .env (hoặc môi trường) trước rồi mới đổi ở đây.")
+        try:
+            await run_in_threadpool(settings_store.set_value, name, value, "ui")
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+        except RuntimeError as exc:
+            raise HTTPException(503, str(exc)) from None
+        return settings_write_result(name)
 
     if (Path(dist) / "index.html").is_file():
         app.mount("/", StaticFiles(directory=dist, html=True), name="ui")

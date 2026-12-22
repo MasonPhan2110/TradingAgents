@@ -126,3 +126,168 @@ def test_module_imports_no_default_config():
     assert "default_config" not in src.replace("default_config.", "") or "import" not in [
         l for l in src.splitlines() if "default_config" in l and l.lstrip().startswith(("import", "from"))
     ]
+
+
+# --- stream s2: encrypted store ------------------------------------------------
+
+import os  # noqa: E402
+import stat  # noqa: E402
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    d = tmp_path / "home" / ".tradingagents"
+    monkeypatch.setattr(ss, "SETTINGS_DIR", str(d))
+    monkeypatch.setattr(ss, "STORE_FILE", str(d / "settings.enc"))
+    monkeypatch.setattr(ss, "KEY_FILE", str(d / "settings.key"))
+    monkeypatch.setattr(ss, "AUDIT_FILE", str(d / "settings-audit.log"))
+    monkeypatch.setattr(ss, "_keyring", lambda: None)
+    monkeypatch.setattr(ss, "_key_cache", None)
+    for n in ss.SETTINGS:
+        monkeypatch.delenv(n, raising=False)
+    return d
+
+
+@pytest.mark.parametrize("name,value", [
+    ("TRADINGAGENTS_MAX_TOOL_ROUNDS", "abc"),
+    ("TCBS_BASE_URL", "ftp://x"),
+    ("TCBS_BASE_URL", "not a url"),
+    ("TELEGRAM_ALLOWED_USERS", "12,abc"),
+])
+def test_invalid_values_refused(home, name, value):
+    with pytest.raises(ValueError) as e:
+        ss.set_value(name, value, "cli")
+    assert name in str(e.value)
+    assert not home.exists()
+    assert name not in os.environ
+
+
+def test_valid_values_accepted(home):
+    ss.set_value("TRADINGAGENTS_MAX_TOOL_ROUNDS", "5", "cli")
+    ss.set_value("TCBS_BASE_URL", "https://openapi.tcbs.com.vn", "cli")
+    ss.set_value("TELEGRAM_ALLOWED_USERS", "123, 456", "ui")
+    assert ss.stored_names() == {"TRADINGAGENTS_MAX_TOOL_ROUNDS", "TCBS_BASE_URL", "TELEGRAM_ALLOWED_USERS"}
+
+
+@pytest.mark.parametrize("name", ["PATH", "NOT_A_SETTING"])
+def test_unknown_refused(home, name):
+    before = os.environ.get(name)
+    with pytest.raises(ValueError):
+        ss.set_value(name, "x", "cli")
+    assert os.environ.get(name) == before
+    assert not home.exists()
+
+
+@pytest.mark.parametrize("value", ["", "   ", "a\nb", "a\rb", "a\0b"])
+def test_blank_and_control_refused(home, value):
+    with pytest.raises(ValueError):
+        ss.set_value("FRED_API_KEY", value, "cli")
+    assert not home.exists()
+
+
+def test_bad_origin_refused(home):
+    with pytest.raises(ValueError):
+        ss.set_value("FRED_API_KEY", "abcdef1234567890", "web")
+    assert not home.exists()
+
+
+def test_secret_not_in_error(home):
+    secret = "sekret-value-xyz-123"
+    with pytest.raises(ValueError) as e:
+        ss.set_value("TRADINGAGENTS_MAX_TOKENS", secret, "cli")
+    assert secret not in str(e.value)
+    with pytest.raises(ValueError) as e:
+        ss.set_value("FRED_API_KEY", secret + "\nx", "cli")
+    assert secret not in str(e.value)
+
+
+def test_encrypted_modes_and_key_file(home):
+    ss.set_value("FRED_API_KEY", "  abcdef1234567890  ", "cli")
+    raw = (home / "settings.enc").read_bytes()
+    assert b"abcdef1234567890" not in raw and b"FRED_API_KEY" not in raw
+    for f in ("settings.enc", "settings.key"):
+        assert stat.S_IMODE((home / f).stat().st_mode) == 0o600
+    assert os.environ["FRED_API_KEY"] == "abcdef1234567890"
+    assert not [p for p in home.iterdir() if p.name.endswith(".tmp")]
+    assert ss._read_store() == {"FRED_API_KEY": "abcdef1234567890"}
+
+
+def test_key_reused_and_replace(home, monkeypatch):
+    ss.set_value("FRED_API_KEY", "abcdef1234567890", "cli")
+    key = (home / "settings.key").read_bytes()
+    ss.set_value("TCBS_API_KEY", "zzzzzzzzzzzzzzzz", "cli")
+    ss.set_value("FRED_API_KEY", "replaced-value-123", "cli")
+    assert (home / "settings.key").read_bytes() == key
+    monkeypatch.setattr(ss, "_key_cache", None)  # a fresh load
+    assert ss._read_store() == {"FRED_API_KEY": "replaced-value-123", "TCBS_API_KEY": "zzzzzzzzzzzzzzzz"}
+
+
+def test_no_tmp_left_when_replace_fails(home, monkeypatch):
+    def boom(*a, **k):
+        raise OSError("boom")
+    monkeypatch.setattr(os, "replace", boom)
+    with pytest.raises(OSError):
+        ss.set_value("FRED_API_KEY", "abcdef1234567890", "cli")
+    assert not [p for p in home.iterdir() if p.name.endswith(".tmp")]
+
+
+def test_corrupt_store_raises_internal_error(home):
+    home.mkdir(parents=True)
+    (home / "settings.enc").write_bytes(b"garbage")
+    with pytest.raises(ss.StoreError):
+        ss._read_store()
+
+
+def test_keyring_backend_used_without_key_file(home, monkeypatch):
+    class KR:
+        data = {}
+
+        def get_password(self, s, u):
+            return self.data.get((s, u))
+
+        def set_password(self, s, u, v):
+            self.data[(s, u)] = v
+
+    kr = KR()
+    monkeypatch.setattr(ss, "_keyring", lambda: kr)
+    ss.set_value("FRED_API_KEY", "abcdef1234567890", "cli")
+    assert (ss.KEYRING_SERVICE, ss.KEYRING_USER) in kr.data
+    assert not (home / "settings.key").exists()
+
+
+def test_keyring_call_raising_falls_back_to_key_file(home, monkeypatch):
+    class KR:
+        def get_password(self, s, u):
+            raise RuntimeError("locked")
+
+        def set_password(self, s, u, v):
+            raise RuntimeError("locked")
+
+    monkeypatch.setattr(ss, "_keyring", lambda: KR())
+    ss.set_value("FRED_API_KEY", "abcdef1234567890", "cli")
+    assert (home / "settings.key").exists()
+
+
+def test_keyring_fail_backend_unusable(monkeypatch):
+    import sys
+    import types
+
+    class Keyring:  # name contains "fail"-like marker via module below
+        pass
+    Keyring.__module__ = "keyring.backends.fail"
+    fake = types.ModuleType("keyring")
+    fake.get_keyring = lambda: Keyring()
+    monkeypatch.setitem(sys.modules, "keyring", fake)
+    assert ss._keyring() is None
+
+
+def test_error_names_setting_for_bad_origin(home):
+    with pytest.raises(ValueError) as e:
+        ss.set_value("FRED_API_KEY", "abcdef1234567890", "web")
+    assert "FRED_API_KEY" in str(e.value)
+
+
+def test_error_names_setting_for_blank(home):
+    with pytest.raises(ValueError) as e:
+        ss.set_value("FRED_API_KEY", " ", "cli")
+    assert "FRED_API_KEY" in str(e.value)

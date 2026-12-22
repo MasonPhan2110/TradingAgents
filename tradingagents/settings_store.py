@@ -214,3 +214,147 @@ def mask(value: Optional[str]) -> str:
     if len(value) < _MASK_MIN_LEN:
         return PLACEHOLDER
     return PLACEHOLDER + value[-_MASK_TAIL:]
+
+
+# --- encrypted store (stream s2) ---------------------------------------------
+
+import json  # noqa: E402
+import uuid  # noqa: E402
+
+ORIGINS = ("ui", "cli")
+SCHEMA_VERSION = 1
+KEYRING_SERVICE = "tradingagents"
+KEYRING_USER = "settings"
+
+_key_cache: Optional[bytes] = None
+
+
+class StoreError(Exception):
+    """The store file exists but cannot be read or decrypted."""
+
+
+def _write_atomic(path: str, data: bytes) -> None:
+    """Write ``path`` whole at mode 0600 through a temp file beside it."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    temp = f"{path}.{uuid.uuid4().hex}.tmp"
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+        os.replace(temp, path)
+    except BaseException:
+        try:
+            os.unlink(temp)
+        except FileNotFoundError:
+            pass
+        raise
+
+
+def _keyring():
+    """The usable ``keyring`` module, or None (not installed, or a fail/null backend)."""
+    try:
+        import keyring
+
+        backend = keyring.get_keyring()
+        name = type(backend).__name__.lower()
+        module = type(backend).__module__.lower()
+        if "fail" in name or "null" in name or ".fail" in module or ".null" in module:
+            return None
+        return keyring
+    except Exception:
+        return None
+
+
+def _load_key() -> bytes:
+    global _key_cache
+    if _key_cache is not None:
+        return _key_cache
+    from cryptography.fernet import Fernet
+
+    key: Optional[bytes] = None
+    kr = _keyring()
+    if kr is not None:
+        try:
+            stored = kr.get_password(KEYRING_SERVICE, KEYRING_USER)
+            if not stored:
+                stored = Fernet.generate_key().decode("ascii")
+                kr.set_password(KEYRING_SERVICE, KEYRING_USER, stored)
+            key = stored.encode("ascii")
+        except Exception:
+            key = None
+    if key is None:
+        try:
+            with open(KEY_FILE, "rb") as handle:
+                key = handle.read().strip()
+        except FileNotFoundError:
+            key = Fernet.generate_key()
+            _write_atomic(KEY_FILE, key)
+    _key_cache = key
+    return key
+
+
+def _read_store() -> dict[str, str]:
+    """Stored values; empty when there is no file; StoreError when it is unreadable."""
+    try:
+        with open(STORE_FILE, "rb") as handle:
+            token = handle.read()
+    except FileNotFoundError:
+        return {}
+    except OSError as exc:
+        raise StoreError(f"cannot read {STORE_FILE}: {exc.__class__.__name__}") from None
+    try:
+        from cryptography.fernet import Fernet
+
+        payload = json.loads(Fernet(_load_key()).decrypt(token).decode("utf-8"))
+        values = payload["values"]
+        if payload.get("schema_version") != SCHEMA_VERSION or not isinstance(values, dict):
+            raise ValueError("schema")
+        if not all(isinstance(k, str) and isinstance(v, str) for k, v in values.items()):
+            raise ValueError("types")
+        return dict(values)
+    except Exception as exc:
+        raise StoreError(f"cannot decrypt {STORE_FILE}: {exc.__class__.__name__}") from None
+
+
+def _write_store(values: dict[str, str]) -> None:
+    from cryptography.fernet import Fernet
+
+    payload = json.dumps(dict(schema_version=SCHEMA_VERSION, values=values)).encode("utf-8")
+    _write_atomic(STORE_FILE, Fernet(_load_key()).encrypt(payload))
+
+
+def stored_names() -> set[str]:
+    """Names held in the store, never their values."""
+    return set(_read_store())
+
+
+def _check_origin(name: str, origin: str) -> None:
+    if origin not in ORIGINS:
+        raise ValueError(f"{name}: origin phải là 'ui' hoặc 'cli'.")
+
+
+def set_value(name: str, value: str, origin: str) -> None:
+    """Validate and store one setting, and expose it in this process."""
+    _check_origin(name, origin)
+    setting = SETTINGS.get(name) if isinstance(name, str) else None
+    if setting is None:
+        raise ValueError("Tên cài đặt không được hỗ trợ.")
+    if not isinstance(value, str):
+        raise ValueError(f"{name}: giá trị phải là chuỗi.")
+    value = value.strip()
+    if not value:
+        raise ValueError(f"{name}: giá trị trống; dùng unset để xóa.")
+    if any(c in value for c in "\n\r\0"):
+        raise ValueError(f"{name}: giá trị không được chứa ký tự xuống dòng hoặc NUL.")
+    if setting.validator is not None:
+        setting.validator(value)
+
+    from tradingagents.dataflows.files import locked
+
+    os.makedirs(SETTINGS_DIR, exist_ok=True)
+    with locked(STORE_FILE):
+        values = _read_store()
+        values[name] = value
+        _write_store(values)
+    if not os.environ.get(name, "").strip():
+        os.environ[name] = value

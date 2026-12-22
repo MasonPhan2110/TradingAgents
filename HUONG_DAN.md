@@ -555,6 +555,18 @@ Trong phiên (09:00–15:00, thứ Hai đến thứ Sáu), giao diện tự ch�
 
 ---
 
+## 3n. Kho cài đặt mã hóa
+
+Ngoài `.env`, các cài đặt có thể được lưu trong một kho mã hóa (Fernet), để giao diện web sửa sau này. Các tệp nằm trong `~/.tradingagents` (hoặc thư mục `TRADINGAGENTS_SETTINGS_DIR`):
+
+- `settings.enc`: các giá trị đã mã hóa.
+- `settings.key`: khóa mã hóa (chỉ dùng khi máy không có keyring của hệ điều hành; trên macOS khóa nằm trong Keychain).
+- `settings-audit.log`: nhật ký ghi thời gian, tên khóa, hành động và nguồn (`ui`/`cli`), không bao giờ ghi giá trị.
+
+Thứ tự ưu tiên: biến môi trường thật > `.env` > kho. Kho chỉ bổ sung những khóa chưa có.
+
+**Không** sao lưu `settings.key` cạnh `settings.enc`: ai có cả hai tệp sẽ đọc được mọi giá trị.
+
 ## 4. Phân tích sâu một mã
 
 ```bash

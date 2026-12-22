@@ -576,16 +576,31 @@ Every class (with its public methods) and top-level function: `L<line>` and its 
 
 ## tradingagents/settings_store.py
 
-- L30 `def _resolve_dir()`
-- L48 `def _fail(name, what)`
-- L52 `def _integer(name)`
-- L59 `def _number(name)`
-- L68 `def _url(name)`
-- L81 `def _int_list(name)`
-- L93 `def _host_list(name)`
-- L101 `def _boolean(name)`
-- L117 `class Setting`
-- L210 `def mask(value)` Masked form of a value: never more than its last 4 characters.
+- L35 `def _resolve_dir()`
+- L53 `def _fail(name, what)`
+- L57 `def _integer(name)`
+- L64 `def _number(name)`
+- L73 `def _url(name)`
+- L86 `def _int_list(name)`
+- L98 `def _host_list(name)`
+- L106 `def _boolean(name)`
+- L122 `class Setting`
+- L215 `def mask(value)` Masked form of a value: never more than its last 4 characters.
+- L234 `class StoreError(Exception)` The store file exists but cannot be read or decrypted.
+- L238 `def _write_atomic(path, data)` Write ``path`` whole at mode 0600 through a temp file beside it.
+- L253 `def _keyring()` The usable ``keyring`` module, or None (not installed, or a fail/null backend).
+- L268 `def _load_key()`
+- L296 `def _read_store()` Stored values; empty when there is no file; StoreError when it is unreadable.
+- L319 `def _write_store(values)`
+- L326 `def stored_names()` Names held in the store, never their values.
+- L331 `def _check_origin(name, origin)`
+- L336 `def _audit(name, action, origin)` Append one value-free line to the audit log (0600).
+- L350 `def set_value(name, value, origin)` Validate and store one setting, and expose it in this process.
+- L380 `def unset(name, origin)` Remove one setting from the store (and from os.environ when it came from the store).
+- L408 `def _read_store_or_raise()`
+- L418 `def load_into_environ()` Put stored values into os.environ where it has none.
+- L444 `def _dotenv_names()`
+- L455 `def source(name)` Where the current value of a setting comes from: env, dotenv, store or none.
 
 ## tradingagents/telegram_bot.py
 

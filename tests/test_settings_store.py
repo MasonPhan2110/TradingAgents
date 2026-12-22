@@ -547,3 +547,88 @@ def test_unreadable_dir_warns(fresh, monkeypatch, exc):  # AC-28
 def test_conftest_isolates_settings_dir():  # AC-30
     d = os.environ["TRADINGAGENTS_SETTINGS_DIR"]
     assert d and not d.startswith(os.path.expanduser("~/.tradingagents"))
+
+
+# --- stream s4: unset and audit log ---------------------------------------------
+
+def _audit_lines(home):
+    path = home / "settings-audit.log"
+    return [json.loads(x) for x in path.read_text().splitlines()] if path.exists() else []
+
+
+def test_unset_store_source(fresh):  # AC-19
+    ss.set_value("FRED_API_KEY", "abcdef1234567890", "cli")
+    assert ss.source("FRED_API_KEY") == "store"
+    ss.unset("FRED_API_KEY", "ui")
+    assert "FRED_API_KEY" not in os.environ
+    assert "FRED_API_KEY" not in ss.stored_names()
+    assert ss.source("FRED_API_KEY") == "none"
+    assert (fresh / "settings.enc").stat().st_mode & 0o777 == 0o600
+
+
+def test_unset_keeps_env_and_dotenv(fresh, monkeypatch, tmp_path):  # AC-19
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("FRED_API_KEY", "env-value")
+    ss.set_value("FRED_API_KEY", "store-value", "cli")
+    ss.unset("FRED_API_KEY", "cli")
+    assert os.environ["FRED_API_KEY"] == "env-value"
+    assert "FRED_API_KEY" not in ss.stored_names()
+    (tmp_path / ".env").write_text("TCBS_API_KEY=dot-value\n")
+    monkeypatch.setenv("TCBS_API_KEY", "dot-value")
+    ss.set_value("TCBS_API_KEY", "store-tcbs-value", "ui")
+    ss.unset("TCBS_API_KEY", "ui")
+    assert os.environ["TCBS_API_KEY"] == "dot-value"
+    assert ss.source("TCBS_API_KEY") == "dotenv"
+
+
+def test_unset_not_stored_and_refused(fresh):  # AC-19
+    ss.set_value("FRED_API_KEY", "abcdef1234567890", "cli")
+    before = (fresh / "settings.enc").read_bytes()
+    ss.unset("TCBS_API_KEY", "cli")
+    assert (fresh / "settings.enc").read_bytes() == before
+    assert _audit_lines(fresh)[-1]["name"] == "TCBS_API_KEY"
+    with pytest.raises(ValueError):
+        ss.unset("NOT_A_SETTING", "cli")
+    with pytest.raises(ValueError):
+        ss.unset("FRED_API_KEY", "web")
+    assert len(_audit_lines(fresh)) == 2
+
+
+def test_unset_corrupt_store_raises(fresh):  # AC-27
+    (fresh).mkdir(parents=True, exist_ok=True)
+    (fresh / "settings.enc").write_bytes(b"garbage")
+    with pytest.raises(RuntimeError):
+        ss.unset("FRED_API_KEY", "cli")
+    assert (fresh / "settings.enc").read_bytes() == b"garbage"
+    assert _audit_lines(fresh) == []
+
+
+def test_audit_one_line_per_call_and_mode(fresh):  # AC-24
+    ss.set_value("FRED_API_KEY", "abcdef1234567890", "cli")
+    first = (fresh / "settings-audit.log").read_text()
+    assert (fresh / "settings-audit.log").stat().st_mode & 0o777 == 0o600
+    ss.unset("FRED_API_KEY", "ui")
+    text = (fresh / "settings-audit.log").read_text()
+    assert text.startswith(first)
+    lines = _audit_lines(fresh)
+    assert [(x["name"], x["action"], x["origin"]) for x in lines] == [
+        ("FRED_API_KEY", "set", "cli"), ("FRED_API_KEY", "unset", "ui")]
+    from datetime import datetime
+    for x in lines:
+        datetime.fromisoformat(x["time"])
+
+
+def test_refused_calls_write_no_audit(fresh):  # AC-24
+    for args in (("NOPE", "x", "cli"), ("FRED_API_KEY", "x", "web"), ("TRADINGAGENTS_MAX_TOOL_ROUNDS", "abc", "cli")):
+        with pytest.raises(ValueError):
+            ss.set_value(*args)
+    assert _audit_lines(fresh) == []
+
+
+def test_audit_holds_no_value(fresh):  # AC-25
+    secret = "123456:SECRET-token-xyz"
+    ss.set_value("TELEGRAM_BOT_TOKEN", secret, "ui")
+    text = (fresh / "settings-audit.log").read_text()
+    for i in range(len(secret) - 4):
+        assert secret[i:i + 5] not in text.replace("TELEGRAM_BOT_TOKEN", "")
+    assert "TELEGRAM_BOT_TOKEN" in text and "set" in text and "ui" in text

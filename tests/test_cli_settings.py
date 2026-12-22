@@ -2,6 +2,9 @@
 
 import json
 import os
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
@@ -174,3 +177,64 @@ def test_unset_write_failure_refused(home, monkeypatch, error):
     assert len(result.output.strip().splitlines()) == 1
     assert "sk-proj" not in result.output
     assert ss.stored_names() == {"OPENAI_API_KEY"}
+
+
+@pytest.mark.parametrize("value,shown", [("abcdefgh123", "••••"), ("abcdefgh1234", "••••1234")])
+def test_list_mask_boundary(home, value, shown):
+    os.environ["TELEGRAM_BOT_TOKEN"] = value
+    out = invoke("list").output
+    assert line_for(out, "TELEGRAM_BOT_TOKEN").endswith(f"]  {shown}")
+    assert value not in out
+
+
+def test_unset_name_not_stored_leaves_existing_store(home):
+    ss.set_value("ANTHROPIC_API_KEY", "sk-ant-stored-secret-9876", "cli")
+    store = (home / "settings.enc").read_bytes()
+    log = (home / "settings-audit.log").read_bytes()
+    result = invoke("unset", "OPENAI_API_KEY")
+    assert result.exit_code == 0, result.output
+    assert "không có gì được lưu" in result.output
+    assert (home / "settings.enc").read_bytes() == store
+    assert (home / "settings-audit.log").read_bytes() == log
+
+
+def run_fresh(tmp_path, *args):
+    """The real app in a new process, where .env and the store load at import."""
+    env = {
+        "PATH": os.environ["PATH"],
+        "HOME": str(tmp_path / "home"),
+        "TRADINGAGENTS_SETTINGS_DIR": str(tmp_path / "home" / ".tradingagents"),
+        "PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring",
+        "PYTHONPATH": str(Path(__file__).resolve().parent.parent),
+        "PYTHONUTF8": "1",
+        "COLUMNS": "80",
+    }
+    return subprocess.run(
+        [sys.executable, "-c", "from cli.main import app; app()", "settings", *args],
+        cwd=tmp_path / "work", env=env, capture_output=True, text=True, encoding="utf-8", timeout=120,
+    )
+
+
+def test_fresh_process_list_and_unset(home, tmp_path):
+    result = run_fresh(tmp_path, "list")
+    assert result.returncode == 0, result.stderr
+    assert not home.exists()
+
+    ss.set_value("OPENAI_API_KEY", "sk-proj-stored-1111", "cli")
+    ss.set_value("ANTHROPIC_API_KEY", "sk-ant-stored-9876", "cli")
+    env_file = tmp_path / "work" / ".env"
+    env_file.write_text("OPENAI_API_KEY=sk-proj-dotenv-2222\n", encoding="utf-8")
+
+    out = run_fresh(tmp_path, "list").stdout
+    assert line_for(out, "OPENAI_API_KEY").endswith("[.env]  ••••2222")
+    assert line_for(out, "ANTHROPIC_API_KEY").endswith("[Đã lưu mã hóa]  ••••9876")
+
+    result = run_fresh(tmp_path, "unset", "OPENAI_API_KEY")
+    assert result.returncode == 0, result.stderr
+    assert "vẫn được đặt bởi tệp .env" in result.stdout
+
+    result = run_fresh(tmp_path, "unset", "ANTHROPIC_API_KEY")
+    assert result.returncode == 0, result.stderr
+    assert "vẫn được đặt" not in result.stdout
+    assert ss.stored_names() == set()
+    assert env_file.read_text(encoding="utf-8") == "OPENAI_API_KEY=sk-proj-dotenv-2222\n"

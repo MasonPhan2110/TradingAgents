@@ -289,3 +289,39 @@ def test_store_failure_keeps_the_key_for_this_run(home, prompts, tmp_path, monke
     out = capsys.readouterr().out
     assert "[bold]broken[/bold]" in out and "not saved" in out
     assert "sk-typed" not in out
+
+
+@pytest.mark.parametrize("value", [None, "local-key"])
+def test_key_optional_provider_is_never_prompted(monkeypatch, prompts, value):
+    monkeypatch.delenv("OPENAI_COMPATIBLE_API_KEY", raising=False)
+    if value:
+        monkeypatch.setenv("OPENAI_COMPATIBLE_API_KEY", value)
+    with patch.object(prompts, "questionary") as mock_q:
+        assert prompts.ensure_api_key("openai_compatible") == value
+    mock_q.select.assert_not_called()
+    mock_q.password.assert_not_called()
+
+
+def test_unreadable_store_is_left_alone_and_env_file_unchanged(home, prompts, tmp_path, capsys):
+    home.mkdir(parents=True)
+    (home / "settings.enc").write_bytes(b"not a token")
+    env = tmp_path / ".env"
+    env.write_text("OTHER=1\n")
+
+    result, _, _ = _ask(prompts, "store", "sk-typed-for-store")
+
+    assert result == os.environ["OPENAI_API_KEY"] == "sk-typed-for-store"
+    assert (home / "settings.enc").read_bytes() == b"not a token"
+    assert env.read_text() == "OTHER=1\n"
+    out = capsys.readouterr().out
+    assert "not saved" in out and "sk-typed" not in out
+
+
+def test_env_choice_names_env_in_the_prompt_and_never_prints_the_key(home, prompts, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(prompts, "find_dotenv", lambda **k: "")
+    result, _, password = _ask(prompts, "env", "sk-typed-for-env")
+
+    assert result == "sk-typed-for-env"
+    assert ".env" in password.call_args.args[0]
+    assert "sk-typed" not in capsys.readouterr().out
+    assert not home.exists()

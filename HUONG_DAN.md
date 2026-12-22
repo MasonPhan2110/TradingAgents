@@ -456,7 +456,7 @@ tradingagents ui --open                                 # http://127.0.0.1:8700
 
 Mở trang không kèm đường dẫn (hoặc đường dẫn lạ) thì vào **Văn phòng AI**.
 
-**Cài đặt qua web** (`GET`, `PUT`, `DELETE /api/settings`): đọc thì masked (khóa bí mật chỉ hiện dạng che, không bao giờ rõ). Ghi (`PUT`/`DELETE /api/settings/<TÊN>`) chỉ được từ chính máy chạy dịch vụ (127.0.0.1 / localhost), kèm header `X-TradingAgents-Settings: 1`; qua tên miền công khai (kể cả đã qua Cloudflare Access) sẽ bị từ chối 403. Muốn cho phép ghi từ xa phải đặt rõ `TRADINGAGENTS_UI_SETTINGS_REMOTE_WRITES` (mặc định tắt). Khóa đang được đặt trong `.env` hoặc biến môi trường thì không sửa được từ web (409): hãy xóa nó khỏi `.env` trước, hoặc chạy lệnh migrate.
+**Cài đặt qua web** (`GET`, `PUT`, `DELETE /api/settings`): đọc thì masked (khóa bí mật chỉ hiện dạng che, không bao giờ rõ). Ghi (`PUT`/`DELETE /api/settings/<TÊN>`) chỉ được từ chính máy chạy dịch vụ (127.0.0.1 / localhost), kèm header `X-TradingAgents-Settings: 1`; qua tên miền công khai (kể cả đã qua Cloudflare Access) sẽ bị từ chối 403. Muốn cho phép ghi từ xa phải đặt rõ `TRADINGAGENTS_UI_SETTINGS_REMOTE_WRITES` (mặc định tắt). Khóa đang được đặt trong `.env` hoặc biến môi trường thì không sửa được từ web (409): hãy xóa nó khỏi `.env` (hoặc môi trường) trước.
 
 ### Khung trang
 

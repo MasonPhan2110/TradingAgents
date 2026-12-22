@@ -355,8 +355,9 @@ def test_delete_env_key_removes_stored_copy(client, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", SECRET_ENV)
     r = delete(client)
     assert r.status_code == 200 and r.json()["source"] == "env"
-    monkeypatch.delenv("OPENAI_API_KEY")
-    assert ss.source("OPENAI_API_KEY") == "none"
+    import os
+    assert os.environ["OPENAI_API_KEY"] == SECRET_ENV
+    assert "OPENAI_API_KEY" not in ss._read_store()
 
 
 def test_delete_runtime_error_503(client, monkeypatch):

@@ -433,14 +433,19 @@ def unset(name: str, origin: str) -> None:
 _provided: dict[str, str] = {}
 
 
+def unreadable_message() -> str:
+    """The user-facing text for a store that cannot be read."""
+    return (
+        f"Không đọc được kho cài đặt {STORE_FILE}; "
+        "hãy xóa tệp này nếu muốn tạo lại (các giá trị đã lưu sẽ mất)."
+    )
+
+
 def _read_store_or_raise() -> dict[str, str]:
     try:
         return _read_store()
     except StoreError:
-        raise RuntimeError(
-            f"Không đọc được kho cài đặt {STORE_FILE}; "
-            "hãy xóa tệp này nếu muốn tạo lại (các giá trị đã lưu sẽ mất)."
-        ) from None
+        raise RuntimeError(unreadable_message()) from None
 
 
 def load_into_environ() -> set[str]:

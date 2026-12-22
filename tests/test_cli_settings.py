@@ -1,5 +1,6 @@
 """`tradingagents settings` commands, run against a temporary store and working directory."""
 
+import io
 import json
 import os
 import subprocess
@@ -7,6 +8,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import typer.testing
 from typer.testing import CliRunner
 
 from cli.main import app
@@ -238,3 +240,140 @@ def test_fresh_process_list_and_unset(home, tmp_path):
     assert "vẫn được đặt" not in result.stdout
     assert ss.stored_names() == set()
     assert env_file.read_text(encoding="utf-8") == "OPENAI_API_KEY=sk-proj-dotenv-2222\n"
+
+
+# --- set ----------------------------------------------------------------------
+
+SECRET = "sk-proj-typed-secret-4321"
+
+
+def invoke_set(name, typed, *extra):
+    return runner.invoke(app, ["settings", "set", name, *extra], input=typed, env={"COLUMNS": "80"})
+
+
+@pytest.mark.parametrize("name,value", [
+    ("OPENAI_API_KEY", SECRET),
+    ("TRADINGAGENTS_OUTPUT_LANGUAGE", "Vietnamese-typed"),  # not secret, still hidden
+])
+def test_set_stores_and_audits(home, name, value):
+    result = invoke_set(name, f"{value}\n")
+    assert result.exit_code == 0, result.output
+    assert f"Đã lưu {name}" in result.output
+    assert value not in result.output
+    assert "ưu tiên" not in result.output
+    assert ss._read_store() == {name: value}
+    (line,) = audit(home)
+    assert (line["name"], line["action"], line["origin"]) == (name, "set", "cli")
+    assert value not in (home / "settings-audit.log").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("extra", [[SECRET], ["--value", SECRET]])
+def test_set_takes_no_value_on_the_command_line(home, extra):
+    result = invoke_set("OPENAI_API_KEY", "typed-value\n", *extra)
+    assert result.exit_code == 2
+    assert not home.exists()
+
+
+def test_set_help_has_no_value_option(home):
+    result = invoke("set", "--help")
+    assert result.exit_code == 0, result.output
+    assert "NAME" in result.output
+    assert "--value" not in result.output
+
+
+@pytest.mark.parametrize("name", ["NOT_A_SETTING", "openai_api_key"])
+def test_set_unknown_name_refused_before_prompt(home, name):
+    result = invoke_set(name, "typed-value\n")
+    assert result.exit_code == 1
+    assert len(result.output.strip().splitlines()) == 1
+    assert name in result.output
+    assert "Giá trị cho" not in result.output
+    assert not home.exists()
+
+
+@pytest.mark.parametrize("name,value", [
+    ("OPENAI_API_KEY", ""),
+    ("OPENAI_API_KEY", "   "),
+    ("TRADINGAGENTS_MAX_DEBATE_ROUNDS", "abc"),
+    ("OPENAI_API_KEY", "sk-proj-with\0nul"),
+])
+def test_set_invalid_value_refused(home, name, value):
+    ss.set_value("ANTHROPIC_API_KEY", "sk-ant-stored-secret-9876", "cli")
+    store = (home / "settings.enc").read_bytes()
+    log = (home / "settings-audit.log").read_bytes()
+
+    result = invoke_set(name, f"{value}\n")
+
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)
+    assert result.output.count("Giá trị cho") == 1  # refused, not asked again
+    assert len(result.output.strip().splitlines()) == 2  # the prompt and one message
+    if value.strip():
+        assert value not in result.output
+    assert (home / "settings.enc").read_bytes() == store
+    assert (home / "settings-audit.log").read_bytes() == log
+
+
+class CtrlC(io.BytesIO):
+    """Standard input on which the user presses Ctrl-C."""
+
+    def read(self, *args):
+        raise KeyboardInterrupt
+
+    read1 = readline = read
+
+
+@pytest.mark.parametrize("key", ["end-of-input", "ctrl-c"])
+def test_set_cancelled_prompt_stores_nothing(home, monkeypatch, key):
+    if key == "ctrl-c":
+        # CliRunner only takes text as input, so swap the stream it builds from it.
+        monkeypatch.setattr(typer.testing, "make_input_stream", lambda *args: CtrlC())
+    result = invoke_set("OPENAI_API_KEY", "")
+    assert result.exit_code == 1
+    assert "Aborted" in result.output
+    assert "Đã lưu" not in result.output
+    assert not home.exists()
+
+
+@pytest.mark.parametrize("source,where", [("env", "biến môi trường"), ("dotenv", "tệp .env")])
+def test_set_says_what_takes_precedence(home, tmp_path, source, where):
+    os.environ["OPENAI_API_KEY"] = "other-value-2222"
+    env_file = tmp_path / "work" / ".env"
+    if source == "dotenv":
+        env_file.write_text("OPENAI_API_KEY=other-value-2222\n", encoding="utf-8")
+    before = env_file.read_bytes()
+
+    result = invoke_set("OPENAI_API_KEY", f"{SECRET}\n")
+
+    assert result.exit_code == 0, result.output
+    assert f"bởi {where}, được ưu tiên" in result.output
+    assert f"chưa có hiệu lực cho đến khi gỡ khỏi {where}" in result.output
+    assert SECRET not in result.output and "other-value" not in result.output
+    assert ss._read_store() == {"OPENAI_API_KEY": SECRET}
+    assert os.environ["OPENAI_API_KEY"] == "other-value-2222"
+    assert env_file.read_bytes() == before
+
+
+def test_set_unreadable_store_refused(home):
+    break_store(home)
+    result = invoke_set("OPENAI_API_KEY", f"{SECRET}\n")
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)
+    assert result.output.strip().splitlines()[-1] == ss.unreadable_message()
+    assert SECRET not in result.output
+    assert (home / "settings.enc").read_bytes() == b"not a fernet token"
+    assert audit(home) == []
+
+
+@pytest.mark.parametrize("error", [OSError("disk full"), RuntimeError("Kho đang bận.")])
+def test_set_write_failure_refused(home, monkeypatch, error):
+    def fail(values):
+        raise error
+
+    monkeypatch.setattr(ss, "_write_store", fail)
+    result = invoke_set("OPENAI_API_KEY", f"{SECRET}\n")
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)
+    assert len(result.output.strip().splitlines()) == 2
+    assert SECRET not in result.output
+    assert audit(home) == []

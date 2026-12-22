@@ -325,3 +325,51 @@ test("long text wraps and a row becomes one column below 600px (AC-34)", () => {
   expect(css).toMatch(/@media \(max-width: 599\.98px\) \{\s*\.settings-row \{ grid-template-columns: minmax\(0, 1fr\); \}/);
   expect(css).not.toMatch(/text-overflow|overflow: hidden|display: none/);
 });
+
+test("an unset non-secret starts empty, and only spaces keep Lưu disabled (AC-18, AC-19)", async () => {
+  fetchMock.mockImplementation(async () => ok([{ group: "Khác", settings: [item("BASE_URL", "none", { secret: false })] }]));
+  await show();
+  const input = screen.getByLabelText("Giá trị của BASE_URL");
+  expect(input).toHaveAttribute("type", "text");
+  expect(input).toHaveValue("");
+  expect(input).toHaveAttribute("placeholder", "Nhập giá trị");
+  expect(save("BASE_URL")).toBeDisabled();
+  await userEvent.type(input, "   {Enter}");
+  expect(save("BASE_URL")).toBeDisabled();
+  expect(writes()).toHaveLength(0);
+});
+
+test("a pending non-secret save disables its row only and keeps the typed text (AC-20)", async () => {
+  await show();
+  const answer = hold();
+  await userEvent.clear(field("LOG_LEVEL"));
+  await userEvent.type(field("LOG_LEVEL"), "info{Enter}");
+  expect(field("LOG_LEVEL")).toBeDisabled();
+  expect(field("LOG_LEVEL")).toHaveValue("info");
+  expect(save("LOG_LEVEL")).toBeDisabled();
+  expect(field("OPENAI_API_KEY")).toBeEnabled();
+  await userEvent.keyboard("{Enter}");
+  expect(writes().map(([url, init]) => [url, init?.body])).toEqual([["/api/settings/LOG_LEVEL", JSON.stringify({ value: "info" })]]);
+  await answer(written({ name: "LOG_LEVEL", value: "info" }));
+  expect(field("LOG_LEVEL")).toBeEnabled();
+});
+
+test("a secret stays empty when the request itself fails (AC-21, AC-22)", async () => {
+  await show();
+  fetchMock.mockImplementationOnce(async () => { throw new TypeError(`Failed to fetch ${SECRET}`); });
+  await userEvent.type(field("OPENAI_API_KEY"), `${SECRET}{Enter}`);
+  expect(within(row("OPENAI_API_KEY")).getByRole("alert").textContent)
+    .toBe("Không gửi được yêu cầu. Kiểm tra tradingagents ui còn chạy không.");
+  expect(field("OPENAI_API_KEY")).toHaveValue("");
+  expect(field("OPENAI_API_KEY")).toBeEnabled();
+  expectNowhere(SECRET);
+});
+
+test("Tab goes from a row's input to its Lưu, then to the next editable row (UX-25)", async () => {
+  await show();
+  await userEvent.type(field("OPENAI_API_KEY"), "x");
+  await userEvent.tab();
+  expect(save("OPENAI_API_KEY")).toHaveFocus();
+  await userEvent.tab();
+  expect(field("XAI_API_KEY")).toHaveFocus();
+});

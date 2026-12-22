@@ -23,6 +23,8 @@ from pathlib import Path
 
 import requests
 
+from tradingagents import settings_store
+
 LOG_LIMIT = 20_000_000          # a log past this many bytes is set aside at the next start
 READY_SECONDS = 90.0            # how long `up` waits for DocGraph to answer (it loads its models)
 STOP_SECONDS = 15.0             # how long `down` waits after asking a service to stop
@@ -101,8 +103,8 @@ def docgraph_answers(url: str, get: Callable = requests.get) -> bool:
 
 
 def _without_dotenv(env: dict, dotenv_names: set[str]) -> dict:
-    """The environment for DocGraph: without this project's .env (its keys are not DocGraph's to read)
-    and without an activated virtualenv's marker."""
+    """The environment for DocGraph: without the names of this project's .env or encrypted store (its
+    keys are not DocGraph's to read) and without an activated virtualenv's marker."""
     return {k: v for k, v in env.items() if k not in dotenv_names and k != "VIRTUAL_ENV"}
 
 
@@ -181,7 +183,8 @@ def start_docgraph(config: dict, answers: Callable = docgraph_answers, sleep: Ca
             return State("docgraph", note=f"no Poetry environment of {folder} has DocGraph; run `poetry install` there")
         command = [str(program), "serve"]
     # Its reranker takes gigabytes: load it at the first search that needs it, not at every start.
-    env = {"DOCGRAPH_RERANK_PREWARM": "false", **_without_dotenv(dict(os.environ), _dotenv_names())}
+    stored = {name for name in settings_store.SETTINGS if settings_store.source(name) == "store"}
+    env = {"DOCGRAPH_RERANK_PREWARM": "false", **_without_dotenv(dict(os.environ), _dotenv_names() | stored)}
     process, log = _start(config, "docgraph", command, str(Path(folder).expanduser()) if folder else None, env)
     waited = 0.0
     while waited < ready_seconds:

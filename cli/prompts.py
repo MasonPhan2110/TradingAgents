@@ -12,6 +12,7 @@ from rich.markup import escape
 
 from cli.display import console
 from cli.models import AnalystType, AssetType
+from tradingagents import settings_store
 from tradingagents.dataflows.symbols import safe_ticker_component
 from tradingagents.llm_clients.api_key_env import get_api_key_env
 from tradingagents.llm_clients.model_catalog import get_model_options
@@ -728,9 +729,13 @@ def ensure_api_key(provider: str) -> str | None:
     """Make sure the API key for `provider` is available in the environment.
 
     If the env var is already set, returns its value untouched. Otherwise
-    interactively prompts the user, persists the value to the project's
-    .env file via python-dotenv's set_key (creating .env if needed), and
-    exports it into os.environ so the current process picks it up.
+    interactively prompts the user. For a name in the settings registry the
+    user chooses where to save the value: the encrypted store (the default) or
+    the project's .env file (python-dotenv's set_key, creating .env if
+    needed); other names go to .env. The value is exported into os.environ so
+    the current process picks it up. If the store cannot be written, the value
+    is exported for this run only. Cancelling or entering nothing saves nothing
+    and returns None.
 
     Returns None for providers that do not require a key (e.g. ollama)
     and for providers not found in the canonical mapping.
@@ -756,18 +761,36 @@ def ensure_api_key(provider: str) -> str | None:
     console.print(
         f"\n[yellow]{env_var} is not set in your environment.[/yellow]"
     )
-    key = questionary.password(
-        f"Paste your {env_var} (will be saved to .env):",
-        style=questionary.Style([
-            ("text", "fg:cyan"),
-            ("highlighted", "noinherit"),
-        ]),
-    ).ask()
-    if not key:
+    target = "env"
+    if env_var in settings_store.SETTINGS:
+        target = questionary.select(
+            f"Where should {env_var} be saved?",
+            choices=[
+                questionary.Choice("Encrypted store (recommended)", "store"),
+                questionary.Choice(".env file", "env"),
+            ],
+            default="store",
+            style=_MENU_STYLE,
+        ).ask()
+
+    key = None
+    if target:
+        place = "the encrypted store" if target == "store" else ".env"
+        key = questionary.password(
+            f"Paste your {env_var} (will be saved to {place}):",
+            style=questionary.Style([
+                ("text", "fg:cyan"),
+                ("highlighted", "noinherit"),
+            ]),
+        ).ask()
+    if not key or not key.strip():
         console.print(
             f"[red]Skipped. API calls will fail until {env_var} is set.[/red]"
         )
         return None
+
+    if target == "store":
+        return _save_key_to_store(env_var, key)
 
     env_path = find_dotenv(usecwd=True) or str(Path.cwd() / ".env")
     # The file holds credentials, so make it owner-only before writing: create
@@ -779,6 +802,21 @@ def ensure_api_key(provider: str) -> str | None:
     os.environ[env_var] = key
     console.print(f"[green]Saved {env_var} to {env_path}[/green]")
     return key
+
+
+def _save_key_to_store(env_var: str, key: str) -> str:
+    """Store a typed key; if the store refuses, export it for this run only."""
+    try:
+        settings_store.set_value(env_var, key, "cli")
+    except (ValueError, RuntimeError, settings_store.StoreError, OSError) as exc:
+        key = key.strip()
+        error = str(exc).replace(key, settings_store.PLACEHOLDER)
+        os.environ[env_var] = key
+        console.print(f"[red]{escape(error)}[/red]")
+        console.print(f"[yellow]{env_var} was not saved; it is used for this run only.[/yellow]")
+        return key
+    console.print(f"[green]Saved {env_var} to the encrypted store.[/green]")
+    return os.environ[env_var]
 
 
 def ask_output_language(default=None) -> str:

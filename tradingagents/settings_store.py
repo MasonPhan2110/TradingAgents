@@ -264,9 +264,12 @@ def _write_atomic(path: str, data: bytes) -> None:
     """Write ``path`` whole at mode 0600 through a temp file beside it."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
     temp = f"{path}.{uuid.uuid4().hex}.tmp"
-    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    # O_BINARY: without it Windows would translate the line endings of a rewritten .env.
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
     try:
         with os.fdopen(fd, "wb") as handle:
+            if hasattr(os, "fchmod"):
+                os.fchmod(handle.fileno(), 0o600)  # whatever the umask
             handle.write(data)
         os.replace(temp, path)
     except BaseException:
@@ -430,14 +433,19 @@ def unset(name: str, origin: str) -> None:
 _provided: dict[str, str] = {}
 
 
+def unreadable_message() -> str:
+    """The user-facing text for a store that cannot be read."""
+    return (
+        f"Không đọc được kho cài đặt {STORE_FILE}; "
+        "hãy xóa tệp này nếu muốn tạo lại (các giá trị đã lưu sẽ mất)."
+    )
+
+
 def _read_store_or_raise() -> dict[str, str]:
     try:
         return _read_store()
     except StoreError:
-        raise RuntimeError(
-            f"Không đọc được kho cài đặt {STORE_FILE}; "
-            "hãy xóa tệp này nếu muốn tạo lại (các giá trị đã lưu sẽ mất)."
-        ) from None
+        raise RuntimeError(unreadable_message()) from None
 
 
 def load_into_environ() -> set[str]:

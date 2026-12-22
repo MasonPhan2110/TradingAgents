@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Changes that need action when upgrading are listed under "Upgrading from" in their release.
 
+## [Unreleased]
+
+### Added
+
+- `tradingagents settings list`, `set NAME` and `unset NAME` manage the encrypted settings store from the terminal. `set` prompts for the value with hidden input.
+- `tradingagents settings migrate` moves the settings in `.env` into the encrypted store, after a confirmation and a backup to `.env.bak`.
+- The prompt for a missing API key offers to save it in the encrypted store instead of `.env`.
+
 ## [0.7.1] — 2026-10-27
 
 Decisions are scored only on final closes and settle across long market holidays, a model's unpadded date no longer reads filings made after the run date, and fixes to portfolios, prices, SEC statements, reports, Azure and Claude settings.

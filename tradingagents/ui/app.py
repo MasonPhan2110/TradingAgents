@@ -1,6 +1,7 @@
 """The UI's web server: read-only routes over ``views``, a server-sent event stream that carries
 the overview after each scan, and the React build. The CLI binds it to 127.0.0.1; it has no
-route that writes, and none that places an order (the TCBS login is the one write)."""
+route that places an order. Writes: the TCBS login and the settings routes (``/api/settings``,
+over ``settings_store``: GET lists every setting with its source and a masked secret, never a plaintext)."""
 
 from __future__ import annotations
 
@@ -18,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from tradingagents import rank
+from tradingagents import rank, settings_store
 from tradingagents.ui import views
 
 logger = logging.getLogger(__name__)
@@ -163,9 +164,19 @@ class _AccessGate:
         await JSONResponse(status_code=403, content={"error": "cloudflare access required"})(scope, receive, send)
 
 
+def _setting_view(name: str) -> dict:
+    """One setting as the API shows it: a secret only masked, a blank value as not set."""
+    setting = settings_store.SETTINGS[name]
+    src = settings_store.source(name)
+    current = os.environ.get(name, "") if src != "none" else ""
+    return {"name": name, "description": setting.description, "secret": setting.secret, "source": src,
+            "is_set": src != "none", "value": settings_store.mask(current) if setting.secret else current}
+
+
 def create_app(config: dict, basket: str = "VN30", loop=None, now: Callable = rank.hanoi_now,
                dist: Path = DIST, allowed_hosts: tuple[str, ...] = ("127.0.0.1", "localhost"),
-               replay=None, runner=None, public_hosts: tuple[str, ...] = (), access=None) -> FastAPI:
+               replay=None, runner=None, public_hosts: tuple[str, ...] = (), access=None,
+               settings_remote_writes: bool = False) -> FastAPI:
     public = tuple(h.strip().lower() for h in public_hosts if h and h.strip())
     if public and access is None:
         raise ValueError("public_hosts needs an AccessVerifier: a public host name is never served unchecked")
@@ -400,6 +411,15 @@ def create_app(config: dict, basket: str = "VN30", loop=None, now: Callable = ra
             raise HTTPException(400, str(exc)) from None
         except RuntimeError as exc:
             raise HTTPException(409, str(exc)) from None
+
+    app.state.settings_remote_writes = settings_remote_writes
+
+    @app.get("/api/settings")
+    def settings_list():
+        by_group: dict[str, list] = {g: [] for g in settings_store.GROUPS}
+        for name, setting in settings_store.SETTINGS.items():
+            by_group[setting.group].append(_setting_view(name))
+        return {"groups": [{"group": g, "settings": by_group[g]} for g in settings_store.GROUPS]}
 
     if (Path(dist) / "index.html").is_file():
         app.mount("/", StaticFiles(directory=dist, html=True), name="ui")

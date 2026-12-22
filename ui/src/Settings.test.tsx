@@ -165,6 +165,7 @@ const hold = () => {
 
 const field = (name: string) => row(name).querySelector("input") as HTMLInputElement;
 const save = (name: string) => screen.getByRole("button", { name: `Lưu ${name}` });
+const del = (name: string) => screen.getByRole("button", { name: `Xóa ${name}` });
 const writes = () => fetchMock.mock.calls.filter(([, init]) => init?.method);
 
 const expectNowhere = (value: string) => {
@@ -183,7 +184,9 @@ test("store and none rows have a named form; secrets start empty, plain values s
     expect(input).toHaveValue("");
     expect(input).toHaveAccessibleDescription(`Mô tả ${name}`);
     expect(save(name)).toHaveAttribute("type", "submit");
-    expect(within(row(name)).getAllByRole("button")).toEqual([save(name)]); // nothing reveals a secret
+    // nothing reveals a secret: only a stored one has a second button, to delete it
+    expect(within(row(name)).getAllByRole("button"))
+      .toEqual(name === "OPENAI_API_KEY" ? [save(name), del(name)] : [save(name)]);
   }
   const plain = screen.getByLabelText("Giá trị của LOG_LEVEL");
   expect(plain).toHaveAttribute("type", "text");
@@ -371,5 +374,225 @@ test("Tab goes from a row's input to its Lưu, then to the next editable row (UX
   await userEvent.tab();
   expect(save("OPENAI_API_KEY")).toHaveFocus();
   await userEvent.tab();
+  expect(del("OPENAI_API_KEY")).toHaveFocus();
+  await userEvent.tab();
   expect(field("XAI_API_KEY")).toHaveFocus();
+});
+
+const DELETED = "Đã xóa giá trị đã lưu.";
+const SAVED = "Đã lưu giá trị mới.";
+const RESTART = "Khởi động lại tradingagents ui để thay đổi có hiệu lực.";
+const cleared = (over: object = {}) => written({ source: "none", is_set: false, value: "", ...over });
+const refused = (status: number, body: object) => new Response(JSON.stringify(body), { status });
+const status = (name: string) => within(row(name)).getByRole("status");
+const alertIn = (name: string) => within(row(name)).queryByRole("alert");
+const confirmWith = (answer: boolean) => vi.spyOn(window, "confirm").mockReturnValue(answer);
+/** What a browser does when the focused control gets disabled or removed; jsdom leaves a disabled one focused. */
+const dropFocus = () => {
+  const el = document.activeElement as HTMLInputElement;
+  el.disabled = false;
+  el.blur();
+  el.disabled = true;
+  expect(document.body).toHaveFocus();
+};
+
+afterEach(() => vi.restoreAllMocks());
+
+test("Xóa is only on stored rows and stays enabled with a blank input (AC-24, AC-32)", async () => {
+  await show();
+  expect(screen.getAllByRole("button", { name: /^Xóa / }).map((b) => b.getAttribute("aria-label")))
+    .toEqual(["Xóa OPENAI_API_KEY", "Xóa LOG_LEVEL"]);
+  for (const name of ["OPENAI_API_KEY", "LOG_LEVEL"]) {
+    expect(del(name)).toHaveAttribute("type", "button");
+    expect(del(name)).toHaveTextContent(/^Xóa$/);
+    expect(del(name)).toBeEnabled();
+  }
+  await userEvent.clear(field("LOG_LEVEL"));
+  expect(del("LOG_LEVEL")).toBeEnabled();
+});
+
+test("declining the confirm sends nothing and keeps an earlier message (AC-25)", async () => {
+  const confirm = confirmWith(false);
+  await show();
+  fetchMock.mockImplementationOnce(async () => written({ restart_required: true }));
+  await userEvent.type(field("OPENAI_API_KEY"), "x{Enter}");
+  const before = row("OPENAI_API_KEY").innerHTML;
+  await userEvent.click(del("OPENAI_API_KEY"));
+  expect(confirm).toHaveBeenCalledWith("Xóa giá trị đã lưu của OPENAI_API_KEY? Không thể hoàn tác.");
+  expect(writes()).toHaveLength(1);
+  expect(row("OPENAI_API_KEY").innerHTML).toBe(before);
+});
+
+test("accepting sends one DELETE with the header and the row becomes unset (AC-3, AC-26)", async () => {
+  confirmWith(true);
+  await show();
+  const answer = hold();
+  await userEvent.type(field("OPENAI_API_KEY"), "typed");
+  await userEvent.click(del("OPENAI_API_KEY"));
+  expect(writes()).toEqual([["/api/settings/OPENAI_API_KEY", {
+    method: "DELETE", headers: { "X-TradingAgents-Settings": "1" }, body: undefined,
+  }]]);
+  expect(status("OPENAI_API_KEY").textContent).toBe("Đang xóa…");
+  expect(field("OPENAI_API_KEY")).toBeDisabled();
+  expect(save("OPENAI_API_KEY")).toBeDisabled();
+  expect(del("OPENAI_API_KEY")).toBeDisabled();
+  expect(field("LOG_LEVEL")).toBeEnabled();
+  expect(del("LOG_LEVEL")).toBeEnabled();
+
+  await answer(cleared());
+  expect(status("OPENAI_API_KEY").textContent).toBe(DELETED);
+  expect(row("OPENAI_API_KEY").querySelector(".source-badge")?.textContent).toBe("Chưa đặt");
+  expect(row("OPENAI_API_KEY").querySelector(".settings-value")).toBeNull();
+  expect(row("OPENAI_API_KEY")).toHaveTextContent("Mô tả OPENAI_API_KEY");
+  expect(field("OPENAI_API_KEY")).toHaveValue("");
+  expect(field("OPENAI_API_KEY")).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "Xóa OPENAI_API_KEY" })).not.toBeInTheDocument();
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+test("a deleted non-secret empties its input (AC-26)", async () => {
+  confirmWith(true);
+  await show();
+  fetchMock.mockImplementationOnce(async () => cleared({ name: "LOG_LEVEL" }));
+  await userEvent.click(del("LOG_LEVEL"));
+  expect(field("LOG_LEVEL")).toHaveValue("");
+});
+
+test.each([["env", "Biến môi trường"], ["dotenv", ".env"]])("a delete that leaves a %s value makes the row read only and focuses it (AC-26)", async (source, badge) => {
+  confirmWith(true);
+  await show();
+  const answer = hold();
+  await userEvent.click(del("OPENAI_API_KEY"));
+  dropFocus();
+  await answer(written({ source, value: "••••wxyz" }));
+  const li = row("OPENAI_API_KEY");
+  expect(li.querySelector("input, button, form")).toBeNull();
+  expect(li.querySelector(".source-badge")?.textContent).toBe(badge);
+  expect(li).toHaveTextContent("••••wxyz");
+  expect(li).toHaveTextContent("Chỉ đọc");
+  expect(status("OPENAI_API_KEY").textContent).toBe(DELETED);
+  expect(li).toHaveAttribute("tabindex", "-1");
+  expect(li).toHaveFocus();
+});
+
+test.each([[true], [false]])("restart_required %s after a save and after a delete (AC-27)", async (restart_required) => {
+  confirmWith(true);
+  await show();
+  const check = (name: string, done: string) => {
+    expect(status(name).textContent).toBe(restart_required ? done + RESTART : done);
+    expect(status(name).querySelector(".banner")?.textContent ?? null).toBe(restart_required ? RESTART : null);
+  };
+  fetchMock.mockImplementationOnce(async () => written({ restart_required }));
+  await userEvent.type(field("OPENAI_API_KEY"), "x{Enter}");
+  check("OPENAI_API_KEY", SAVED);
+  fetchMock.mockImplementationOnce(async () => cleared({ name: "LOG_LEVEL", restart_required }));
+  await userEvent.click(del("LOG_LEVEL"));
+  check("LOG_LEVEL", DELETED);
+});
+
+const FAILURES: [string, number, object, string][] = [
+  ["400", 400, { detail: "<i>Giá trị</i> không hợp lệ" }, "<i>Giá trị</i> không hợp lệ"],
+  ["403", 403, { detail: "Chỉ sửa được từ 127.0.0.1" }, "Chỉ sửa được từ 127.0.0.1"],
+  ["403 without detail", 403, { error: "cloudflare access required" }, "Chỉ sửa được khi mở giao diện trên máy, 127.0.0.1"],
+  ["404", 404, { detail: "Không có cài đặt này" }, "Không có cài đặt này"],
+  ["409", 409, { detail: "Đang đặt ngoài kho" }, "Đang đặt ngoài kho"],
+  ["503", 503, { detail: "Kho không dùng được" }, "Kho không dùng được"],
+];
+
+test.each(FAILURES)("a %s on save and on delete shows in that row, which keeps its value (AC-28)", async (_, code, body, message) => {
+  confirmWith(true);
+  await show();
+  const check = () => {
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(alertIn("OPENAI_API_KEY")?.textContent).toBe(message);
+    expect(alertIn("OPENAI_API_KEY")).toHaveClass("banner", "bad");
+    expect(row("OPENAI_API_KEY").querySelector(".source-badge")?.textContent).toBe("Đã lưu mã hóa");
+    expect(row("OPENAI_API_KEY")).toHaveTextContent("••••abcd");
+    expect(status("OPENAI_API_KEY")).toBeEmptyDOMElement();
+    expect(field("OPENAI_API_KEY")).toBeEnabled();
+    expect(del("OPENAI_API_KEY")).toBeEnabled();
+    expect(field("LOG_LEVEL")).toBeEnabled();
+    expectNowhere(SECRET);
+  };
+  fetchMock.mockImplementationOnce(async () => refused(code, body));
+  await userEvent.type(field("OPENAI_API_KEY"), `${SECRET}{Enter}`);
+  check();
+  fetchMock.mockImplementationOnce(async () => refused(code, body));
+  await userEvent.click(del("OPENAI_API_KEY"));
+  check();
+});
+
+test("a delete whose request fails shows a fixed text in the row (AC-29)", async () => {
+  confirmWith(true);
+  await show();
+  fetchMock.mockImplementationOnce(async () => { throw new TypeError("Failed to fetch"); });
+  await userEvent.click(del("OPENAI_API_KEY"));
+  expect(alertIn("OPENAI_API_KEY")?.textContent).toBe("Không gửi được yêu cầu. Kiểm tra tradingagents ui còn chạy không.");
+  expect(del("OPENAI_API_KEY")).toBeEnabled();
+});
+
+test("a new save or delete clears only its own row's messages (AC-31)", async () => {
+  confirmWith(true);
+  await show();
+  fetchMock.mockImplementationOnce(async () => written({ name: "LOG_LEVEL", value: "info", restart_required: true }));
+  await userEvent.clear(field("LOG_LEVEL"));
+  await userEvent.type(field("LOG_LEVEL"), "info{Enter}");
+  fetchMock.mockImplementationOnce(async () => refused(400, { detail: "Sai" }));
+  await userEvent.type(field("OPENAI_API_KEY"), "x{Enter}");
+  await userEvent.type(field("OPENAI_API_KEY"), "typing keeps it");
+  expect(alertIn("OPENAI_API_KEY")?.textContent).toBe("Sai");
+
+  let answer = hold();
+  await userEvent.click(del("OPENAI_API_KEY"));
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(status("LOG_LEVEL").textContent).toBe(SAVED + RESTART);
+  await answer(refused(409, { detail: "Lỗi xóa" }));
+
+  answer = hold();
+  await userEvent.click(del("LOG_LEVEL"));
+  expect(status("LOG_LEVEL").textContent).toBe("Đang xóa…");
+  expect(alertIn("OPENAI_API_KEY")?.textContent).toBe("Lỗi xóa");
+  await answer(cleared({ name: "LOG_LEVEL" }));
+  expect(status("LOG_LEVEL").textContent).toBe(DELETED);
+});
+
+test.each([
+  ["a save", "save", () => written({}), () => field("OPENAI_API_KEY")],
+  ["a refused save", "save", () => refused(400, { detail: "Sai" }), () => field("OPENAI_API_KEY")],
+  ["a delete", "delete", () => cleared(), () => field("OPENAI_API_KEY")],
+  ["a refused delete", "delete", () => refused(400, { detail: "Sai" }), () => del("OPENAI_API_KEY")],
+])("after %s the focus is given back (UX-24)", async (_, action, response, target) => {
+  confirmWith(true);
+  await show();
+  const answer = hold();
+  if (action === "save") await userEvent.type(field("OPENAI_API_KEY"), "x{Enter}");
+  else await userEvent.click(del("OPENAI_API_KEY"));
+  dropFocus();
+  await answer(response());
+  expect(target()).toHaveFocus();
+});
+
+test("the focus is left alone when the user has moved on (UX-24)", async () => {
+  confirmWith(true);
+  await show();
+  const answer = hold();
+  await userEvent.click(del("OPENAI_API_KEY"));
+  field("XAI_API_KEY").focus();
+  await answer(cleared());
+  expect(field("XAI_API_KEY")).toHaveFocus();
+});
+
+test("a quick answer that leaves the focused Lưu disabled moves the focus to the input (UX-24)", async () => {
+  await show();
+  const answer = hold();
+  await userEvent.type(field("OPENAI_API_KEY"), "x");
+  await userEvent.click(save("OPENAI_API_KEY"));
+  // put the focus on the now disabled button, as it is when the browser has not dropped it yet
+  const button = save("OPENAI_API_KEY") as HTMLButtonElement;
+  button.disabled = false;
+  button.focus();
+  button.disabled = true;
+  expect(button).toHaveFocus();
+  await answer(written({}));
+  expect(field("OPENAI_API_KEY")).toHaveFocus();
 });

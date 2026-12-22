@@ -172,8 +172,10 @@ def test_valid_values_accepted(home):
 @pytest.mark.parametrize("name", ["PATH", "NOT_A_SETTING"])
 def test_unknown_refused(home, name):
     before = os.environ.get(name)
-    with pytest.raises(ValueError):
-        ss.set_value(name, "x", "cli")
+    with pytest.raises(ValueError) as e:
+        ss.set_value(name, "secret-val-9876", "cli")
+    assert name in str(e.value)
+    assert "secret-val-9876" not in str(e.value)
     assert os.environ.get(name) == before
     assert not home.exists()
 

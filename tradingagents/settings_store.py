@@ -338,7 +338,7 @@ def set_value(name: str, value: str, origin: str) -> None:
     _check_origin(name, origin)
     setting = SETTINGS.get(name) if isinstance(name, str) else None
     if setting is None:
-        raise ValueError("Tên cài đặt không được hỗ trợ.")
+        raise ValueError(f"{name}: tên cài đặt không được hỗ trợ.")
     if not isinstance(value, str):
         raise ValueError(f"{name}: giá trị phải là chuỗi.")
     value = value.strip()

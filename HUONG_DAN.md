@@ -54,6 +54,14 @@ Nguyên tắc: `rank` lập kế hoạch cho vài tuần; các lần chạy hằ
 
 ## 1. Cấu hình một lần
 
+Có ba cách đặt cài đặt (API key, model, ...):
+
+- Trang **Cài đặt** của giao diện web (`#/settings`, mục 3m): giá trị được lưu mã hóa.
+- Lệnh `tradingagents settings set TÊN`: cũng lưu mã hóa, hỏi giá trị với ô nhập ẩn.
+- Ghi trong file `.env`: chữ thường, không mã hóa.
+
+Nếu một cài đặt có ở cả hai nơi thì `.env` thắng giá trị trong kho mã hóa (biến môi trường thật thắng cả hai). Đang dùng `.env` mà muốn chuyển sang kho thì chạy `tradingagents settings migrate`, xem [mục 3n](#3n-kho-cài-đặt-mã-hóa) và [Chuyển từ .env vào kho](#chuyển-từ-env-vào-kho).
+
 ### File `.env`
 
 Nằm ở gốc dự án, không bị commit. Các dòng quan trọng:
@@ -467,7 +475,7 @@ Mở trang không kèm đường dẫn (hoặc đường dẫn lạ) thì vào *
 | `Đã lưu mã hóa` | nằm trong kho mã hóa (mục 3n) | thay hoặc xóa |
 | `Chưa đặt` | chưa có giá trị | thêm mới |
 
-- **Dòng chỉ đọc**: muốn sửa trên trang, xóa dòng của cài đặt khỏi `.env` (hoặc xóa biến môi trường) rồi khởi động lại `tradingagents ui`.
+- **Dòng chỉ đọc**: muốn sửa trên trang, xóa dòng của cài đặt khỏi `.env` (hoặc xóa biến môi trường) rồi khởi động lại `tradingagents ui`. Với các dòng nguồn `.env`, lệnh `tradingagents settings migrate` (mục 3n) chuyển giá trị vào kho mã hóa nên các dòng đó sửa được trên trang.
 - **Khóa bí mật** chỉ hiện dạng che (ví dụ `••••abcd`). Ô nhập luôn để trống và không có nút xem: chỉ thay được bằng giá trị mới hoặc xóa.
 - Nhập giá trị rồi bấm **Lưu** (hoặc Enter). **Xóa** chỉ có ở dòng `Đã lưu mã hóa` và hỏi xác nhận trước; đã xóa thì không hoàn tác được.
 - **Chỉ ghi được khi mở giao diện trên máy, 127.0.0.1** (hoặc localhost). Mở qua tên miền công khai, lưu hoặc xóa sẽ bị từ chối và dòng đó hiện lỗi của máy chủ.
@@ -574,15 +582,64 @@ Trong phiên (09:00–15:00, thứ Hai đến thứ Sáu), giao diện tự ch�
 
 ## 3n. Kho cài đặt mã hóa
 
-Ngoài `.env`, các cài đặt có thể được lưu trong một kho mã hóa (Fernet); giao diện web lưu và xóa các giá trị này ở màn Cài đặt (mục 3m). Các tệp nằm trong `~/.tradingagents` (hoặc thư mục `TRADINGAGENTS_SETTINGS_DIR`):
+Ngoài `.env`, các cài đặt có thể được lưu trong một kho mã hóa (Fernet). Có hai cách dùng kho: màn Cài đặt của giao diện web và nhóm lệnh `tradingagents settings`.
 
-- `settings.enc`: các giá trị đã mã hóa.
-- `settings.key`: khóa mã hóa (chỉ dùng khi máy không có keyring của hệ điều hành; trên macOS khóa nằm trong Keychain).
-- `settings-audit.log`: nhật ký ghi thời gian, tên khóa, hành động và nguồn (`ui`/`cli`), không bao giờ ghi giá trị.
+### Trang "Cài đặt"
 
-Thứ tự ưu tiên: biến môi trường thật > `.env` > kho. Kho chỉ bổ sung những khóa chưa có.
+Trang "Cài đặt" (`#/settings`, nhóm `HỆ THỐNG` trên sidebar) liệt kê các cài đặt theo nhóm, kèm nguồn của từng giá trị, và cho lưu hoặc xóa giá trị trong kho. Cách dùng xem [mục 3m](#3m-giao-diện-web-ui).
 
-**Không** sao lưu `settings.key` cạnh `settings.enc`: ai có cả hai tệp sẽ đọc được mọi giá trị.
+### Giá trị nằm ở đâu
+
+Ba tệp trong `~/.tradingagents` (hoặc thư mục `TRADINGAGENTS_SETTINGS_DIR`):
+
+- `settings.enc`: các giá trị đã mã hóa bằng Fernet.
+- `settings.key`: khóa mã hóa, quyền 0600 (chỉ chủ tài khoản đọc và ghi). Tệp này chỉ dùng khi khóa không nằm trong Keychain.
+- `settings-audit.log`: nhật ký ghi thời gian, tên cài đặt, hành động và nguồn (`ui`/`cli`), không bao giờ ghi giá trị.
+
+Khóa mã hóa nằm trong Keychain (keyring của hệ điều hành) chỉ khi gói Python `keyring` đã được cài và dùng được; ngược lại nó nằm trong `settings.key`. `keyring` không phải là gói phụ thuộc của dự án, nên nếu bạn không tự cài thì khóa nằm trong `settings.key`.
+
+### Giá trị được bảo vệ thế nào
+
+- Kho được mã hóa; không có lệnh hay trang nào in ra đầy đủ một khóa bí mật.
+- Khóa bí mật không bao giờ được gửi lại đầy đủ cho trình duyệt, chỉ có dạng che (ví dụ `••••abcd`).
+- Trang chỉ ghi được từ 127.0.0.1 (chính máy chạy dịch vụ) và yêu cầu ghi phải có header `X-TradingAgents-Settings: 1`, nên trang web lạ không tự ghi vào được. Muốn ghi từ xa phải tự bật (mục 3m).
+- Mọi lần lưu và xóa được ghi vào nhật ký `settings-audit.log`; nhật ký không chứa giá trị nào.
+- Thứ tự ưu tiên: biến môi trường thật > `.env` > kho. Kho chỉ bổ sung những khóa chưa có (`.env.enterprise` cũng đứng trước kho).
+
+### Sao lưu khóa
+
+Hãy sao lưu khóa (tệp `settings.key`, hoặc mục trong Keychain có dịch vụ `tradingagents`, tài khoản `settings`) **tách riêng** khỏi `settings.enc`. Mất khóa thì không đọc được kho nữa; ai có cả khóa và `settings.enc` thì đọc được mọi giá trị. Lệnh `tradingagents backup` không sao lưu khóa và cũng không sao lưu `settings.enc`, nên bạn phải tự sao lưu cả hai.
+
+### Lệnh `tradingagents settings`
+
+```bash
+tradingagents settings list                  # mọi cài đặt, nguồn và giá trị (khóa bí mật được che)
+tradingagents settings set OPENAI_API_KEY    # hỏi giá trị với ô nhập ẩn rồi lưu vào kho
+tradingagents settings unset OPENAI_API_KEY  # xóa khỏi kho, không đụng tới .env
+tradingagents settings migrate               # chuyển các giá trị trong .env vào kho
+```
+
+`set` hỏi giá trị chứ không nhận trên dòng lệnh, để giá trị không lọt vào lịch sử shell. Nếu cài đặt đó đang có trong `.env` hoặc biến môi trường thì giá trị vẫn được lưu nhưng chưa có tác dụng cho đến khi bạn xóa nó ở đó.
+
+### Chuyển từ .env vào kho
+
+`tradingagents settings migrate` làm việc với tệp `.env` tìm được từ thư mục hiện tại:
+
+1. In đường dẫn `.env`, tên các cài đặt sẽ chuyển (khóa bí mật được che) và tên các cài đặt ở lại kèm lý do, rồi hỏi xác nhận. Mặc định là "không".
+2. Khi bạn đồng ý, bản gốc được chép sang `.env.bak` cạnh `.env`, quyền 0600. Nếu `.env.bak` đã có thì giữ nguyên và dùng `.env.bak.1`, `.env.bak.2`, ...
+3. Giá trị được lưu vào kho (thay giá trị cũ cùng tên trong kho), rồi mỗi dòng đã chuyển trong `.env` được thay bằng một dòng chú thích không còn giá trị.
+
+**Bản `.env.bak` vẫn chứa mọi giá trị dạng chữ thường**: hãy xóa nó khi mọi thứ đã chạy đúng. Sau đó khởi động lại `tradingagents ui` hoặc bot đang chạy.
+
+Những thứ ở lại trong `.env`:
+
+- Tên không thuộc danh sách cài đặt, dòng chú thích và dòng để trống.
+- Giá trị không hợp lệ hoặc có ký tự xuống dòng.
+- `TRADINGAGENTS_DATA_DIR`, vì `docker-compose.yml` đọc thẳng từ `.env`.
+- Cài đặt được dòng khác còn ở lại tham chiếu dạng `${TÊN}`.
+- Cài đặt mà `.env.enterprise` cũng đặt giá trị (nếu chuyển, giá trị ở đó sẽ được dùng thay).
+
+**Docker vẫn cần `.env`**: container lấy cài đặt từ `.env` và không thấy các giá trị đã chuyển vào kho. Nếu chạy bằng Docker thì giữ các khóa container cần trong `.env`.
 
 ## 4. Phân tích sâu một mã
 

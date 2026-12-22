@@ -1,5 +1,6 @@
 """Starting and stopping the services, on a real child process that only sleeps."""
 
+import json
 import os
 import sys
 import time
@@ -182,3 +183,26 @@ def test_up_starts_docgraph_without_prewarming_its_reranker(config, cleanup, mon
     services.start_docgraph(config, answers=lambda url: seen.exists(), sleep=lambda s: time.sleep(0.1),
                             command=[sys.executable, "-c", program, "docgraph"])
     assert seen.read_text() == "false"
+
+
+@pytest.mark.unit
+def test_docgraph_is_not_given_the_keys_of_the_encrypted_store(config, cleanup, monkeypatch, tmp_path):
+    from tradingagents import settings_store
+
+    monkeypatch.setattr(services, "_dotenv_names", lambda: set())
+    monkeypatch.setattr(settings_store, "_provided", {"OPENAI_API_KEY": "sk-from-the-store"})
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-from-the-store")
+    monkeypatch.setenv("GOOGLE_API_KEY", "exported-in-the-shell")
+    seen = tmp_path / "env.json"
+    program = (
+        "import json, os, pathlib, time\n"
+        f"part = pathlib.Path({str(seen) + '.part'!r})\n"
+        "part.write_text(json.dumps(dict(os.environ)))\n"
+        f"part.rename({str(seen)!r})\n"
+        "time.sleep(60)\n"
+    )
+    services.start_docgraph(config, answers=lambda url: seen.exists(), sleep=lambda s: time.sleep(0.1),
+                            command=[sys.executable, "-c", program, "docgraph"])
+    env = json.loads(seen.read_text())
+    assert "OPENAI_API_KEY" not in env
+    assert env["GOOGLE_API_KEY"] == "exported-in-the-shell"

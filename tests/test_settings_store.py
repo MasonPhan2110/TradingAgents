@@ -253,3 +253,41 @@ def test_keyring_backend_used_without_key_file(home, monkeypatch):
     ss.set_value("FRED_API_KEY", "abcdef1234567890", "cli")
     assert (ss.KEYRING_SERVICE, ss.KEYRING_USER) in kr.data
     assert not (home / "settings.key").exists()
+
+
+def test_keyring_call_raising_falls_back_to_key_file(home, monkeypatch):
+    class KR:
+        def get_password(self, s, u):
+            raise RuntimeError("locked")
+
+        def set_password(self, s, u, v):
+            raise RuntimeError("locked")
+
+    monkeypatch.setattr(ss, "_keyring", lambda: KR())
+    ss.set_value("FRED_API_KEY", "abcdef1234567890", "cli")
+    assert (home / "settings.key").exists()
+
+
+def test_keyring_fail_backend_unusable(monkeypatch):
+    import sys
+    import types
+
+    class Keyring:  # name contains "fail"-like marker via module below
+        pass
+    Keyring.__module__ = "keyring.backends.fail"
+    fake = types.ModuleType("keyring")
+    fake.get_keyring = lambda: Keyring()
+    monkeypatch.setitem(sys.modules, "keyring", fake)
+    assert ss._keyring() is None
+
+
+def test_error_names_setting_for_bad_origin(home):
+    with pytest.raises(ValueError) as e:
+        ss.set_value("FRED_API_KEY", "abcdef1234567890", "web")
+    assert "FRED_API_KEY" in str(e.value)
+
+
+def test_error_names_setting_for_blank(home):
+    with pytest.raises(ValueError) as e:
+        ss.set_value("FRED_API_KEY", " ", "cli")
+    assert "FRED_API_KEY" in str(e.value)

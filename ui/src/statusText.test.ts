@@ -107,15 +107,15 @@ test.each([
   ["evening", "Đang chạy báo cáo chiều", "Báo cáo chiều đã xong", "Báo cáo chiều đã dừng vì lỗi"],
   ["collect", "Đang thu thập dữ liệu", "Thu thập dữ liệu đã xong", "Thu thập dữ liệu đã dừng vì lỗi"],
 ])("run strip: %s", (command, running, done, error) => {
-  const tasks = "#/control?section=run";
+  const tasks = "#/run";
   expect(runStrip(run({ command }))).toEqual({ state: "running", text: running, href: tasks });
   expect(runStrip(run({ command, status: "started" }))).toEqual({ state: "running", text: running, href: tasks });
   expect(runStrip(run({ command, status: "done" }))).toEqual({ state: "done", text: done, href: tasks });
   expect(runStrip(run({ command, status: "error" }))).toEqual({ state: "error", text: error, href: tasks });
 });
 
-test("run strip: the report link, an analysis without a ticker, nothing to show", () => {
-  expect(runStrip(run({ status: "done", report: "HPG 1.md" }))?.href).toBe("#/control?report=HPG%201.md");
+test("run strip: the run screen even with a report, an analysis without a ticker, nothing to show", () => {
+  expect(runStrip(run({ status: "done", report: "HPG 1.md" }))?.href).toBe("#/run");
   expect((["running", "done", "error"] as const).map((status) => runStrip(run({ status, ticker: null }))?.text))
     .toEqual(["Đang phân tích một mã", "Đã phân tích xong", "Phân tích mã đã dừng vì lỗi"]);
   expect(runStrip(run({ status: "idle" }))).toBeNull();

@@ -125,7 +125,7 @@ test.each([
 });
 
 test.each([
-  ["backtest", "#/replay", true], ["hpg", "#/chart/HPG", true], ["bao cao", "#/control?section=reports", false],
+  ["backtest", "#/replay", true], ["hpg", "#/chart/HPG", true], ["bao cao", "#/reports", true],
 ])("choosing %j goes to %s, to the top: %s", (query, href, top) => {
   render(<PageSearch />);
   open();

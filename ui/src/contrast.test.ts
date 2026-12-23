@@ -27,6 +27,17 @@ const vars: Record<string, Record<string, string>> = { dark: theme("dark"), ligh
 const INK = ["text", "text-2", "muted", "up", "down", "flat", "warn"];
 const PAPER = ["bg", "panel", "panel-2", "warn-bg"];
 
+// the office floor's names sit on the rooms' floors, plain, running or broken
+test.each(["dark", "light"])("%s: the agents' names read on every floor (4.5:1)", (theme) => {
+  for (const ink of ["text", "text-2", "muted", "warn"]) for (const paper of ["floor", "accent-bg", "warn-bg"])
+    expect(ratio(vars[theme][ink], vars[theme][paper]), `${ink} on ${paper}`).toBeGreaterThanOrEqual(4.5);
+});
+
+test.each(["dark", "light"])("%s: the running label reads on the page and the picked row (4.5:1)", (theme) => {
+  for (const paper of ["bg", "panel-2"])
+    expect(ratio(vars[theme].accent, vars[theme][paper]), `accent on ${paper}`).toBeGreaterThanOrEqual(4.5);
+});
+
 test.each(["dark", "light"])("%s: every ink reads on every paper (4.5:1)", (theme) => {
   for (const ink of INK) for (const paper of PAPER)
     expect(ratio(vars[theme][ink], vars[theme][paper]), `${ink} on ${paper}`).toBeGreaterThanOrEqual(4.5);

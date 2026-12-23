@@ -118,7 +118,7 @@ class _FakeBuffer:
         self.agent_status[agent] = status
 
 
-def _run_cli(monkeypatch, tmp_path, fake):
+def _run_cli(monkeypatch, tmp_path, fake, **kwargs):
     """Drive run_analysis against ``fake``; returns the message buffer."""
     import cli.main as m
     from cli.models import AnalystType
@@ -137,8 +137,17 @@ def _run_cli(monkeypatch, tmp_path, fake):
         "data_cache_dir": str(tmp_path / "cache"), "results_dir": str(tmp_path / "results"),
     })
     monkeypatch.setattr(m.typer, "prompt", lambda *a, **k: "N")
-    cli_run.run_analysis()
+    cli_run.run_analysis(**kwargs)
     return buffer
+
+
+@pytest.mark.unit
+def test_on_state_sees_each_state(tmp_path, monkeypatch):
+    seen = []
+    _run_cli(monkeypatch, tmp_path, _FakeGraph(), on_state=lambda state, config: seen.append((state, config)))
+
+    assert [state.get("final_rating") for state, _ in seen] == [None, "Buy"]
+    assert seen[0][0]["market_report"] == "M" and "results_dir" in seen[0][1]
 
 
 @pytest.mark.unit

@@ -4,19 +4,20 @@ Each scan reads the account once (``tcbs.book()``), hands the scan the summed po
 day's matches, and keeps the book and the scan's result in memory for the screens; what the scan
 records goes to the journal as with ``tradingagents scan``. It never asks for the review, so it
 calls no model. A failure is kept with its time and tried again at the next beat, never sooner;
-a weekend is skipped, and a day whose index has not traded by 09:20 is taken for a holiday."""
+a weekend is skipped, and a day whose index has not traded by 09:20 is taken for a holiday. A server
+started too late to scan learns that from the indices' daily bars, asked once."""
 
 from __future__ import annotations
 
 import dataclasses
 import logging
-import re
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 
-from tradingagents import rank, settings_store
+from tradingagents import daily, rank
+from tradingagents.settings_store import redact_ids
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +25,7 @@ EVERY = timedelta(minutes=2)
 STALE = timedelta(minutes=5)       # in the session, data older than this is shown as stale
 RED_AFTER = 3                      # failures in a row that turn the banner red
 HOLIDAY_CHECK = time(9, 20)        # an index with no bar of the day by then: no session today
+HOLIDAY_RECHECK = timedelta(minutes=30)    # how often a holiday found after the close is asked again
 TICK_S = 15                        # how often the thread looks at the clock
 
 
@@ -43,14 +45,6 @@ class LoopState:
     result: object | None = None    # the last scan's ``scan.Scan``
 
 
-_IDENTIFIERS = re.compile(r"\b\d{3}C\w+\b|\b\d{4}[A-Z]\d{5,}\b|\d{8,}")
-
-
-def _redact(text: str) -> str:
-    """Error text goes to the screens: custody codes, account numbers and long digit runs become ``***``."""
-    return _IDENTIFIERS.sub("***", settings_store.redact(text))
-
-
 def _no_session(result, day: str) -> bool:
     """No session today: every index's latest bar is older than today and no listing has traded."""
     dates = [v.get("date") for v in (getattr(result, "indices", None) or {}).values() if v.get("date")]
@@ -58,10 +52,16 @@ def _no_session(result, day: str) -> bool:
     return bool(dates) and all(d < day for d in dates) and not traded
 
 
+def _latest_index_dates(day: str) -> list[str]:
+    """The day of each index's latest daily bar."""
+    return [bars["Date"].iloc[-1].strftime("%Y-%m-%d")
+            for bars in (rank._index_bars(code, day) for code in rank.INDICES) if not bars.empty]
+
+
 class ScanLoop:
     def __init__(self, config: dict, basket: str = "VN30", *, now: Callable[[], datetime] | None = None,
                  run: Callable | None = None, read_book: Callable | None = None, matches: Callable | None = None,
-                 every: timedelta = EVERY):
+                 every: timedelta = EVERY, index_dates: Callable[[str], list[str]] | None = None):
         if run is None:
             from tradingagents import scan
 
@@ -73,6 +73,10 @@ class ScanLoop:
         self.config, self.basket, self.every = config, basket, every
         self._now, self._run, self._read_book, self._matches = now or rank.hanoi_now, run, read_book, matches
         self.state = LoopState()
+        self._index_dates = index_dates or _latest_index_dates
+        self._holiday_checked: str | None = None
+        self._holiday_asked: datetime | None = None     # set while the day is marked by this check alone
+        self.started: datetime | None = None
         self.version = 0                # bumped after every scan, good or failed; the SSE stream watches it
         self._lock = threading.Lock()
         self._stop = threading.Event()
@@ -90,7 +94,8 @@ class ScanLoop:
 
     def stale(self, now: datetime, st: LoopState | None = None) -> bool:
         st = st or self.state
-        return self.in_session(now, st) and (st.last_ok is None or now - st.last_ok > STALE)
+        since = st.last_ok or self.started      # just started: the first scan has had no time yet
+        return self.in_session(now, st) and (since is None or now - since > STALE)
 
     def red(self) -> bool:
         return self.state.failures >= RED_AFTER
@@ -113,12 +118,12 @@ class ScanLoop:
                 portfolio = tcbs.portfolio_from_book(data)
                 s.book, s.book_at, s.book_error = data, now, ""
             except Exception as exc:  # noqa: BLE001 — the market is still read without the account
-                s.book_error = _redact(str(exc))
+                s.book_error = redact_ids(str(exc))
             try:
                 result = self._run(self.config, self.basket, portfolio,
                                    capture=self._matches if portfolio is not None else None)
             except Exception as exc:  # noqa: BLE001 — kept and tried again at the next beat
-                s.failures, s.error = s.failures + 1, _redact(str(exc))
+                s.failures, s.error = s.failures + 1, redact_ids(str(exc))
                 logger.warning("The UI's scan failed (%d in a row): %s", s.failures, s.error)
             else:
                 s.failures, s.error, s.last_ok, s.result = 0, "", now, result
@@ -128,10 +133,48 @@ class ScanLoop:
             self.state = s
             self.version += 1
 
+    def check_holiday(self) -> None:
+        """Once a day, after the close of a weekday nothing recorded: with every index's latest bar
+        older than today, there was no session. The source may only be late, so that verdict is asked
+        again until an index shows today's bar."""
+        now = self._now()
+        day = now.date().isoformat()
+        if now.weekday() >= 5 or not rank.session_closed(day, now):
+            return
+        again = self._holiday_checked == day
+        if again:
+            if self._holiday_asked is None or now - self._holiday_asked < HOLIDAY_RECHECK:
+                return
+            self._holiday_asked = now
+        else:
+            self._holiday_checked, self._holiday_asked = day, None
+            last_ok = self.state.last_ok
+            record = daily.read_day(self.config, self.basket, day)
+            if (last_ok and last_ok.date() == now.date()) or record.get("scans") or record.get("evening"):
+                return
+        try:
+            dates = self._index_dates(day)
+        except Exception as exc:  # noqa: BLE001 — the day stays as it was
+            logger.warning("The holiday check failed: %s", redact_ids(str(exc)))
+            return
+        holiday = bool(dates) and all(d < day for d in dates)
+        if again:
+            if day not in dates:
+                return
+            self._holiday_asked = None
+        elif holiday:
+            self._holiday_asked = now
+        else:
+            return
+        with self._lock:
+            self.state = dataclasses.replace(self.state, no_session=day if holiday else None)
+            self.version += 1
+
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
             return
         self._stop.clear()
+        self.started = self._now()
         self._thread = threading.Thread(target=self._loop, name="ui-scan", daemon=True)
         self._thread.start()
 
@@ -142,6 +185,7 @@ class ScanLoop:
         while True:
             try:
                 self.tick()
+                self.check_holiday()
             except Exception:  # noqa: BLE001 — the thread must outlive any one scan
                 logger.exception("The UI's scan loop failed")
             if self._stop.wait(TICK_S):

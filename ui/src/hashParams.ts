@@ -1,7 +1,7 @@
 /** Deep links: the params after "?" in the hash, and the highlight of the element a link points at. */
 import { useEffect, useState } from "react";
 
-export const CONTROL_SECTIONS = ["run", "login", "reports"] as const;
+export const CONTROL_SECTIONS = ["run", "login"] as const;
 export const DASHBOARD_SECTIONS = ["holdings", "alerts", "market", "plan"] as const;
 
 const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";

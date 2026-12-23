@@ -18,6 +18,10 @@ def _wait(runner, timeout: float = 10.0):
     raise TimeoutError("runner still running")
 
 
+def _texts(runner):
+    return [line["text"] for line in runner.log()["lines"]]
+
+
 def _run(monkeypatch, tmp_path, body, portfolio=None):
     from types import SimpleNamespace
 
@@ -40,7 +44,7 @@ def _run(monkeypatch, tmp_path, body, portfolio=None):
 
 
 def _text(runner):
-    return "\n".join(runner.log()["lines"])
+    return "\n".join(_texts(runner))
 
 
 def test_stdout_secret_masked(tmp_path, monkeypatch):
@@ -97,7 +101,7 @@ def test_tcbs_portfolio_error_masked(tmp_path, monkeypatch):
 
 def test_lines_without_secret_unchanged(tmp_path, monkeypatch):
     r = _run(monkeypatch, tmp_path, lambda: print("hello \x1b[31mred\x1b[0m  "))
-    lines = r.log()["lines"]
+    lines = _texts(r)
     assert "hello red" in lines
     assert "▶ Bắt đầu morning…" in lines
 
@@ -109,7 +113,7 @@ def _m(v):
 
 def test_ac14_mask_in_stdout_line(tmp_path, monkeypatch):
     r = _run(monkeypatch, tmp_path, lambda: print(f"url?key={_KEY} ok"))
-    lines = r.log()["lines"]
+    lines = _texts(r)
     assert not any(_KEY in ln for ln in lines)
     assert f"url?key={_m(_KEY)} ok" in lines
 
@@ -121,20 +125,20 @@ def test_ac15_mask_in_stderr_and_split(tmp_path, monkeypatch):
         sys.stdout.write(_KEY[5:12])
         sys.stdout.write(_KEY[12:] + " z\n")
 
-    lines = _run(monkeypatch, tmp_path, body).log()["lines"]
+    lines = _texts(_run(monkeypatch, tmp_path, body))
     assert f"err {_m(_KEY)}" in lines
     assert f"a {_m(_KEY)} z" in lines
     assert not any(_KEY in ln for ln in lines)
 
 
 def test_ac16_mask_in_trailing_line(tmp_path, monkeypatch):
-    lines = _run(monkeypatch, tmp_path, lambda: sys.stdout.write(f"tail {_KEY}")).log()["lines"]
+    lines = _texts(_run(monkeypatch, tmp_path, lambda: sys.stdout.write(f"tail {_KEY}")))
     assert f"tail {_m(_KEY)}" in lines
 
 
 def test_ac17_mask_in_logging_record(tmp_path, monkeypatch):
-    lines = _run(monkeypatch, tmp_path,
-                 lambda: logging.getLogger("vendor").warning("GET https://x/?k=%s", _KEY)).log()["lines"]
+    lines = _texts(_run(monkeypatch, tmp_path,
+                        lambda: logging.getLogger("vendor").warning("GET https://x/?k=%s", _KEY)))
     assert f"vendor: GET https://x/?k={_m(_KEY)}" in lines
 
 
@@ -146,8 +150,8 @@ def test_ac18_error_has_mask_and_no_traceback_leak(tmp_path, monkeypatch):
     s = r.status()
     assert s["status"] == "error"
     assert _KEY not in s["error"] and _m(_KEY) in s["error"]
-    assert not any(_KEY in ln for ln in r.log()["lines"])
-    assert any("Traceback" in ln for ln in r.log()["lines"])
+    assert not any(_KEY in ln for ln in _texts(r))
+    assert any("Traceback" in ln for ln in _texts(r))
 
 
 def test_ac19_tcbs_mask(tmp_path, monkeypatch):
@@ -157,6 +161,53 @@ def test_ac19_tcbs_mask(tmp_path, monkeypatch):
     monkeypatch.setattr("tradingagents.dataflows.vendors.tcbs.portfolio", bad)
     r = _run(monkeypatch, tmp_path, lambda: None, portfolio="tcbs")
     r._load_book()
-    lines = [ln for ln in r.log()["lines"] if "Không đọc được tài khoản TCBS" in ln]
+    lines = [ln for ln in _texts(r) if "Không đọc được tài khoản TCBS" in ln]
     assert lines and _m(_TOK) in lines[-1]
-    assert not any(_TOK in ln for ln in r.log()["lines"])
+    assert not any(_TOK in ln for ln in _texts(r))
+
+
+ACCOUNTS = ("0001L00001", "105C123456", "123456789012")
+
+
+def test_account_numbers_are_masked_in_the_log_and_the_errors(tmp_path, monkeypatch):
+    message = "TCBS 806003 for " + " ".join(ACCOUNTS)
+
+    def bad():
+        raise RuntimeError(message)
+
+    monkeypatch.setattr("tradingagents.dataflows.vendors.tcbs.portfolio", bad)
+
+    def body():
+        print(message)
+        r._load_book()
+        bad()
+
+    from tradingagents.ui.runner import CommandRunner
+
+    r = CommandRunner(portfolio="tcbs")
+    monkeypatch.setattr("tradingagents.daily.morning", lambda *a, **kw: body())
+    r.start("morning", {"results_dir": str(tmp_path)}, "VN30")
+    _wait(r)
+    assert r.status()["error"] == "TCBS 806003 for *** *** ***" == r.history[0]["error"]
+    assert "chạy tiếp không có tài khoản: TCBS 806003 for ***" in _text(r)
+    assert not any(a in _text(r) for a in ACCOUNTS)
+
+
+def test_the_words_a_collection_stopped_on_carry_no_account_number():
+    from types import SimpleNamespace
+
+    from tradingagents.ui.progress import CollectProgress
+
+    p = CollectProgress(None, lambda text: None)
+    p.finish(SimpleNamespace(stopped="HPG: refused for 105C123456"))
+    assert p.view()["stopped"] == "HPG: refused for ***"
+
+
+def test_an_agents_text_keeps_its_long_numbers():
+    from datetime import datetime
+
+    from tradingagents.ui.progress import AgentProgress
+
+    p = AgentProgress(datetime.now, lambda text: None)
+    p.feed({"market_report": "market cap 12345678901"}, {})
+    assert p.view()["agents"][0]["turns"] == ["market cap 12345678901"]

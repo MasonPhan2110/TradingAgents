@@ -1419,6 +1419,8 @@ def ui(
     console.print(f"Giao diện TradingAgents: {url} (Ctrl+C để dừng). Trong phiên, quét mỗi 2 phút, không gọi model.")
     if open_page:
         threading.Timer(1.0, webbrowser.open, args=(url,)).start()
+    # A run started from the page must fail with its reason, not ask at this terminal and hang.
+    sys.stdin = open(os.devnull)  # noqa: SIM115
     try:
         # An open tab holds an endless stream: without a limit, Ctrl+C would wait for it forever.
         uvicorn.run(create_app(config, basket.upper(), loop, replay=replay, runner=runner,

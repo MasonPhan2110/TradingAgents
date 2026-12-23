@@ -10,9 +10,9 @@ const start = guide.indexOf("## 3m. Giao diện web");
 const web = guide.slice(start, guide.indexOf("\n## ", start + 1)).replace(/\\\|/g, "|");
 
 test.each([
-  "#/control?report=…",
-  "#/control?filter=all|morning|evening|ranking|research",
-  "#/control?section=run|login|reports",
+  "#/reports?report=…",
+  "#/reports?filter=all|morning|evening|ranking|research",
+  "#/control?section=run|login",
   "#/?section=holdings|alerts|market|plan",
   "#/?symbol=…",
   "Tham số sai hoặc không tồn tại sẽ bị bỏ qua, màn mở như bình thường.",
@@ -24,18 +24,19 @@ test.each([
 test.each([
   ["#/office", "#/"], ["#/office?room=market", "#/?section=market"], ["#/office?room=strategy", "#/?section=plan"],
   ["#/office?room=trading", "#/?section=holdings"], ["#/office?room=risk", "#/?section=alerts"],
-  ["#/office?room=account", "#/account"], ["#/office?room=analysts|news|debate", "#/control?filter=research"],
+  ["#/office?room=account", "#/account"], ["#/office?room=analysts|news|debate", "#/reports?filter=research"],
+  ["#/control?section=reports", "#/reports"], ["#/control?report=…", "#/reports?report=…"], ["#/control?filter=…", "#/reports?filter=…"],
 ])("the guide says the old address %s now opens %s", (from, to) => {
   expect(web).toContain(`| \`${from}\` | \`${to}\` |`);
 });
 
 test("the documented sections are the ones the code knows", () => {
-  expect(CONTROL_SECTIONS).toEqual(["run", "login", "reports"]);
+  expect(CONTROL_SECTIONS).toEqual(["run", "login"]);
   expect(DASHBOARD_SECTIONS).toEqual(["holdings", "alerts", "market", "plan"]);
 });
 
 test("only the first ? starts the params", () => {
-  expect(hashParams("#/control?report=a?b").get("report")).toBe("a?b");
+  expect(hashParams("#/reports?report=a?b").get("report")).toBe("a?b");
 });
 
 test("a broken value leaves the other params readable (AC-5)", () => {

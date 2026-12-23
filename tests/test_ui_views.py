@@ -2,6 +2,7 @@
 
 import json
 from datetime import datetime
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -985,3 +986,186 @@ def test_status_carries_the_kill_switch_and_the_run(config, monkeypatch):
     monkeypatch.setattr(views.guard, "killed", lambda _config: True)
     s = views.status(config, None, _at(10))
     assert s["kill"] is True and s["run"] is None
+
+
+def _clock(hour, minute, day=9):
+    """A Hanoi time as the runner, the collection and the report names keep it: naive, this machine's."""
+    return datetime(2026, 11, day, hour, minute, tzinfo=rank.HANOI).astimezone().replace(tzinfo=None)
+
+
+def _run(command, began, ended=None, status="done", **more):
+    return {"id": 1, "command": command, "ticker": None, "began": began.isoformat(), "error": None, "report": None,
+            "rating": None, "status": "running" if ended is None else status,
+            "ended": ended.isoformat() if ended else None, **more}
+
+
+def _report(config, ticker, when, rating="Buy"):
+    folder = Path(config["final_reports_dir"])
+    folder.mkdir(exist_ok=True)
+    name = f"{ticker}_{when:%Y-%m-%d_%H-%M-%S}.md"
+    (folder / name).write_text(f"# Report\n\n- Analysis date: {DAY}\n- Rating: {rating}\n", encoding="utf-8")
+    return name
+
+
+def _collected(config, *ats):
+    conn = collect.connect(config)
+    with conn:
+        for i, at in enumerate(ats):
+            conn.execute("INSERT INTO collect_runs VALUES (?, ?, 'bars', 'ok', 1, 1, '', ?)",
+                         (f"S{i}", DAY, at.isoformat()))
+    conn.close()
+
+
+@pytest.fixture
+def tasks_config(config, tmp_path, monkeypatch):
+    from tradingagents.dataflows.vendors import tcbs
+
+    monkeypatch.setattr(tcbs, "signed_in", lambda: True)
+    monkeypatch.setattr(tcbs, "token_claims", lambda: {})
+    return {**config, "final_reports_dir": str(tmp_path / "final"), "max_debate_rounds": 2,
+            "max_risk_discuss_rounds": 1, "docgraph_url": ""}
+
+
+def _by_id(out):
+    return {t["id"]: t for t in out["tasks"]}
+
+
+IDLE = SimpleNamespace(history=[])
+
+
+@pytest.mark.unit
+def test_tasks_ready(tasks_config):
+    _collected(tasks_config, _clock(8, 5))
+    out = views.tasks(tasks_config, "VN30", _live(tasks_config), AFTER, IDLE)
+    t = _by_id(out)
+    assert list(t) == ["scan", "morning", "evening", "collect", "research", "tcbs", "docgraph"]
+    assert [t[i]["state"] for i in ("morning", "evening", "collect", "research", "tcbs")] == ["ready"] * 5
+    assert t["docgraph"]["state"] == "off"
+    assert (t["scan"]["phase"], t["scan"]["last_ok"], t["scan"]["failures"]) == ("after", "10:00", 0)
+    assert t["scan"]["at"] == IN_SESSION.isoformat(timespec="seconds")
+    assert t["collect"]["at"] == "2026-11-09T08:05:00+07:00"
+    assert out["rounds"] == {"debate": 2, "risk": 1} and out["collect_allowed"] is True
+    assert out["activity"][-1]["kind"] == "collect" and out["analyses"]["rows"] == []
+
+
+@pytest.mark.unit
+def test_tasks_without_a_loop_or_a_runner_are_off(tasks_config):
+    out = views.tasks(tasks_config, "VN30", None, AFTER, None)
+    assert [t["state"] for t in out["tasks"][:5]] == ["off"] * 5 and out["activity"] == []
+
+
+@pytest.mark.unit
+def test_the_tasks_say_what_runs_and_what_failed(tasks_config):
+    runner = SimpleNamespace(history=[
+        _run("morning", _clock(8, 0), _clock(8, 4), status="error", error="hết hạn mức"),
+        _run("research", _clock(9, 0), _clock(9, 9), ticker="HPG.VN"),
+        _run("evening", _clock(15, 50))])
+    t = _by_id(views.tasks(tasks_config, "VN30", None, AFTER, runner))
+    assert (t["morning"]["state"], t["morning"]["error"]) == ("ready", "hết hạn mức")
+    assert t["morning"]["at"] == "2026-11-09T08:04:00+07:00"
+    assert (t["evening"]["state"], t["evening"]["at"], t["evening"]["error"]) == (
+        "running", "2026-11-09T15:50:00+07:00", None)
+    assert (t["research"]["symbol"], t["research"]["at"]) == ("HPG", "2026-11-09T09:09:00+07:00")
+
+
+@pytest.mark.unit
+def test_tasks_blocked_without_tcbs(tasks_config, monkeypatch):
+    from tradingagents.dataflows.vendors import tcbs
+
+    monkeypatch.setattr(tcbs, "signed_in", lambda: False)
+    t = _by_id(views.tasks(tasks_config, "VN30", _live(tasks_config), IN_SESSION, IDLE))
+    assert [t[i]["state"] for i in ("scan", "morning", "evening", "tcbs")] == ["blocked"] * 4
+    assert t["research"]["state"] == "ready"
+
+
+@pytest.mark.unit
+def test_a_red_scan_is_blocked_and_a_healthy_one_runs_in_the_session(tasks_config):
+    loop = _live(tasks_config)
+    assert _by_id(views.tasks(tasks_config, "VN30", loop, IN_SESSION, IDLE))["scan"]["state"] == "running"
+    loop.state = LoopState(failures=3, error="TCBS 500", last_try=IN_SESSION)
+    scan = _by_id(views.tasks(tasks_config, "VN30", loop, IN_SESSION, IDLE))["scan"]
+    assert (scan["state"], scan["error"], scan["failures"]) == ("blocked", "TCBS 500", 3)
+    loop.in_session = lambda now, st=None: False        # nothing scans now, so nothing would clear the count
+    assert _by_id(views.tasks(tasks_config, "VN30", loop, AFTER, IDLE))["scan"]["state"] == "ready"
+
+
+@pytest.mark.unit
+def test_collect_waits_in_session(tasks_config):
+    out = views.tasks(tasks_config, "VN30", None, IN_SESSION, IDLE)
+    assert _by_id(out)["collect"]["state"] == "waiting" and out["collect_allowed"] is False
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("now,holiday", [(IN_SESSION, DAY), (datetime(2026, 11, 7, 10, 0, tzinfo=rank.HANOI), None)])
+def test_collect_allowed_on_a_holiday(tasks_config, now, holiday):
+    loop = _live(tasks_config)
+    loop.state = LoopState(no_session=holiday)
+    out = views.tasks(tasks_config, "VN30", loop, now, IDLE)
+    assert _by_id(out)["collect"]["state"] == "ready" and out["collect_allowed"] is True
+
+
+@pytest.mark.unit
+def test_activity_names_a_run_once(tasks_config):
+    name = _report(tasks_config, "HPG.VN", _clock(10, 6))
+    _collected(tasks_config, _clock(11, 2))
+    runner = SimpleNamespace(history=[
+        _run("research", _clock(10, 0), _clock(10, 6), ticker="HPG.VN", report=name, rating="Buy"),
+        _run("collect", _clock(11, 0), _clock(11, 5), status="error", error="TCBS từ chối")])
+    daily.write_top(tasks_config, "VN30", DAY, "scans", {
+        "alerts": [{"at": "10:30", "level": "watch", "symbol": "TCB", "kind": "to_sell", "message": "cần bán"}]})
+    out = views.tasks(tasks_config, "VN30", None, AFTER, runner)["activity"]
+    assert [(a["at"], a["kind"]) for a in out] == [
+        ("11:05", "run_error"), ("11:00", "run_start"), ("10:30", "alert"), ("10:06", "run_done"),
+        ("10:00", "run_start")]
+    assert (out[3]["command"], out[3]["symbol"], out[3]["rating"]) == ("research", "HPG", "Buy")
+    assert out[0]["error"] == "TCBS từ chối"
+    assert out[2]["alert"] == {"at": "10:30", "level": "watch", "symbol": "TCB", "kind": "to_sell",
+                               "message": "cần bán", "active": False}
+
+
+@pytest.mark.unit
+def test_activity_includes_terminal_reports(tasks_config):
+    name = _report(tasks_config, "FPT.VN", _clock(13, 15))
+    _report(tasks_config, "VCB.VN", _clock(13, 0, day=6))                       # another day's
+    _collected(tasks_config, _clock(15, 10), _clock(15, 12))
+    out = views.tasks(tasks_config, "VN30", None, AFTER, IDLE)["activity"]
+    assert out == [{"at": "15:12", "kind": "collect", "symbols": 2},
+                   {"at": "13:15", "kind": "report", "type": "research", "symbol": "FPT", "report": name}]
+
+
+@pytest.mark.unit
+def test_leans_count_the_newest_analysis(tasks_config):
+    _report(tasks_config, "HPG.VN", _clock(9, 0), "Sell")
+    newest = _report(tasks_config, "HPG.VN", _clock(10, 0), "Overweight")
+    _report(tasks_config, "FPT.VN", _clock(9, 30), "**Hold**")
+    _report(tasks_config, "VCB.VN", _clock(9, 40), "Underweight")
+    a = views.tasks(tasks_config, "VN30", None, AFTER, IDLE)["analyses"]
+    assert [(r["symbol"], r["rating"]) for r in a["rows"]] == [
+        ("FPT", "Hold"), ("HPG", "Overweight"), ("VCB", "Underweight")]
+    assert a["rows"][1] == {"symbol": "HPG", "at": "10:00", "rating": "Overweight", "report": newest}
+    assert (a["buy"], a["hold"], a["sell"], a["unknown"]) == (1, 1, 1, 0)
+
+
+@pytest.mark.unit
+def test_a_broken_report_is_unknown(tasks_config):
+    name = _report(tasks_config, "HPG.VN", _clock(9, 0))
+    (Path(tasks_config["final_reports_dir"]) / name).write_bytes(b"\xff\xfe not text")
+    _report(tasks_config, "FPT.VN", _clock(9, 30), "REVIEW")
+    a = views.tasks(tasks_config, "VN30", None, AFTER, IDLE)["analyses"]
+    assert [r["rating"] for r in a["rows"]] == [None, None] and a["unknown"] == 2
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("collected,error", [((10, 59), "TCBS từ chối"), ((11, 5), "TCBS từ chối"), ((14, 0), None)])
+def test_a_later_collection_clears_the_failed_run(tasks_config, collected, error):
+    _collected(tasks_config, _clock(*collected))
+    runner = SimpleNamespace(history=[_run("collect", _clock(11, 0), _clock(11, 5), status="error",
+                                           error="TCBS từ chối")])
+    assert _by_id(views.tasks(tasks_config, "VN30", None, AFTER, runner))["collect"]["error"] == error
+
+
+@pytest.mark.unit
+def test_the_collect_gate_reads_the_snapshot_it_is_given(tasks_config):
+    loop = _live(tasks_config)
+    assert views.collect_gate(loop, IN_SESSION, LoopState(no_session=DAY)) == (True, True)
+    assert views.collect_gate(loop, IN_SESSION) == (False, False)

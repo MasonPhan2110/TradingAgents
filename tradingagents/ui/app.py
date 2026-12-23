@@ -3,8 +3,8 @@ the overview after each scan, change of phase and new record, and the React buil
 route that places an order. Writes: the TCBS login and the settings routes (``PUT`` and ``DELETE``
 ``/api/settings/{name}``, over ``settings_store``). The settings writes are loopback-only by default
 (a switch turns that off), need the ``X-TradingAgents-Settings: 1`` header and a matching Origin, and
-refuse keys held by the environment or ``.env``. ``GET /api/settings`` lists every setting with its source;
-no settings route ever returns a secret in plaintext."""
+refuse keys held by the environment or ``.env``. The run routes refuse a request from another site.
+``GET /api/settings`` lists every setting with its source; no settings route ever returns a secret in plaintext."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ import json
 import logging
 import math
 import os
+import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -32,6 +33,7 @@ HOST = "127.0.0.1"
 DIST = Path(__file__).resolve().parents[2] / "ui" / "dist"
 POLL_S = 1.0          # how often the stream looks at ``views.signature`` (memory and file times, no request)
 KEEPALIVE_S = 15.0
+BUSY = "Đang có lệnh khác chạy. Mỗi lúc chỉ chạy một lệnh."
 
 
 def parse_moves(params) -> dict:
@@ -193,6 +195,18 @@ def _request_host(raw: str) -> str:
     return host.rstrip(".")
 
 
+def _foreign_origin(headers) -> bool:
+    """An Origin that is not the host the request was sent to; the scheme may differ behind a proxy."""
+    origin = headers.get("origin")
+    return origin is not None and urlsplit(origin).netloc.lower() != headers.get("host", "").strip().lower()
+
+
+def run_guard(request: Request) -> None:
+    """Refuse a command another site had the browser send (403); a script sends neither header."""
+    if _foreign_origin(request.headers) or request.headers.get("sec-fetch-site") == "cross-site":
+        raise HTTPException(403, "Yêu cầu chạy lệnh phải đến từ trang TradingAgents.")
+
+
 def settings_write_guard(request: Request) -> None:
     """Refuse a settings write unless it is local, carries the guard header and a matching Origin (403)."""
     headers = request.headers
@@ -203,8 +217,7 @@ def settings_write_guard(request: Request) -> None:
         raise HTTPException(403, "Chỉ có thể thay đổi cài đặt từ chính máy chạy dịch vụ (127.0.0.1 / localhost).")
     if headers.get(_GUARD_HEADER) != "1":
         raise HTTPException(403, "Thiếu header X-TradingAgents-Settings: 1; yêu cầu bị từ chối.")
-    origin = headers.get("origin")
-    if origin is not None and urlsplit(origin).netloc.lower() != raw_host.strip().lower():
+    if _foreign_origin(headers):
         raise HTTPException(403, "Origin của yêu cầu không khớp với máy chủ; yêu cầu bị từ chối.")
 
 
@@ -242,6 +255,10 @@ def create_app(config: dict, basket: str = "VN30", loop=None, now: Callable = ra
     @app.get("/api/status")
     def status():
         return views.status(config, loop, now(), basket, runner)
+
+    @app.get("/api/tasks")
+    def tasks():
+        return views.tasks(config, basket, loop, now(), runner)
 
     @app.get("/api/chart/{symbol}")
     def chart_view(symbol: str, tf: str = "day", days: int | None = None):
@@ -418,7 +435,7 @@ def create_app(config: dict, basket: str = "VN30", loop=None, now: Callable = ra
         if runner is None:
             return {"status": "idle", "command": None, "started_at": None, "finished_at": None, "error": None,
                     "ticker": None}
-        return runner.status()
+        return runner.status(texts=True)
 
     @app.get("/api/run/log")
     def run_log(since: int = 0):
@@ -426,7 +443,7 @@ def create_app(config: dict, basket: str = "VN30", loop=None, now: Callable = ra
             return {"lines": [], "total": 0}
         return runner.log(since)
 
-    @app.post("/api/run/research")
+    @app.post("/api/run/research", dependencies=[Depends(run_guard)])
     async def run_research(request: Request):
         if runner is None:
             raise HTTPException(503, "runner not configured")
@@ -434,21 +451,30 @@ def create_app(config: dict, basket: str = "VN30", loop=None, now: Callable = ra
         ticker = (body.get("ticker") or "").strip().upper()
         if not ticker:
             raise HTTPException(400, "ticker is required")
+        if not re.fullmatch(r"[A-Z0-9]{3}(\.VN)?", ticker):
+            raise HTTPException(400, "Mã không hợp lệ")
         try:
-            return runner.start("research", config, basket, ticker=ticker)
-        except RuntimeError as exc:
-            raise HTTPException(409, str(exc)) from None
+            return runner.start("research", config, basket, ticker=ticker.removesuffix(".VN") + ".VN")
+        except RuntimeError:
+            raise HTTPException(409, BUSY) from None
 
-    @app.post("/api/run/{command}")
+    @app.post("/api/run/{command}", dependencies=[Depends(run_guard)])
     def run_command(command: str):
         if runner is None:
             raise HTTPException(503, "runner not configured")
+        kwargs = {}
+        if command == "collect":
+            allowed, no_session = views.collect_gate(loop, now())
+            if not allowed:
+                raise HTTPException(409, "Chạy được sau 15:00")
+            if no_session:
+                kwargs["no_session"] = True
         try:
-            return runner.start(command, config, basket)
+            return runner.start(command, config, basket, **kwargs)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from None
-        except RuntimeError as exc:
-            raise HTTPException(409, str(exc)) from None
+        except RuntimeError:
+            raise HTTPException(409, BUSY) from None
 
     app.state.settings_remote_writes = settings_remote_writes
 

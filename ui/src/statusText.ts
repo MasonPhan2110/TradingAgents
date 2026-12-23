@@ -1,4 +1,4 @@
-import type { RunStatus, ScanStatus, Status, Tcbs } from "./api";
+import type { Progress, RunStatus, ScanStatus, Status, Tcbs } from "./api";
 import type { StatusState } from "./status";
 
 export type Part = { text: string; warn: boolean; link?: { href: string; label: string } };
@@ -42,15 +42,20 @@ export function priceText({ price }: Status, t: Trouble): Part | null {
 
 export const minutesText = (m: number) => (m ? `${m} phút` : "dưới 1 phút");
 
+/** The time left on the sign-in, from its seconds. */
+export function timeLeft(seconds: number): string {
+  const h = Math.floor(seconds / 3600), m = Math.floor((seconds % 3600) / 60);
+  return h ? `${h} giờ ${m} phút` : minutesText(m);
+}
+
 export function tcbsText({ signed_in, expired, expires_at, seconds_left: left }: Tcbs): Part {
   const again = { href: LOGIN, label: "Đăng nhập lại" };
   // expires_at is Hanoi time from the server: take its clock as written
   if (expired) return { text: `TCBS đã hết hạn lúc ${expires_at?.slice(11, 16)}`, warn: true, link: again };
   if (!signed_in) return { text: "TCBS chưa đăng nhập", warn: true, link: { href: LOGIN, label: "Đăng nhập" } };
   if (left === null) return { text: "TCBS chưa rõ hạn", warn: true, link: again };
-  const h = Math.floor(left / 3600), m = Math.floor((left % 3600) / 60);
-  const rest = h ? `${h} giờ ${m} phút` : minutesText(m);
-  return h ? { text: `TCBS còn ${rest}`, warn: false } : { text: `TCBS còn ${rest}`, warn: true, link: again };
+  const rest = timeLeft(left);
+  return left >= 3600 ? { text: `TCBS còn ${rest}`, warn: false } : { text: `TCBS còn ${rest}`, warn: true, link: again };
 }
 
 export type Banner = { id: "kill" | "lost" | "failing" | "stale"; text: string; action: "retry" | "tasks" | null };
@@ -77,6 +82,41 @@ export function banners(s: StatusState): Banner[] {
 
 export type Strip = { state: "running" | "done" | "error"; text: string; href: string };
 
+/** The five rooms: name, what happens there, first agent and how many; the order is the server's. */
+export const ROOMS: [name: string, about: string, first: number, count: number][] = [
+  ["Phân tích", "Bốn agent đọc dữ liệu cùng lúc, mỗi agent một góc nhìn. Xong cả bốn mới sang Tranh luận.", 0, 4],
+  ["Tranh luận", "Phe mua nói trước, phe bán phản biện, rồi người chủ trì chốt.", 4, 3],
+  ["Phương án", "Biến kết quả tranh luận thành phương án cụ thể.", 7, 1],
+  ["Rủi ro", "Ba mức chấp nhận rủi ro lần lượt xét phương án.", 8, 3],
+  ["Kết luận", "Đọc toàn bộ hồ sơ và đưa ra kết luận cuối.", 11, 1],
+];
+
+export const STEP_NAMES: Record<string, string> = {
+  plan: "Đọc kế hoạch", world: "Đọc thị trường thế giới", news: "Đọc tin qua đêm", news_ai: "Phân tích tin",
+  holdings: "Đánh giá danh mục", report: "Viết báo cáo", screen: "Lọc cổ phiếu trong rổ",
+  breadth: "Tính độ rộng và điều kiện kích hoạt", indices: "Đọc chỉ số và kế hoạch", paper: "Khớp tài khoản giả lập",
+};
+
+/** The debate round under way as "1/2" (the bear speaks last in each); null once both sides have finished. */
+export function debateRound(progress: Extract<Progress, { kind: "agents" }>): { now: number; of: number } | null {
+  const [bull, bear] = [progress.agents[4], progress.agents[5]];
+  if (bull.state === "done" && bear.state === "done") return null;
+  return { now: Math.min(progress.rounds.debate, bear.turn + 1), of: progress.rounds.debate };
+}
+
+/** Where a running command has got to, as the end of the strip's sentence. */
+function position(progress: Progress | null | undefined): string {
+  if (progress?.kind === "agents" && progress.room !== null) {
+    const round = progress.room === 1 && progress.rounds.debate > 1 ? debateRound(progress) : null;
+    return `, phòng ${ROOMS[progress.room][0]}${round ? `, lượt ${round.now}/${round.of}` : ""}`;
+  }
+  if (progress?.kind === "steps") {
+    const at = progress.steps.findIndex((s) => s.state === "running");
+    return at < 0 ? "" : `, bước ${at + 1}/${progress.steps.length}: ${STEP_NAMES[progress.steps[at].id]}`;
+  }
+  return progress?.kind === "collect" && progress.symbol ? `, ${progress.symbol} (${progress.index}/${progress.total})` : "";
+}
+
 const RUNS = new Map<string, (ticker?: string | null) => Record<Strip["state"], string>>([
   ["research", (t) => ({ running: `Đang phân tích ${t || "một mã"}`, done: t ? `Đã phân tích xong ${t}` : "Đã phân tích xong",
     error: `Phân tích ${t || "mã"} đã dừng vì lỗi` })],
@@ -86,10 +126,12 @@ const RUNS = new Map<string, (ticker?: string | null) => Record<Strip["state"], 
 ]);
 
 /** What the run strip says; null when idle or the command is unknown. */
-export function runStrip({ status, command, ticker, report }: RunStatus): Strip | null {
+export function runStrip({ status, command, ticker, progress }: RunStatus): Strip | null {
   const words = RUNS.get(command ?? "");
   if (!words || status === "idle") return null;
   const state = status === "started" ? "running" : status;
-  const href = state === "done" && report ? `#/control?report=${encodeURIComponent(report)}` : TASKS;
-  return { state, text: words(ticker)[state], href };
+  let text = words(ticker?.replace(/\.VN$/, ""))[state];
+  if (state === "running") text += position(progress);
+  else if (state === "done" && progress?.kind === "agents" && progress.rating) text += `, kết luận ${progress.rating}`;
+  return { state, text, href: "#/run" };
 }

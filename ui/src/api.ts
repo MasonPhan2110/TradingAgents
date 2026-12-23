@@ -135,34 +135,85 @@ export type RunStatus = {
   error: string | null;
   report: string | null;
   ticker?: string | null;
+  id?: number;            // counts this server's runs
+  began?: string | null;
+  ended?: string | null;
+  elapsed_s?: number | null;
+  progress?: Progress | null;
 };
+
+export type AgentState = "waiting" | "running" | "between" | "done" | "error" | "stopped" | "not_run";
+export type StepState = "waiting" | "running" | "done" | "skipped" | "error" | "not_run";
+export type Agent = {
+  id: string; state: AgentState; started: string | null; ended: string | null; turn: number; of: number;
+  turns?: string[];       // only /api/run sends the texts
+};
+export type Progress =
+  | { kind: "agents"; started: boolean; room: number | null; rounds: { debate: number; risk: number };
+    failed: { room: number; agent: string | null } | null; rating: string | null; agents: Agent[] }
+  | { kind: "steps"; steps: { id: string; ai: boolean; state: StepState; started: string | null; ended: string | null }[] }
+  | { kind: "collect"; symbol: string | null; index: number; done: number; total: number; stopped: string | null;
+    missing?: string[] };   // listings gone through but not stored whole
 
 export function getRun(): Promise<RunStatus> {
   return getJSON("/api/run");
 }
 
-export function postRun(command: string): Promise<RunStatus> {
-  return fetch(`/api/run/${command}`, { method: "POST" }).then((r) => {
-    if (!r.ok) throw new Error(`run/${command}: ${r.status}`);
-    return r.json() as Promise<RunStatus>;
-  });
+/** A refused command: a 400 or 409 carries the server's own words; ``status`` tells them apart. */
+async function startRun(path: string, label: string, init: RequestInit): Promise<RunStatus> {
+  const r = await fetch(path, init);
+  if (!r.ok) {
+    let detail: unknown;
+    if (r.status === 400 || r.status === 409) {
+      try { detail = ((await r.json()) as { detail?: unknown }).detail; } catch { /* no body to quote */ }
+    }
+    throw Object.assign(new Error(typeof detail === "string" ? detail : `${label}: ${r.status}`), { status: r.status });
+  }
+  return r.json() as Promise<RunStatus>;
 }
 
-export type RunLog = { lines: string[]; total: number };
+export function postRun(command: string): Promise<RunStatus> {
+  return startRun(`/api/run/${command}`, `run/${command}`, { method: "POST" });
+}
 
-export function getRunLog(since = 0): Promise<RunLog> {
-  return getJSON(`/api/run/log?since=${since}`);
+export type RunLog = { lines: { at: string; text: string; note: boolean }[]; total: number };
+
+export async function getRunLog(since = 0): Promise<RunLog> {
+  const { lines, total } = await getJSON<{ lines: (string | RunLog["lines"][number])[]; total: number }>(`/api/run/log?since=${since}`);
+  // a server older than the page sends bare strings
+  return { lines: lines.map((l) => (typeof l === "string" ? { at: "", text: l, note: true } : l)), total };
 }
 
 export function postResearch(ticker: string): Promise<RunStatus> {
-  return fetch("/api/run/research", {
+  return startRun("/api/run/research", "research", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ ticker }),
-  }).then((r) => {
-    if (!r.ok) throw new Error(`research: ${r.status}`);
-    return r.json() as Promise<RunStatus>;
   });
+}
+
+export type TaskId = "scan" | "morning" | "evening" | "collect" | "research" | "tcbs" | "docgraph";
+export type Task = {
+  id: TaskId; state: "ready" | "running" | "blocked" | "off" | "waiting"; at: string | null; error: string | null;
+  phase?: Phase; last_ok?: string | null; failures?: number;   // scan
+  symbol?: string | null;                                      // research
+  expired?: boolean;                                           // tcbs
+};
+export type Activity = {
+  at: string; kind: "run_start" | "run_done" | "run_error" | "report" | "collect" | "alert";
+  command?: string; symbol?: string | null; type?: string; rating?: string | null; symbols?: number; alert?: Alert;
+};
+export type Analyses = {
+  rows: { symbol: string; at: string; rating: string | null; report: string }[];
+  buy: number; hold: number; sell: number; unknown: number;
+};
+export type Tasks = {
+  tasks: Task[]; activity: Activity[]; analyses: Analyses;
+  rounds: { debate: number; risk: number }; collect_allowed: boolean;
+};
+
+export function getTasks(): Promise<Tasks> {
+  return getJSON("/api/tasks");
 }
 
 export type Report = {

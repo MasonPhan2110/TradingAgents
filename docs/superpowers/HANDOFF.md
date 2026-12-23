@@ -6,7 +6,7 @@ Cập nhật: 23/12/2026 · Nhánh `vn-market` · Phần 1–3 đã commit
 
 Dán câu sau:
 
-> Đọc `docs/superpowers/HANDOFF.md` (mục "Thiết kế lại giao diện"), spec và plan phần 1–3 trong `docs/superpowers/` cùng `docs/design/`, rồi bắt đầu phần 4 (Tác vụ và hệ thống) theo quy trình superpowers (brainstorming → spec → writing-plans → subagent-driven-development).
+> Đọc `docs/superpowers/HANDOFF.md` (mục "Thiết kế lại giao diện"), spec và plan phần 1–4 trong `docs/superpowers/` cùng `docs/design/`, rồi bắt đầu phần 5 (Báo cáo + Backtest) theo quy trình superpowers (brainstorming → spec → writing-plans → subagent-driven-development).
 
 Các skill của superpowers 5.0.7 đã cài và bật, nhưng có thể không hiện trong danh sách skill của phiên. Khi đó, đọc trực tiếp các file sau:
 
@@ -23,8 +23,8 @@ Các skill của superpowers 5.0.7 đã cài và bật, nhưng có thể không 
 | 1 | Nền và khung | xong, đã push |
 | 2 | Hôm nay + Chi tiết một mã, bỏ Văn phòng AI và Dashboard | xong, đã push |
 | 3 | Tài khoản | xong, đã commit |
-| 4 | Tác vụ và hệ thống, gồm API trạng thái từng bước/agent, kết luận Hold, lượt tranh luận | tiếp theo |
-| 5 | Báo cáo + Backtest | chưa làm |
+| 4 | Tác vụ và hệ thống, màn chạy | xong, đã commit |
+| 5 | Báo cáo + Backtest | tiếp theo |
 
 - `/api/status` là chỗ đọc dùng chung duy nhất của khung (ngày, phiên, giá, TCBS, KILL, quét, lệnh đang chạy).
 - `StatusProvider` (`ui/src/status.tsx`) là nơi duy nhất gọi nó, 10 giây một lần; màn nào cần thì dùng `useStatus()`.
@@ -32,14 +32,13 @@ Các skill của superpowers 5.0.7 đã cài và bật, nhưng có thể không 
 - **Sự cố 22/12/2026:** test đăng nhập TCBS gọi `_share_to_vnstock` thật, ghi token giả vào keyring của vnstock, rồi `tcbs.token()` chép sang `~/.tradingagents/tcbs-auth.json` và làm mất `api_key`. Đã chặn trong `tests/conftest.py`. Cần đăng nhập lại bằng `tradingagents login tcbs`.
 - **Đã sửa (duyệt 22/12/2026):** `tcbs.token()` giữ `api_key` và các trường khác khi chép token mới hơn từ vnstock.
 - **Để lại cho phần sau:**
-  - Phần 4: Control đang mở không thấy lệnh do tab khác chạy; băng "Số liệu đã cũ" hiện nhầm ngay sau khi khởi động lại giữa phiên.
   - Phần 5: bấm lại "Báo cáo" khi địa chỉ không đổi thì không cuộn.
 
 ### Phần 2: đã làm, đã push
 
 Spec `specs/2026-12-22-ui-redesign-2-today-design.md`, plan `plans/2026-12-22-ui-redesign-2-today.md`, sổ ghi `.superpowers/sdd/2026-12-22-ui-redesign-2-today/progress.md`.
 
-- **File mới:** `ui/src/today.ts` (mọi chữ và quy tắc của hai màn), `TodayScreen.tsx` (không đặt là `Today.tsx`: trùng tên với `today.ts` trên ổ đĩa không phân biệt hoa thường), `TodaySide.tsx`, `AfterSession.tsx`, `Ruler.tsx`, `CopyCommand.tsx`; `Chart.tsx` là màn Chi tiết một mã. Đã bỏ Dashboard, Văn phòng AI, `/api/office`. Địa chỉ cũ chuyển hướng bằng `redirectOf` trong `nav.ts`; `TopbarInfo` đọc `llm` và `host` từ `/api/status`.
+- **File mới:** `ui/src/today.ts` (mọi chữ và quy tắc của hai màn), `TodayScreen.tsx` (không đặt là `Today.tsx`: trùng tên với `today.ts` trên ổ đĩa không phân biệt hoa thường), `TodaySide.tsx`, `AfterSession.tsx`, `Ruler.tsx`, `CopyCommand.tsx`; `Chart.tsx` là màn Chi tiết một mã. Đã bỏ Dashboard, Văn phòng AI, `/api/office`. Địa chỉ cũ chuyển hướng bằng `redirectOf` trong `nav.ts`.
 - **Phần sau phải giữ:**
   - "Mã này có việc gì" và "mức cắt lỗ nào" chỉ có một quy tắc: `scan.todo` và `scan.stop_of` (lần xem lại từ `daily.latest_review`). Máy quét và `views` cùng gọi; màn mới (Tài khoản) không tự tính lại.
   - Trang không tự tính số: chữ nằm ở `today.ts`, số lấy từ tile của máy chủ: `todo`, `target`, `review`, `order`, `waiting_for`, `stop`, `session_stop` (câu "đóng cửa dưới cắt lỗ"), `plan_stop` (câu "đừng mua theo"), `take_profit`, `shares`, `available`, `settling`, `value`, `unrealized`, `unrealized_pct`, `day`, `at_stop`. API chỉ thêm trường; trang phải chịu được máy chủ cũ.
@@ -52,7 +51,6 @@ Spec `specs/2026-12-22-ui-redesign-2-today-design.md`, plan `plans/2026-12-22-ui
   - Ngưỡng lệch tỷ trọng là từ 0,5 điểm % trở lên (như `rebalance`), spec ghi "quá 0,5".
   - `chart.kind` và `chart.as_of` có thể ghi hai ngày khác nhau khi chỉ sổ hôm nay có giá (trang không dùng `as_of`); tile dùng điểm quét cuối còn nến dùng bar đã thu thập; độ rộng đọc cả bản `evening` chạy sớm (có ghi ngày); mã chưa nắm giữ lấy giá đóng cửa từ `market.db` nên có thể mới hơn ngày ở dòng đầu màn (đều ghi ngày).
   - Mỗi lần dựng `overview` đọc cả nhật ký; vài trăm ngày thì nên có cache. Một lần quét đẩy 2–3 bản `overview`.
-  - Máy chủ khởi động lại sau 15:00 của ngày lễ giữa tuần thì ghi "sau phiên" và mời chạy báo cáo chiều (`_phase`): sửa ở phần 4.
   - Phiên sau ngày lễ không hiện phần trăm trên biểu đồ (chưa biết ngày lễ); build còn cảnh báo chunk trên 500 kB.
   - CSS cũ của các màn đã bỏ từ trước (`.alerts-screen`, `.run-panel`…) vẫn còn trong `styles.css`.
 
@@ -65,11 +63,24 @@ Spec `specs/2026-12-23-ui-redesign-3-account-design.md`, plan `plans/2026-12-23-
 - **Còn nhỏ, chưa sửa:** màn Hôm nay hiện lãi/lỗ 0 thay vì "—" khi không mã nào có giá vốn, và chưa nói kết quả ngày thiếu mã mới mua; màn Hôm nay vẫn hiện tỷ trọng tính trên tổng chưa đủ khi thiếu giá một mã; `PriceScale` và `Ruler` có vài dòng gần giống nhau; sau khi build lại, trình duyệt có thể giữ `index.html` cũ một lúc (máy chủ không gửi `Cache-Control`), tải lại trang là hết.
 - **Kho GitHub là công khai:** test, tài liệu và ảnh mới chỉ dùng số giả (`held` trong `fixtures.ts`). Một số test và tài liệu cũ từ tháng 11 vẫn có số thật.
 
+### Phần 4: đã làm, đã commit
+
+Spec `specs/2026-12-23-ui-redesign-4-tasks-design.md`, plan `plans/2026-12-23-ui-redesign-4-tasks.md`, sổ ghi `.superpowers/sdd/2026-12-23-ui-redesign-4-tasks/progress.md`.
+
+- **File mới:** `tradingagents/ui/progress.py` (tiến độ agent, bước, mã); `ui/src/tasksModel.ts`, `TasksScreen.tsx`, `Confirm.tsx`; `runModel.ts`, `useRun.ts`, `RunScreen.tsx`, `OfficeFloor.tsx`, `StateIcon.tsx`; `Reports.tsx` (tách nguyên từ `Control.tsx`). Đã bỏ `Control`, `StatusBar`, `TopbarInfo`.
+- **Phải giữ:**
+  - Bước của báo cáo nhận từ chuỗi `say(...)` trong `daily.py`, so bằng tiền tố. Đổi câu ở đó thì đổi cả `progress.py`; có test chạy `daily` thật với fake để bắt lỗi này.
+  - Trạng thái agent suy từ state của graph (`count`, các `*_history`), qua `run_analysis(on_state=)`. Lỗi hiển thị tiến độ chỉ ghi log, không làm hỏng lệnh.
+  - Quy tắc "được thu thập chưa" chỉ ở `views.collect_gate`.
+  - `/api/run/log` trả `{at, text, note}`; `note` là dòng hiện trong log gọn.
+  - `POST /api/run/*` chỉ nhận yêu cầu từ chính trang (so Origin với Host, người dùng duyệt 23/12/2026). Vì vậy bấm chạy lệnh dưới `npm run dev` bị 403; dùng bản build.
+  - Mọi dòng log và lỗi của lệnh đi qua `settings_store.redact_ids` (che số tài khoản); chữ của agent chỉ qua `redact` để không che nhầm số liệu.
+- **Còn nhỏ, chưa sửa:** nhiều lần thu thập từ terminal trong một ngày gộp thành một dòng hoạt động; phân tích nối tiếp từ checkpoint gộp các lượt cũ thành một đoạn; chạy lại báo cáo cùng tên thì bản đang mở ở Báo cáo chưa tự đổi.
+
 ### Việc còn lại
 
 - **Màn Cài đặt** (`#/settings`, PR #1) đã gộp vào khung mới: mục thứ 6 của menu, nội dung giữ như cũ, chưa thiết kế lại.
 
-- **Phần 4, Tác vụ và hệ thống:** API trạng thái từng bước/agent, kết luận Hold, lượt tranh luận. Trả lại ba thứ đã mất tạm cùng Văn phòng AI: danh sách agent, dải "Đang diễn ra", số mã nghiêng mua/bán theo phân tích hôm nay (`views._debate_rooms` cũ đọc từ `final_reports`; lấy lại từ lịch sử git).
 - **Phần 5, Báo cáo + Backtest.**
 
 ## Quy ước đã chốt (giữ nguyên cho các dự án con sau)

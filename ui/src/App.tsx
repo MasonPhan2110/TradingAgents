@@ -1,17 +1,19 @@
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import Account from "./Account";
 import Chart from "./Chart";
-import Control from "./Control";
 import ErrorBoundary from "./ErrorBoundary";
 import { activeHref, NAV, redirectOf } from "./nav";
 import PageSearch from "./PageSearch";
 import Replay from "./Replay";
+import Reports from "./Reports";
+import RunScreen from "./RunScreen";
 import RunStrip from "./RunStrip";
 import Settings from "./Settings";
 import { StatusProvider } from "./status";
 import StatusLine from "./StatusLine";
 import SystemBanners from "./SystemBanners";
 import ThemeButton from "./ThemeButton";
+import TasksScreen from "./TasksScreen";
 import Today from "./TodayScreen";
 
 function useHash() {
@@ -46,7 +48,8 @@ function Screens() {
   }
 
   const current = activeHref(raw);
-  const route = chartMatch ? raw : current.split("?")[0];
+  // the run screen is reached from the tasks screen, so the menu keeps that one lit
+  const route = chartMatch ? raw : raw.split("?")[0] === "#/run" ? "#/run" : current.split("?")[0];
   if (!chartMatch && (route === "#/" || route === "#/account"))
     back.current = NAV.find((i) => i.href === route)!;
   return (
@@ -56,7 +59,9 @@ function Screens() {
         {chartMatch
           ? <Chart symbol={chartMatch[1]} back={back.current} />
           : route === "#/account" ? <Account />
-          : route === "#/control" ? <Control />
+          : route === "#/control" ? <TasksScreen />
+          : route === "#/run" ? <RunScreen />
+          : route === "#/reports" ? <Reports />
           : route === "#/replay" ? <Replay />
           : route === "#/settings" ? <Settings />
           : <Today />}

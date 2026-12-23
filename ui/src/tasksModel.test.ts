@@ -1,0 +1,120 @@
+import { describe, expect, test } from "vitest";
+import type { Activity, RunStatus, Status, Task } from "./api";
+import { status, tasks } from "./fixtures";
+import { activityText, commandRow, heading, leansText, taskRow } from "./tasksModel";
+
+const run = (command: string, more: Partial<RunStatus> = {}): RunStatus =>
+  ({ status: "running", command, started_at: "10:31", finished_at: null, error: null, report: null, ...more });
+const base: Status = { ...status, day: "2026-11-06", phase: "open", run: null, scan: { running: true } };
+const tcbs = (more: Partial<Status["tcbs"]>): Status => ({ ...base, tcbs: { ...base.tcbs, ...more } });
+const failing: Status = { ...base, scan: { running: true, in_session: true, red: true, failures: 3 } };
+
+describe("heading", () => {
+  const blocked = "Quét giá, báo cáo sáng và báo cáo chiều bị chặn tới khi đăng nhập.";
+  const idle = "Mỗi lúc chỉ chạy một lệnh. Lệnh đã chạy thì không hủy được.";
+  test.each<[string, Status, boolean, string, string]>([
+    ["lost", base, true, "Mất kết nối tới TradingAgents", idle],
+    ["scan failing", failing, false, "Quét giá lỗi 3 lần liên tiếp", idle],
+    ["expired", tcbs({ expired: true, signed_in: false }), false, "TCBS đã hết hạn, đang dừng quét giá", blocked],
+    ["signed out", tcbs({ signed_in: false }), false, "Chưa đăng nhập TCBS", blocked],
+    ["a morning run", { ...base, run: run("morning") }, false, "Đang chạy báo cáo sáng", "Các lệnh khác chờ tới khi lệnh này xong."],
+    ["an analysis", { ...base, run: run("research", { ticker: "HPG.VN" }) }, false, "Đang chạy phân tích HPG", "Các lệnh khác chờ tới khi lệnh này xong."],
+    ["running out", tcbs({ seconds_left: 3540 }), false, "TCBS sắp hết hạn, còn 59 phút", idle],
+    ["ready", base, false, "Hệ thống sẵn sàng, không có lệnh đang chạy", idle],
+  ])("%s", (_, s, lost, title, sub) => {
+    expect(heading(s, lost)).toEqual({ title, sub });
+  });
+
+  test("a failing scan comes before an expired sign-in, and a finished run is not running", () => {
+    expect(heading({ ...failing, tcbs: { ...base.tcbs, expired: true } }, false).title).toBe("Quét giá lỗi 3 lần liên tiếp");
+    expect(heading({ ...base, run: run("morning", { status: "done" }) }, false).title).toMatch(/sẵn sàng/);
+  });
+});
+
+describe("commandRow", () => {
+  const free = { ...tasks, collect_allowed: true };
+  const out = tcbs({ signed_in: false });
+  test.each(["research", "morning", "evening", "collect"] as const)("%s is locked while the connection is lost", (id) => {
+    expect(commandRow(id, base, free, "HPG", true)).toEqual({ locked: true, note: "Mất kết nối, chưa chạy được lệnh", warn: false });
+  });
+  test("collecting waits for the close", () => {
+    expect(commandRow("collect", base, tasks, "", false)).toEqual({ locked: true, note: "Chạy được sau 15:00", warn: false });
+    expect(commandRow("collect", base, free, "", false)).toEqual({ locked: false, note: "Không gọi model AI", warn: false });
+  });
+  test.each(["morning", "evening"] as const)("%s needs TCBS", (id) => {
+    expect(commandRow(id, out, free, "", false)).toEqual({ locked: true, note: "Bị chặn, cần đăng nhập TCBS", warn: true });
+    expect(commandRow(id, base, free, "", false)).toEqual({ locked: false, note: "Gọi model AI, tốn tiền. Cần TCBS còn đăng nhập.", warn: false });
+  });
+  test("analysing and collecting do not need TCBS", () => {
+    expect(commandRow("research", out, free, "HPG", false).locked).toBe(false);
+    expect(commandRow("collect", out, free, "", false).locked).toBe(false);
+  });
+  test.each(["research", "morning", "evening", "collect"] as const)("%s waits for the run in progress", (id) => {
+    expect(commandRow(id, { ...base, run: run("collect", { status: "started" }) }, free, "HPG", false))
+      .toEqual({ locked: true, note: "Chờ lệnh đang chạy xong. Mỗi lúc chỉ chạy một lệnh.", warn: false });
+  });
+  test.each(["HPG", "hpg", "HPG.VN", "vn1.vn"])("the code %s is accepted", (code) => {
+    expect(commandRow("research", base, free, code, false)).toEqual({ locked: false, note: "Gọi model AI, tốn tiền", warn: false });
+  });
+  test.each(["", "HP", "HPGX", "HPG.HN", "HP-"])("the code %j is refused", (code) => {
+    expect(commandRow("research", base, free, code, false)).toEqual({ locked: true, note: "Nhập đủ 3 ký tự", warn: false });
+  });
+});
+
+describe("taskRow", () => {
+  const t = (id: Task["id"], more: Partial<Task> = {}): Task => ({ id, state: "ready", at: null, error: null, ...more });
+  test.each<[string, Task, string, string]>([
+    ["a scan in session", t("scan", { state: "running", phase: "open", at: "2026-11-06T13:14:00+07:00" }), "Đang chạy", "Mỗi 2 phút, gần nhất 13:14"],
+    ["a scan from the day before", t("scan", { phase: "open", last_ok: "14:45", at: "2026-11-05T14:45:00+07:00" }), "Sẵn sàng", "Mỗi 2 phút, gần nhất 05/11 14:45"],
+    ["a scan before the open", t("scan", { phase: "before" }), "Sẵn sàng", "Bắt đầu lúc 09:00"],
+    ["a scan after the close", t("scan", { phase: "after" }), "Sẵn sàng", "Hết phiên"],
+    ["a scan on a holiday", t("scan", { phase: "none" }), "Sẵn sàng", "Không có phiên"],
+    ["a failing scan", t("scan", { state: "blocked", failures: 3 }), "Bị chặn", "Lỗi 3 lần liên tiếp"],
+    ["a scan without TCBS", t("scan", { state: "blocked", failures: 0 }), "Bị chặn", "Cần đăng nhập TCBS"],
+    ["a routine", t("morning"), "Sẵn sàng", "Cần TCBS còn đăng nhập"],
+    ["a routine without TCBS", t("evening", { state: "blocked" }), "Bị chặn", "Cần đăng nhập TCBS"],
+    ["a running routine", t("evening", { state: "running", at: "2026-11-06T15:02:00+07:00" }), "Đang chạy", "Từ 15:02"],
+    ["a failed run", t("morning", { error: "boom" }), "Sẵn sàng", "Lần chạy gần nhất lỗi: boom"],
+    ["a collection", t("collect", { at: "2026-11-06T08:05:00+07:00" }), "Sẵn sàng", "Gần nhất 08:05"],
+    ["an older collection", t("collect", { state: "waiting", at: "2026-11-05T15:05:00+07:00" }), "Chờ hết phiên", "Gần nhất 05/11 15:05"],
+    ["no collection yet", t("collect"), "Sẵn sàng", "Chưa thu thập lần nào"],
+    ["no analysis yet", t("research"), "Sẵn sàng", "Mỗi lần một mã"],
+    ["a finished analysis", t("research", { symbol: "HPG", at: "2026-11-06T10:40:00+07:00" }), "Sẵn sàng", "HPG xong lúc 10:40"],
+    ["a failed analysis", t("research", { symbol: "HPG", at: "2026-11-06T10:40:00+07:00", error: "x" }), "Sẵn sàng", "HPG lỗi lúc 10:40"],
+    ["a sign-in", t("tcbs", { at: "2026-11-07T09:00:00+07:00" }), "Sẵn sàng", "Hết hạn lúc 07/11 09:00"],
+    ["an expired sign-in", t("tcbs", { state: "blocked", expired: true }), "Bị chặn", "Cần Smart OTP"],
+    ["DocGraph off", t("docgraph", { state: "off" }), "Tắt", "—"],
+  ])("%s", (_, task, state, note) => {
+    expect(taskRow(task, base)).toEqual({ state, note });
+  });
+  test("a failing scan says when it last tried", () => {
+    const status = { ...base, scan: { running: true, last_try: "13:16" } };
+    expect(taskRow(t("scan", { state: "blocked", failures: 3 }), status).note).toBe("Lỗi 3 lần liên tiếp, lần cuối 13:16");
+  });
+  test("without an API key the sign-in needs the terminal", () => {
+    expect(taskRow(t("tcbs", { state: "blocked" }), base, false).note).toBe("Cần chạy lệnh trong terminal");
+  });
+});
+
+test.each<[Partial<Activity>, string]>([
+  [{ kind: "run_start", command: "research", symbol: "HPG" }, "Bắt đầu phân tích HPG"],
+  [{ kind: "run_start", command: "morning" }, "Bắt đầu báo cáo sáng"],
+  [{ kind: "run_done", command: "research", symbol: "HPG", rating: "Hold" }, "Phân tích HPG xong, kết luận Hold"],
+  [{ kind: "run_done", command: "research", symbol: "HPG", rating: null }, "Phân tích HPG xong, chưa đọc được kết luận"],
+  [{ kind: "run_done", command: "collect" }, "Thu thập dữ liệu xong"],
+  [{ kind: "run_error", command: "evening" }, "Báo cáo chiều dừng vì lỗi"],
+  [{ kind: "report", type: "research", symbol: "HPG" }, "Đã lưu báo cáo phân tích HPG"],
+  [{ kind: "report", type: "morning" }, "Đã lưu báo cáo sáng"],
+  [{ kind: "report", type: "ranking" }, "Đã lưu bản xếp hạng"],
+  [{ kind: "report", type: "other" }, "Đã lưu báo cáo"],
+  [{ kind: "collect", symbols: 28 }, "Thu thập dữ liệu xong, 28 mã"],
+  [{ kind: "alert", alert: { at: "10:49", level: "info", symbol: "HDB", kind: "in_zone", message: "Giá trong vùng mua." } }, "Cảnh báo HDB: giá trong vùng mua."],
+])("activity %o reads %j", (item, text) => {
+  expect(activityText({ at: "10:49", ...item } as Activity)).toBe(text);
+});
+
+test("the leans, with the unread ones only when there are any", () => {
+  const none = { rows: [], buy: 0, hold: 1, sell: 0, unknown: 0 };
+  expect(leansText(none)).toBe("Nghiêng mua 0, trung lập 1, nghiêng bán 0");
+  expect(leansText({ ...none, unknown: 2 })).toBe("Nghiêng mua 0, trung lập 1, nghiêng bán 0, chưa rõ 2");
+});

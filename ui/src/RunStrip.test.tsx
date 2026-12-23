@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { RunStatus } from "./api";
 import { status } from "./fixtures";
+import { agentsProgress, stepsProgress } from "./runFixtures";
 import RunStrip from "./RunStrip";
 import type { StatusState } from "./status";
 
@@ -40,19 +41,24 @@ test("seen running, then done; a click drops it and follows the link", async () 
   next(run("done", { report: "HPG 1.md" }));
   fireEvent.click(screen.getByRole("link", { name: "Đã phân tích xong HPG" }));
   expect(screen.queryByRole("link")).toBeNull();
-  await waitFor(() => expect(window.location.hash).toBe("#/control?report=HPG%201.md"));
+  await waitFor(() => expect(window.location.hash).toBe("#/run"));
 });
 
-test("hidden on #/control, and a run that ended there stays gone", () => {
-  const next = open(run("running"), "#/control");
+test("hidden on #/run, and a run that ended there stays gone", () => {
+  const next = open(run("running"), "#/run");
   expect(screen.queryByRole("link")).toBeNull();
   next(run("done"));
   next(run("done"), "#/");
   expect(screen.queryByRole("link")).toBeNull();
 });
 
-test("still running after leaving #/control: the strip is back", () => {
-  const next = open(run("running"), "#/control");
+test("shown on the other screens", () => {
+  open(run("running"), "#/reports");
+  expect(screen.getByRole("link", { name: "Đang phân tích HPG" })).toBeInTheDocument();
+});
+
+test("still running after leaving #/run: the strip is back", () => {
+  const next = open(run("running"), "#/run");
   next(run("running"), "#/");
   expect(screen.getByRole("link", { name: "Đang phân tích HPG" })).toBeInTheDocument();
 });
@@ -74,4 +80,23 @@ test("a running strip closed by a click is armed again by the next answer", () =
   next(run("running"));
   next(run("done"));
   expect(screen.getByRole("link", { name: "Đã phân tích xong HPG" })).toBeInTheDocument();
+});
+
+test.each<[string, RunStatus]>([
+  ["Đang phân tích HPG, phòng Tranh luận, lượt 1/2",
+    run("running", { ticker: "HPG.VN", progress: agentsProgress(["done", "done", "done", "done", "running"], { room: 1, rounds: 2 }) })],
+  ["Đang phân tích HPG, phòng Rủi ro", run("running", { progress: agentsProgress([], { room: 3 }) })],
+  ["Đang chạy báo cáo sáng, bước 3/6: Đọc tin qua đêm",
+    run("running", { command: "morning", progress: stepsProgress("morning", ["done", "done", "running", "waiting", "waiting", "waiting"]) })],
+  ["Đang thu thập dữ liệu, VNM (3/28)",
+    run("running", { command: "collect", progress: { kind: "collect", symbol: "VNM", index: 3, done: 2, total: 28, stopped: null } })],
+])("says where the run is: %s", (text, running) => {
+  open(running);
+  expect(screen.getByRole("link", { name: text })).toHaveAttribute("href", "#/run");
+});
+
+test("done with a conclusion names it", () => {
+  const next = open(run("running"));
+  next(run("done", { progress: agentsProgress([], { room: 4, rating: "Hold" }) }));
+  expect(screen.getByRole("link", { name: "Đã phân tích xong HPG, kết luận Hold" })).toBeInTheDocument();
 });

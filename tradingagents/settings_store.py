@@ -246,6 +246,15 @@ def redact(text: str) -> str:
         return text
 
 
+_IDENTIFIERS = re.compile(r"\b\d{3}C\w+\b|\b\d{4}[A-Z]\d{5,}\b|\d{8,}")
+
+
+def redact_ids(text: str) -> str:
+    """``redact`` for logs and error text on a screen: custody codes, account numbers and long digit runs
+    become ``***`` too. Not for reports, whose market caps and volumes are as long."""
+    return _IDENTIFIERS.sub("***", redact(text))
+
+
 # --- encrypted store (stream s2) ---------------------------------------------
 
 ORIGINS = ("ui", "cli")

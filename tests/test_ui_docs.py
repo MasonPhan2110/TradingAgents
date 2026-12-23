@@ -40,8 +40,15 @@ def test_the_detail_screen_is_described(section):
 
 
 @pytest.mark.unit
-def test_the_shell_and_what_waits_for_part_4_are_described(section):
+def test_the_shell_is_described(section):
+    assert _missing(section, ["Ctrl+K", "⌘K", "Tối → Sáng → Theo hệ thống → Tối", "chỉ đọc", "Dải lệnh"]) == []
+
+
+@pytest.mark.unit
+def test_the_tasks_and_run_screens_are_described(section):
     assert _missing(section, [
-        "Ctrl+K", "⌘K", "Tối → Sáng → Theo hệ thống → Tối", "LLM: <provider>", "chỉ đọc",
-        "danh sách agent", "Đang diễn ra", "nghiêng mua/bán",
+        "#/control", "#/run", "Phân tích một mã", "Trạng thái tác vụ", "Hoạt động hôm nay",
+        "nhà cung cấp AI", "nghiêng mua, trung lập, nghiêng bán", "5 phòng với 12 agent", "Bỏ qua",
+        "Chạy lại từ đầu", "Log chạy", "Lệnh chạy từ terminal không hiện",
     ]) == []
+    assert "Tạm thời chưa có" not in section

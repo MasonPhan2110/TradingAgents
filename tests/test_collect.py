@@ -151,6 +151,12 @@ def test_a_gap_in_the_bars_is_filled_and_backfill_walks_back(config, monkeypatch
 
 
 @pytest.mark.unit
+def test_no_session_lets_a_holiday_collect(config, monkeypatch):
+    monkeypatch.setattr(rank, "hanoi_now", lambda: datetime(2026, 11, 4, 10, 0, tzinfo=rank.HANOI))
+    assert collect.run(config, [], no_session=True).symbols == 0
+
+
+@pytest.mark.unit
 def test_no_collecting_while_the_session_trades(config, monkeypatch):
     monkeypatch.setattr(rank, "hanoi_now", lambda: datetime(2026, 11, 4, 10, 0, tzinfo=rank.HANOI))
     with pytest.raises(ValueError, match="still trading"):

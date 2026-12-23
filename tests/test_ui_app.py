@@ -6,6 +6,7 @@ import json
 import socket
 import threading
 import webbrowser
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -493,7 +494,70 @@ def test_research_upper_cases_the_ticker(tmp_path):
     app = ui_app.create_app({"results_dir": str(tmp_path)}, "VN30", loop=None, dist=tmp_path / "no-build",
                             runner=runner)
     TestClient(app, base_url="http://127.0.0.1").post("/api/run/research", json={"ticker": " tcb "})
-    assert seen == {"ticker": "TCB"}
+    assert seen == {"ticker": "TCB.VN"}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("typed, sent", [("hpg", "HPG.VN"), ("HPG.VN", "HPG.VN"), ("e1vfvn30", None),
+                                         ("A32", "A32.VN")])
+def test_research_adds_vn(tmp_path, typed, sent):
+    seen = {}
+    runner = SimpleNamespace(start=lambda command, config, basket, ticker=None: seen.update(ticker=ticker) or {})
+    app = ui_app.create_app({"results_dir": str(tmp_path)}, "VN30", loop=None, dist=tmp_path / "no-build",
+                            runner=runner)
+    r = TestClient(app, base_url="http://127.0.0.1").post("/api/run/research", json={"ticker": typed})
+    assert seen.get("ticker") == sent and r.status_code == (200 if sent else 400)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("typed", ["HP", "HPGX", "../etc", "HPG.HN", "HPG;ls"])
+def test_research_refuses_a_bad_code(client, tmp_path, typed):
+    runner = SimpleNamespace(start=lambda *a, **kw: pytest.fail("started"))
+    app = ui_app.create_app({"results_dir": str(tmp_path)}, "VN30", loop=None, dist=tmp_path / "no-build",
+                            runner=runner)
+    r = TestClient(app, base_url="http://127.0.0.1").post("/api/run/research", json={"ticker": typed})
+    assert r.status_code == 400 and r.json()["detail"] == "Mã không hợp lệ"
+
+
+def _collect_app(tmp_path, moment, no_session=None, busy=False):
+    seen = []
+
+    def start(command, config, basket, **kwargs):
+        if busy:
+            raise RuntimeError("already running")
+        seen.append(kwargs)
+        return {}
+
+    loop = SimpleNamespace(state=SimpleNamespace(no_session=no_session))
+    app = ui_app.create_app({"results_dir": str(tmp_path)}, "VN30", loop=loop, now=lambda: moment,
+                            dist=tmp_path / "no-build", runner=SimpleNamespace(start=start))
+    return TestClient(app, base_url="http://127.0.0.1"), seen
+
+
+@pytest.mark.unit
+def test_collect_in_session_is_409(tmp_path):
+    http, seen = _collect_app(tmp_path, datetime(2026, 12, 23, 10, 0))     # a Wednesday
+    r = http.post("/api/run/collect")
+    assert r.status_code == 409 and r.json()["detail"] == "Chạy được sau 15:00" and not seen
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("moment, no_session, kwargs", [
+    (datetime(2026, 12, 23, 10, 0), "2026-12-23", {"no_session": True}),   # a holiday
+    (datetime(2026, 12, 26, 10, 0), None, {"no_session": True}),           # a Saturday
+    (datetime(2026, 12, 23, 15, 1), None, {}),
+])
+def test_collect_on_a_holiday_runs(tmp_path, moment, no_session, kwargs):
+    http, seen = _collect_app(tmp_path, moment, no_session)
+    assert http.post("/api/run/collect").status_code == 200 and seen == [kwargs]
+
+
+@pytest.mark.unit
+def test_a_busy_runner_says_so_in_vietnamese(tmp_path):
+    http, _ = _collect_app(tmp_path, datetime(2026, 12, 23, 16, 0), busy=True)
+    for r in (http.post("/api/run/collect"), http.post("/api/run/research", json={"ticker": "HPG"})):
+        assert r.status_code == 409
+        assert r.json()["detail"] == "Đang có lệnh khác chạy. Mỗi lúc chỉ chạy một lệnh."
 
 
 @pytest.mark.unit
@@ -605,3 +669,10 @@ def test_login_no_api_key(tmp_path, monkeypatch):
 def test_login_no_otp(login_client):
     r = login_client.post("/api/login/tcbs", json={})
     assert r.status_code == 400
+
+
+@pytest.mark.unit
+def test_tasks_route(run_client):
+    data = run_client.get("/api/tasks").json()
+    assert set(data) == {"tasks", "activity", "analyses", "rounds", "collect_allowed"}
+    assert len(data["tasks"]) == 7

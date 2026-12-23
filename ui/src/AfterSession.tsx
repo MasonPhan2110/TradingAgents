@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { postRun, type Overview, type Status } from "./api";
+import Confirm from "./Confirm";
 import { signed, stamp, tone } from "./format";
 import { useStatus } from "./status";
 import { dayLabel } from "./today";
@@ -52,10 +53,10 @@ function EveningReport({ o, status }: { o: Overview; status: Status | null }) {
     postRun("evening")
       // "sent" lasts until the server answers a question asked after it took the run
       .then(() => { setStep("sent"); refresh(() => setStep((s) => (s === "sent" ? "idle" : s))); })
-      .catch((e: Error) => {
+      .catch((e: Error & { status?: number }) => {
         setStep("idle");
-        if (e.message.endsWith(": 409")) refresh();
-        setFailed(e.message.endsWith(": 409") ? "Đang có lệnh khác chạy." : `Không chạy được: ${e.message}`);
+        if (e.status === 409) refresh();
+        setFailed(e.status === 409 ? "Đang có lệnh khác chạy." : `Không chạy được: ${e.message}`);
       })
       .finally(() => { sending.current = false; });
   };
@@ -76,7 +77,7 @@ function EveningReport({ o, status }: { o: Overview; status: Status | null }) {
     const report = named?.includes("-evening_") && (named.includes(o.day) || named.includes(o.day.replaceAll("-", "")))
       ? named : null;
     body = (
-      <a className="btn" href={report ? `#/control?report=${encodeURIComponent(report)}` : "#/control?filter=evening"}>
+      <a className="btn" href={report ? `#/reports?report=${encodeURIComponent(report)}` : "#/reports?filter=evening"}>
         Đọc báo cáo
       </a>
     );
@@ -88,16 +89,7 @@ function EveningReport({ o, status }: { o: Overview; status: Status | null }) {
       </>
     );
   } else if (step === "asking") {
-    body = (
-      <div role="group" aria-label="Xác nhận chạy lệnh">
-        <p>Báo cáo gọi model AI nên tốn tiền. Đã chạy thì không hủy được.</p>
-        <div className="buttons">
-          <button type="button" className="btn primary" onClick={confirm}>Xác nhận chạy</button>
-          {/* the focus goes to the choice that spends nothing */}
-          <button type="button" className="btn" autoFocus onClick={() => ask("idle")}>Để sau</button>
-        </div>
-      </div>
-    );
+    body = <Confirm text="Báo cáo gọi model AI nên tốn tiền. Đã chạy thì không hủy được." onOk={confirm} onLater={() => ask("idle")} />;
   } else {
     body = <button type="button" className="btn" onClick={() => ask("asking")}>Chạy báo cáo chiều</button>;
   }

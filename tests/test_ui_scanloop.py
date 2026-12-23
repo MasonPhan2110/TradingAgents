@@ -4,9 +4,11 @@ kept and tried again at the next beat, and never the model's review."""
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 
+import pandas as pd
 import pytest
 
-from tradingagents import rank
+from tradingagents import daily, rank
+from tradingagents.ui import scanloop
 from tradingagents.ui.scanloop import ScanLoop
 
 MONDAY = datetime(2026, 11, 9, 9, 50, tzinfo=rank.HANOI)
@@ -253,3 +255,142 @@ def test_errors_without_secrets_are_unchanged(monkeypatch):
     loop = _secret_loop(Clock(MONDAY), scan_exc=RuntimeError("TCBS 500 plain"))
     loop.tick()
     assert loop.state.error == "TCBS 500 plain"
+
+
+LATE = datetime(2026, 11, 9, 16, 0, tzinfo=rank.HANOI)
+
+
+def _late(tmp_path, dates, now=LATE):
+    asked = []
+
+    def index_dates(day):
+        asked.append(day)
+        if isinstance(dates, Exception):
+            raise dates
+        return dates
+
+    loop = ScanLoop({"results_dir": str(tmp_path)}, "VN30", now=Clock(now), run=lambda *a, **kw: None,
+                    read_book=lambda: BOOK, matches=lambda: [], index_dates=index_dates)
+    return loop, asked
+
+
+@pytest.mark.unit
+def test_holiday_found_after_a_late_start(tmp_path):
+    loop, asked = _late(tmp_path, ["2026-11-06", "2026-11-06"])
+    loop.check_holiday()
+    assert loop.state.no_session == "2026-11-09" and asked == ["2026-11-09"] and loop.version == 1
+
+
+@pytest.mark.unit
+def test_a_trading_day_without_scans_stays_after(tmp_path):
+    loop, asked = _late(tmp_path, ["2026-11-06", "2026-11-09"])
+    loop.check_holiday()
+    assert loop.state.no_session is None and asked == ["2026-11-09"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("dates", [RuntimeError("vnstock down"), []])
+def test_holiday_check_failure_changes_nothing(tmp_path, dates):
+    loop, asked = _late(tmp_path, dates)
+    loop.check_holiday()
+    loop.check_holiday()
+    assert loop.state.no_session is None and loop.version == 0 and len(asked) == 1
+
+
+@pytest.mark.unit
+def test_holiday_checked_once(tmp_path):
+    loop, asked = _late(tmp_path, ["2026-11-09"])
+    loop.check_holiday()
+    loop.check_holiday()
+    assert len(asked) == 1
+
+
+@pytest.mark.unit
+def test_holiday_not_asked_before_15_on_a_weekend_or_after_scans(tmp_path):
+    for now in (datetime(2026, 11, 9, 14, 59, tzinfo=rank.HANOI), datetime(2026, 11, 7, 16, 0, tzinfo=rank.HANOI)):
+        loop, asked = _late(tmp_path, ["2026-11-06"], now)
+        loop.check_holiday()
+        assert asked == []
+    daily.write_top({"results_dir": str(tmp_path)}, "VN30", "2026-11-09", "scans", {"runs": 1})
+    loop, asked = _late(tmp_path, ["2026-11-06"])
+    loop.check_holiday()
+    assert asked == [] and loop.state.no_session is None
+
+
+@pytest.mark.unit
+def test_not_stale_just_after_start(monkeypatch):
+    clock = Clock(MONDAY)
+    loop, _calls = _loop(clock)
+    monkeypatch.setattr(loop, "_loop", lambda: None)
+    loop.start()
+    assert loop.stale(MONDAY + timedelta(minutes=1)) is False
+
+
+@pytest.mark.unit
+def test_stale_when_no_scan_succeeds(monkeypatch):
+    clock = Clock(MONDAY)
+    loop, _calls = _loop(clock)
+    assert loop.stale(MONDAY) is True                       # never started: as before
+    monkeypatch.setattr(loop, "_loop", lambda: None)
+    loop.start()
+    assert loop.stale(MONDAY + timedelta(minutes=6)) is True
+
+
+@pytest.mark.unit
+def test_the_loop_checks_for_a_holiday(tmp_path):
+    loop, _asked = _late(tmp_path, ["2026-11-06"])
+    loop._stop.set()                                        # one pass
+    loop._loop()
+    assert loop.state.no_session == "2026-11-09"
+
+
+@pytest.mark.unit
+def test_latest_index_dates_reads_each_index_s_last_bar(monkeypatch):
+    bars = {"VNINDEX": pd.DataFrame({"Date": pd.to_datetime(["2026-11-05", "2026-11-06"])}), "VN30": pd.DataFrame()}
+    monkeypatch.setattr(rank, "_index_bars", lambda code, day: bars[code])
+    assert scanloop._latest_index_dates("2026-11-09") == ["2026-11-06"]
+
+
+@pytest.mark.unit
+def test_holiday_not_asked_after_the_evening_record(tmp_path):
+    daily.write_day({"results_dir": str(tmp_path)}, "VN30", "2026-11-09", "evening", {"closes": {}})
+    loop, asked = _late(tmp_path, ["2026-11-06"])
+    loop.check_holiday()
+    assert asked == [] and loop.state.no_session is None
+
+
+@pytest.mark.unit
+def test_a_holiday_found_here_is_asked_again_until_the_bar_shows(tmp_path):
+    dates = ["2026-11-06"]
+    loop, asked = _late(tmp_path, dates)
+    clock = loop._now
+    loop.check_holiday()
+    clock.now = LATE + timedelta(minutes=29)
+    loop.check_holiday()
+    assert len(asked) == 1
+    clock.now = LATE + timedelta(minutes=30)
+    loop.check_holiday()
+    assert len(asked) == 2 and loop.state.no_session == "2026-11-09" and loop.version == 1
+    dates[:] = ["2026-11-09"]                               # the source was only late
+    clock.now = LATE + timedelta(minutes=60)
+    loop.check_holiday()
+    assert loop.state.no_session is None and loop.version == 2
+    clock.now = LATE + timedelta(minutes=90)
+    loop.check_holiday()
+    assert len(asked) == 3
+
+
+@pytest.mark.unit
+def test_a_failed_second_ask_keeps_the_holiday_and_waits(tmp_path):
+    loop, asked = _late(tmp_path, ["2026-11-06"])
+    loop.check_holiday()
+
+    def down(day):
+        asked.append(day)
+        raise RuntimeError("vnstock down")
+
+    loop._index_dates = down
+    loop._now.now = LATE + timedelta(minutes=30)
+    loop.check_holiday()
+    loop.check_holiday()
+    assert len(asked) == 2 and loop.state.no_session == "2026-11-09"

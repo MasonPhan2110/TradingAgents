@@ -1,0 +1,405 @@
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import TasksScreen from "./TasksScreen";
+import { StatusProvider } from "./status";
+import { status as server, tasks as TASKS } from "./fixtures";
+import type { RunStatus, Status, Tasks } from "./api";
+
+const IDLE: RunStatus = { status: "idle", command: null, started_at: null, finished_at: null, error: null, report: null };
+const STATUS: Status = { ...server, day: "2026-11-06", phase: "after", run: IDLE, kill: false };
+const SIGNED_OUT: Status = { ...STATUS, tcbs: { ...STATUS.tcbs, signed_in: false, expired: false } };
+
+let status: Status, tasks: Tasks, hasKey: boolean, scroll: ReturnType<typeof vi.fn>;
+let posts: { url: string; body?: string }[], urls: string[];
+let answer: { code: number; body: unknown };
+
+beforeEach(() => {
+  status = STATUS;
+  tasks = { ...TASKS, collect_allowed: true };
+  hasKey = true;
+  posts = [];
+  urls = [];
+  answer = { code: 200, body: { status: "started", ok: true } };
+  scroll = vi.fn();
+  Element.prototype.scrollIntoView = scroll as unknown as typeof Element.prototype.scrollIntoView;
+  vi.spyOn(window, "confirm");
+  vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+    urls.push(url);
+    const post = init?.method === "POST";
+    if (post) posts.push({ url, body: init.body as string | undefined });
+    const code = post ? answer.code : 200;
+    const body = post ? answer.body
+      : url === "/api/status" ? status : url === "/api/tasks" ? tasks : { has_api_key: hasKey };
+    return Promise.resolve({ ok: code < 400, status: code, json: () => Promise.resolve(body) } as Response);
+  }));
+});
+afterEach(() => {
+  expect(window.confirm).not.toHaveBeenCalled();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+  window.location.hash = "";
+});
+
+const open = async (hash = "#/control") => {
+  window.location.hash = hash;
+  const view = render(<StatusProvider><TasksScreen /></StatusProvider>);
+  await act(async () => {});
+  return view;
+};
+const click = (el: HTMLElement) => act(async () => { fireEvent.click(el); });
+const row = (name: string) => screen.getByRole("heading", { name }).closest<HTMLElement>(".cl")!;
+const button = (name: string) => within(row(name)).getByRole("button", { name: /^(Chạy|Phân tích)$/ });
+const code = () => screen.getByLabelText("Mã");
+const type = (text: string) => fireEvent.change(code(), { target: { value: text } });
+const marked = () => Array.from(document.querySelectorAll(".deep-target"));
+
+test("opening the page reads and runs nothing", async () => {
+  await open();
+  expect(posts).toEqual([]);
+  expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Hệ thống sẵn sàng, không có lệnh đang chạy");
+  expect(screen.getByRole("table")).toHaveTextContent("Đăng nhập TCBS");
+  expect(within(screen.getByRole("table")).getAllByRole("row")).toHaveLength(8);
+});
+
+test("an AI command is sent only after it is confirmed, and leads to the run screen", async () => {
+  await open();
+  await click(button("Báo cáo sáng"));
+  const ask = screen.getByRole("group", { name: "Xác nhận chạy lệnh" });
+  expect(ask).toHaveTextContent("Chạy bây giờ? Báo cáo gọi model AI nên tốn tiền. Đã chạy thì không hủy được.");
+  expect(within(ask).getByRole("button", { name: "Để sau" })).toHaveFocus();
+  expect(posts).toEqual([]);
+  await click(within(ask).getByRole("button", { name: "Xác nhận chạy" }));
+  expect(posts.map((p) => p.url)).toEqual(["/api/run/morning"]);
+  expect(window.location.hash).toBe("#/run");
+  expect(urls.filter((u) => u === "/api/status")).toHaveLength(2);
+});
+
+test("asking with Enter clears an earlier refusal", async () => {
+  answer = { code: 400, body: { detail: "Mã không hợp lệ" } };
+  await open();
+  type("HPG");
+  await click(button("Phân tích một mã"));
+  await click(screen.getByRole("button", { name: "Xác nhận chạy" }));
+  expect(screen.getByRole("alert")).toBeInTheDocument();
+  await act(async () => { fireEvent.keyDown(code(), { key: "Enter" }); });
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("an analysis sends the upper-cased code and says what twelve agents cost", async () => {
+  await open();
+  expect(button("Phân tích một mã")).toBeDisabled();
+  type("hpg");
+  await click(button("Phân tích một mã"));
+  expect(screen.getByRole("group", { name: "Xác nhận chạy lệnh" })).toHaveTextContent("12 agent gọi model AI nên tốn tiền.");
+  await click(screen.getByRole("button", { name: "Xác nhận chạy" }));
+  expect(posts).toEqual([{ url: "/api/run/research", body: '{"ticker":"HPG"}' }]);
+});
+
+test("changing the code drops the question", async () => {
+  await open();
+  type("HPG");
+  await click(button("Phân tích một mã"));
+  type("VNM");
+  expect(screen.queryByRole("group", { name: "Xác nhận chạy lệnh" })).toBeNull();
+});
+
+test("'later' sends nothing and gives the focus back", async () => {
+  await open();
+  await click(button("Báo cáo chiều"));
+  await click(screen.getByRole("button", { name: "Để sau" }));
+  expect(posts).toEqual([]);
+  expect(screen.queryByRole("group", { name: "Xác nhận chạy lệnh" })).toBeNull();
+  expect(button("Báo cáo chiều")).toHaveFocus();
+});
+
+test("collecting is sent at once, and a double click sends it once", async () => {
+  await open();
+  const go = button("Thu thập dữ liệu");
+  await act(async () => { fireEvent.click(go); fireEvent.click(go); });
+  expect(posts.map((p) => p.url)).toEqual(["/api/run/collect"]);
+});
+
+test("a confirmation clicked twice sends once", async () => {
+  await open();
+  await click(button("Báo cáo sáng"));
+  const ok = screen.getByRole("button", { name: "Xác nhận chạy" });
+  await act(async () => { fireEvent.click(ok); fireEvent.click(ok); });
+  expect(posts).toHaveLength(1);
+});
+
+test.each([
+  [409, "Đang có lệnh khác chạy. Mỗi lúc chỉ chạy một lệnh."],
+  [409, "Chạy được sau 15:00"],
+  [400, "Mã không hợp lệ"],
+])("a %i shows the server's words under its row", async (status_, detail) => {
+  answer = { code: status_, body: { detail } };
+  await open();
+  await click(button("Thu thập dữ liệu"));
+  expect(within(row("Thu thập dữ liệu")).getByRole("alert")).toHaveTextContent(detail);
+  expect(window.location.hash).toBe("#/control");
+});
+
+test("another failure says it did not start", async () => {
+  answer = { code: 500, body: {} };
+  await open();
+  await click(button("Thu thập dữ liệu"));
+  expect(within(row("Thu thập dữ liệu")).getByRole("alert")).toHaveTextContent("Không chạy được: run/collect: 500");
+});
+
+test("a run started in another tab locks the buttons within 10 s and drops an open question", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  await open();
+  await click(button("Báo cáo sáng"));
+  status = { ...STATUS, run: { ...IDLE, status: "running", command: "collect", id: 1 } };
+  const reads = urls.filter((u) => u === "/api/tasks").length;
+  await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+  for (const name of ["Báo cáo sáng", "Báo cáo chiều", "Thu thập dữ liệu", "Phân tích một mã"]) expect(button(name)).toBeDisabled();
+  expect(screen.queryByRole("group", { name: "Xác nhận chạy lệnh" })).toBeNull();
+  expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Đang chạy thu thập dữ liệu");
+  // the ten seconds' read, and one more for the new run
+  expect(urls.filter((u) => u === "/api/tasks")).toHaveLength(reads + 2);
+});
+
+test("a server older than the page, without /api/tasks, leaves the screen usable", async () => {
+  tasks = {} as Tasks;
+  status = { ...STATUS, run: undefined, kill: undefined, llm: undefined };
+  await open();
+  expect(screen.getByRole("heading", { name: "Chạy lệnh" })).toBeInTheDocument();
+  expect(button("Báo cáo sáng")).toBeEnabled();
+});
+
+test("the running and blocked states carry an icon beside the words", async () => {
+  tasks = { ...tasks, tasks: [{ id: "scan", state: "running", at: null, error: null },
+    { id: "morning", state: "blocked", at: null, error: null }, { id: "evening", state: "ready", at: null, error: null }] };
+  await open();
+  const rows = within(screen.getByRole("table")).getAllByRole("row");
+  const icon = (i: number) => rows[i].querySelector('svg[aria-hidden="true"] path')?.getAttribute("d");
+  expect(icon(1)).toBe("M3 1.5 10 6 3 10.5Z");
+  expect(icon(2)).toBe("M8 2 15 14H1Z");
+  expect(icon(3)).toBeUndefined();
+});
+
+test("a question dropped by a lock does not come back with the focus", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  await open();
+  await click(button("Báo cáo sáng"));
+  status = SIGNED_OUT;
+  await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+  status = STATUS;
+  await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+  expect(button("Báo cáo sáng")).toBeEnabled();
+  expect(screen.queryByRole("group", { name: "Xác nhận chạy lệnh" })).toBeNull();
+});
+
+test("a refusal is cleared when the run it was about ends", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  answer = { code: 409, body: { detail: "Đang có lệnh khác chạy." } };
+  await open();
+  status = { ...STATUS, run: { ...IDLE, status: "running", command: "morning", id: 1 } };
+  await click(button("Thu thập dữ liệu"));
+  expect(screen.getByRole("alert")).toHaveTextContent("Đang có lệnh khác chạy.");
+  status = { ...STATUS, run: { ...IDLE, status: "done", command: "morning", id: 1 } };
+  await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("Enter in the code box asks, never sends; spaces around the code are dropped", async () => {
+  await open();
+  const enter = () => act(async () => { fireEvent.keyDown(code(), { key: "Enter" }); });
+  await enter();
+  expect(screen.queryByRole("group", { name: "Xác nhận chạy lệnh" })).toBeNull();
+  type(" hpg ");
+  // the default is prevented, or the browser would press the newly focused "Để sau"
+  expect(fireEvent.keyDown(code(), { key: "Enter" })).toBe(false);
+  await enter();
+  expect(screen.getByRole("group", { name: "Xác nhận chạy lệnh" })).toBeInTheDocument();
+  expect(posts).toEqual([]);
+  await click(screen.getByRole("button", { name: "Xác nhận chạy" }));
+  expect(posts).toEqual([{ url: "/api/run/research", body: '{"ticker":"HPG"}' }]);
+});
+
+test("a lost connection keeps the screen, says so and locks the commands", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  await open();
+  vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new Error("offline"))));
+  await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+  expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Mất kết nối tới TradingAgents");
+  expect(screen.getAllByText("Mất kết nối, chưa chạy được lệnh")).toHaveLength(4);
+  expect(button("Thu thập dữ liệu")).toBeDisabled();
+});
+
+test("with nothing ever read, the screen says it cannot read", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new Error("offline"))));
+  await open();
+  await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+  expect(screen.getByText("Không đọc được dữ liệu.")).toBeInTheDocument();
+});
+
+describe("TCBS sign-in", () => {
+  test.each<[string, Status["price"], string]>([
+    ["live prices", { kind: "live", at: "10:42" }, "Đã hết hạn lúc 10:43. Mọi màn đang giữ số của lần quét 10:42."],
+    ["closes", { kind: "close", at: "2026-11-05" }, "Đã hết hạn lúc 10:43."],
+  ])("expired with %s", async (_, price, text) => {
+    status = { ...STATUS, price, scan: { running: true, last_ok: "14:45" },
+      tcbs: { signed_in: false, expired: true, seconds_left: 0, expires_at: "2026-11-06T10:43" } };
+    await open();
+    expect(screen.getByRole("heading", { name: "Đăng nhập TCBS" }).nextSibling).toHaveTextContent(new RegExp(`^${text}$`));
+  });
+
+  const otp = () => screen.getByLabelText("Smart OTP 6 số trong app TCBS") as HTMLInputElement;
+  const enter = (value: string) => fireEvent.change(otp(), { target: { value } });
+  const submit = () => screen.getByRole("button", { name: "Đăng nhập" });
+
+  test("signed in: the form opens on request", async () => {
+    await open();
+    expect(screen.queryByLabelText("Smart OTP 6 số trong app TCBS")).toBeNull();
+    await click(screen.getByRole("button", { name: "Đăng nhập lại" }));
+    expect(otp()).toHaveFocus();
+  });
+
+  test("six digits only; a refusal clears the box, keeps the form and says why", async () => {
+    status = SIGNED_OUT;
+    answer = { code: 401, body: { detail: "OTP sai" } };
+    await open();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Chưa đăng nhập TCBS");
+    enter("12a4 5");
+    expect(otp().value).toBe("1245");
+    expect(submit()).toBeDisabled();
+    enter("123456");
+    await click(submit());
+    expect(posts).toEqual([{ url: "/api/login/tcbs", body: '{"otp":"123456"}' }]);
+    expect(otp().value).toBe("");
+    expect(screen.getByRole("alert")).toHaveTextContent("OTP sai");
+  });
+
+  test("Enter signs in once, clears the box and reads the status again", async () => {
+    status = SIGNED_OUT;
+    await open();
+    enter("123456");
+    status = STATUS;
+    await act(async () => { fireEvent.keyDown(otp(), { key: "Enter" }); fireEvent.keyDown(otp(), { key: "Enter" }); });
+    expect(posts).toHaveLength(1);
+    expect(urls.filter((u) => u === "/api/status")).toHaveLength(2);
+    expect(screen.queryByLabelText("Smart OTP 6 số trong app TCBS")).toBeNull();
+  });
+
+  test("without an API key there is no box, only the command for the terminal", async () => {
+    status = SIGNED_OUT;
+    hasKey = false;
+    await open();
+    expect(screen.queryByLabelText("Smart OTP 6 số trong app TCBS")).toBeNull();
+    expect(screen.getByText("tradingagents login tcbs")).toBeInTheDocument();
+    expect(screen.getByText(/chưa lưu API key/)).toBeInTheDocument();
+  });
+
+  test("the countdown under an hour is not announced as an alert", async () => {
+    status = { ...STATUS, tcbs: { ...STATUS.tcbs, seconds_left: 2400 } };
+    await open();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("TCBS sắp hết hạn, còn 40 phút");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("deep links", () => {
+  test.each([["run", "Chạy lệnh"], ["login", "Đăng nhập TCBS"]])("section=%s scrolls to %s", async (section, name) => {
+    await open(`#/control?section=${section}`);
+    const el = document.querySelector<HTMLElement>(`[data-section="${section}"]`)!;
+    expect(within(el).getByRole("heading", { name })).toBeInTheDocument();
+    expect(marked()).toEqual([el]);
+    expect(el).toHaveFocus();
+    expect(scroll).toHaveBeenCalledTimes(1);
+  });
+
+  test("the link to the sign-in opens the box when signed in", async () => {
+    await open("#/control?section=login");
+    expect(screen.getByLabelText("Smart OTP 6 số trong app TCBS")).toBeInTheDocument();
+  });
+
+  test.each(["foo", "", "RUN"])("an invalid section %j marks nothing", async (v) => {
+    await open(`#/control?section=${v}`);
+    expect(marked()).toHaveLength(0);
+    expect(scroll).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  test("nothing is marked while loading; unmounting drops the mark", async () => {
+    const { unmount } = await open("#/control?section=run");
+    const el = marked()[0];
+    unmount();
+    expect(el.classList.contains("deep-target")).toBe(false);
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    await open("#/control?section=run");
+    expect(screen.getByText("Đang tải…")).toBeInTheDocument();
+    expect(marked()).toHaveLength(0);
+  });
+});
+
+describe("the side column and the day", () => {
+  const system = () => screen.getByRole("heading", { name: "Hệ thống" }).closest("section")!;
+  const value = (label: string) => within(system()).getByText(label).nextSibling!.textContent;
+
+  test("the system list, with one number of rounds or both", async () => {
+    status = { ...STATUS, kill: true, scan: { running: true, last_ok: "14:58" },
+      collect: { day: "2026-11-05", at: "2026-11-05T15:10:00" }, llm: { provider: "anthropic", deep: "big", quick: "small" } };
+    tasks = { ...tasks, rounds: { debate: 2, risk: 1 },
+      tasks: [{ id: "scan", state: "ready", at: "2026-11-05T14:58:00+07:00", error: null }] };
+    await open();
+    expect(value("Khóa lệnh KILL")).toBe("Đang bật");
+    expect(value("Quét giá gần nhất")).toBe("05/11 14:58");
+    expect(value("Thu thập gần nhất")).toBe("05/11 15:10");
+    expect(value("Nhà cung cấp AI")).toBe("anthropic");
+    expect(value("Model chính")).toBe("big");
+    expect(value("Model nhanh")).toBe("small");
+    expect(within(system()).queryByText("Model")).toBeNull();
+    expect(value("Lượt tranh luận")).toBe("Tranh luận 2, rủi ro 1");
+  });
+
+  test("one model for both is one row", async () => {
+    status = { ...STATUS, llm: { provider: "anthropic", deep: "big", quick: "big" } };
+    await open();
+    expect(value("Model")).toBe("big");
+    expect(within(system()).queryByText("Model nhanh")).toBeNull();
+  });
+
+  test("unknown values are dashes", async () => {
+    status = { ...STATUS, kill: undefined, llm: undefined, collect: null, scan: { running: false } };
+    tasks = {} as Tasks;
+    await open();
+    for (const label of ["Khóa lệnh KILL", "Quét giá gần nhất", "Thu thập gần nhất", "Nhà cung cấp AI", "Model", "Lượt tranh luận"])
+      expect(value(label)).toBe("—");
+  });
+
+  test("no analysis today, and no activity", async () => {
+    await open();
+    expect(screen.getByText("Chưa phân tích mã nào.")).toBeInTheDocument();
+    expect(screen.getByText("Chưa có hoạt động nào.")).toBeInTheDocument();
+  });
+
+  test("an analysis run on an earlier day is not offered under today's", async () => {
+    status = { ...STATUS, run: { ...IDLE, status: "done", command: "research", began: "2026-11-05T22:10:00" } };
+    await open();
+    expect(screen.queryByRole("button", { name: "Xem lại quá trình" })).toBeNull();
+  });
+
+  test("today's analyses, an unread one among them, and the activity", async () => {
+    status = { ...STATUS, run: { ...IDLE, status: "done", command: "research", began: "2026-11-06T10:31:00" } };
+    tasks = { ...tasks, activity: [{ at: "10:40", kind: "run_done", command: "research", symbol: "HPG", rating: "Hold" }],
+      analyses: { rows: [{ symbol: "HPG", at: "10:40", rating: "Hold", report: "a.md" },
+        { symbol: "VNM", at: "10:50", rating: null, report: "b.md" }], buy: 0, hold: 1, sell: 0, unknown: 1 } };
+    await open();
+    const ai = screen.getByRole("heading", { name: "Phân tích AI hôm nay" }).closest("section")!;
+    expect(within(ai).getByText("HPG").nextSibling).toHaveTextContent("Hold");
+    expect(within(ai).getByText("VNM").nextSibling).toHaveTextContent("Chưa rõ");
+    expect(ai).toHaveTextContent("Nghiêng mua 0, trung lập 1, nghiêng bán 0, chưa rõ 1");
+    expect(screen.getByText("Phân tích HPG xong, kết luận Hold")).toBeInTheDocument();
+    await click(within(ai).getByRole("button", { name: "Xem lại quá trình" }));
+    expect(window.location.hash).toBe("#/run");
+  });
+});

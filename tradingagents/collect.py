@@ -272,11 +272,13 @@ class Result:
 
 
 def run(config: dict, symbols: list[str], backfill: bool = False, rate: float = RATE, get: Callable | None = None,
-        sleep: Callable = time.sleep, progress: Callable[[str], None] | None = None) -> Result:
+        sleep: Callable = time.sleep, progress: Callable[[str], None] | None = None,
+        no_session: bool = False) -> Result:
     """One pass over ``symbols``: bars first, since they date the tape. Stops when TCBS keeps refusing;
-    run it again to carry on. Raises ValueError while a session is trading."""
+    run it again to carry on. Raises ValueError while a session is trading, unless the caller knows
+    that today has none (``no_session``)."""
     now = rank.hanoi_now()
-    if rank.session_open(now.date().isoformat(), now):
+    if not no_session and rank.session_open(now.date().isoformat(), now):
         raise ValueError("the session is still trading: collect after 15:00, when the day's tape and bars are whole")
     say = progress or (lambda _msg: None)
     client = Client(rate, get, sleep)

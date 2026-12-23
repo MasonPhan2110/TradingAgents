@@ -301,13 +301,13 @@ describe("after the session", () => {
   });
 
   test.each<[string, Status["run"], string]>([
-    ["the run's report", run("evening", "done", "DAILY-VN30-evening_20261106_170423"), "#/control?report=DAILY-VN30-evening_20261106_170423"],
+    ["the run's report", run("evening", "done", "DAILY-VN30-evening_20261106_170423"), "#/reports?report=DAILY-VN30-evening_20261106_170423"],
     ["today's, under its ISO day", run("research", "done", "DAILY-VN30-evening_2026-11-06_17-04-23"),
-      "#/control?report=DAILY-VN30-evening_2026-11-06_17-04-23"],
-    ["yesterday's report is not it", run("evening", "done", "DAILY-VN30-evening_20261105_170423"), "#/control?filter=evening"],
-    ["today's morning report is not it", run("evening", "done", "DAILY-VN30-morning_20261106_080000"), "#/control?filter=evening"],
-    ["another command's report is not it", run("morning", "done", "a.md"), "#/control?filter=evening"],
-    ["no run", null, "#/control?filter=evening"],
+      "#/reports?report=DAILY-VN30-evening_2026-11-06_17-04-23"],
+    ["yesterday's report is not it", run("evening", "done", "DAILY-VN30-evening_20261105_170423"), "#/reports?filter=evening"],
+    ["today's morning report is not it", run("evening", "done", "DAILY-VN30-morning_20261106_080000"), "#/reports?filter=evening"],
+    ["another command's report is not it", run("morning", "done", "a.md"), "#/reports?filter=evening"],
+    ["no run", null, "#/reports?filter=evening"],
   ])("done: %s, read even when signed out", (_n, r, href) => {
     show(closed, { ...status, run: r, tcbs: signedOut });
     expect(screen.getByRole("link", { name: "Đọc báo cáo" })).toHaveAttribute("href", href);

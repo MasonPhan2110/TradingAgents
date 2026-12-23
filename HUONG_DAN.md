@@ -493,7 +493,7 @@ Khung này giống nhau ở mọi màn.
 |---|---|---|
 | Hôm nay | `#/` (biểu đồ một mã cũng tính là mục này) | Hôm nay |
 | Tài khoản | `#/account` | Tài khoản |
-| Báo cáo | `#/control?section=reports` | Báo cáo |
+| Báo cáo | `#/reports` | Báo cáo |
 | Backtest | `#/replay` | Backtest |
 | Tác vụ và hệ thống | `#/control` | Tác vụ |
 | Cài đặt | `#/settings` | Cài đặt |
@@ -532,15 +532,12 @@ Bấm vào một mã ở bất kỳ đâu thì mở màn **Chi tiết một mã*
 | Quét giá lỗi … lần liên tiếp | trong phiên, lỗi từ 3 lần liền | Xem tác vụ |
 | Số liệu đã cũ | trong phiên, quá 5 phút không quét được | Xem tác vụ |
 
-**Dải lệnh** nằm dưới băng báo, ở mọi màn trừ "Tác vụ và hệ thống" và "Báo cáo" (hai màn đó đã hiện lệnh và log).
+**Dải lệnh** nằm dưới băng báo, ở mọi màn trừ màn chạy.
 
-- Đang chạy: ví dụ "Đang phân tích HPG", "Đang chạy báo cáo sáng". Bấm để xem log. Tải lại trang thì dải vẫn còn.
-- Xong hoặc lỗi: ví dụ "Báo cáo sáng đã xong", "Phân tích HPG đã dừng vì lỗi". Xong thì bấm để mở báo cáo vừa tạo (nếu có).
-- "Xong" và "Lỗi" chỉ hiện ở tab đã thấy lệnh đang chạy. Bấm vào dải hoặc mở màn tác vụ thì nó mất.
+- Đang chạy: nói rõ đang tới đâu, ví dụ "Đang phân tích HPG, phòng Tranh luận" hoặc "Đang thu thập dữ liệu, HPG (3/30)". Bấm để mở màn chạy. Tải lại trang thì dải vẫn còn.
+- "Xong" và "Lỗi" chỉ hiện ở tab đã thấy lệnh đang chạy. Bấm vào dải hoặc mở màn chạy thì nó mất.
 
 **Nút giao diện**: bấm để xoay vòng **Tối → Sáng → Theo hệ thống → Tối**. Lần đầu là Tối; trình duyệt nhớ lựa chọn.
-
-**LLM, DocGraph, Collect** giờ nằm ở **cuối màn Tác vụ và hệ thống**: hạn TCBS, vòng quét (kèm lỗi quét nếu có), DocGraph, lần collect gần nhất, nhãn `LLM: <provider>` (rê chuột để xem model deep và quick; chưa đọc được thì `LLM: —`) và tên máy chủ.
 
 ### Màn Hôm nay (`#/`)
 
@@ -627,26 +624,46 @@ Nếu trang mới nhưng máy chủ còn là bản cũ (chưa khởi động l�
 
 Mọi số ở màn này lấy từ cùng một lần đọc tài khoản. Khi hôm nay chưa đọc được tài khoản, giá ở đây là của phiên trước (có ghi ngày), trong khi màn Hôm nay có thể đã có giá mới hơn. Màn tự cập nhật sau mỗi lần quét, không cần tải lại.
 
-### Tạm thời chưa có
+### Màn Tác vụ và hệ thống (`#/control`)
 
-Màn cũ có danh sách agent (đang chạy, bị chặn), dải "Đang diễn ra" và số mã nghiêng mua/bán theo phân tích hôm nay. Các phần này tạm chưa có, sẽ trở lại ở đợt sau (phần 4). Lệnh đang chạy vẫn có dải báo, báo cáo vẫn mở được ở mục Báo cáo.
+- **Tiêu đề** nói điều quan trọng nhất lúc này: mất kết nối, quét giá lỗi, TCBS hết hạn hoặc sắp hết hạn, đang chạy lệnh gì, hoặc hệ thống sẵn sàng.
+- **Chạy lệnh**: Phân tích một mã, Báo cáo sáng, Báo cáo chiều, Thu thập dữ liệu. Ba lệnh đầu gọi model AI nên hỏi xác nhận ngay trong trang. Mỗi lúc chỉ chạy một lệnh, đã chạy thì không hủy được. Nút bị khóa thì có ghi lý do.
+  - Phân tích một mã nhận mã Việt Nam 3 ký tự (`HPG` hoặc `HPG.VN`). Mã nước ngoài và hợp đồng tương lai thì chạy từ terminal (mục 4).
+  - Thu thập dữ liệu không chạy được từ 09:00 đến 15:00 ngày có phiên.
+- **Trạng thái tác vụ**: 7 tác vụ, mỗi tác vụ sẵn sàng, đang chạy, bị chặn, chờ hết phiên hoặc tắt.
+- **Hoạt động hôm nay**: lệnh đã chạy từ trang, báo cáo và lần thu thập trong ngày (kể cả chạy từ terminal), cảnh báo. Khởi động lại giao diện thì mất dòng "bắt đầu" và "lỗi" của lệnh đã chạy.
+- **Đăng nhập TCBS**: thời gian còn lại; bấm "Đăng nhập lại" rồi nhập Smart OTP. Chưa từng lưu API key thì trang hiện lệnh cần chạy trong terminal.
+- **Hệ thống**: KILL (chỉ xem), lần quét và lần thu thập gần nhất, nhà cung cấp AI, model, số lượt tranh luận.
+- **Phân tích AI hôm nay**: kết luận từng mã, và số mã nghiêng mua, trung lập, nghiêng bán, chưa rõ.
+
+### Màn chạy (`#/run`)
+
+Tự mở khi bạn chạy một lệnh từ trang. Rời màn thì lệnh vẫn chạy.
+
+- **Phân tích một mã**: hình 5 phòng với 12 agent (cửa sổ hẹp và điện thoại dùng danh sách phòng). Bấm một phòng để đọc từng agent viết gì; nội dung hiện ra khi agent viết xong một lượt. Xong thì tiêu đề là kết luận, ví dụ "HPG: kết luận Hold". Đây là ý kiến của AI, không phải lệnh. Không đọc được kết luận thì trang nói vậy, hãy mở báo cáo để xem.
+- **Báo cáo sáng, chiều**: sáu bước; bước lần này không cần, hoặc không đọc được tài khoản, thì ghi "Bỏ qua".
+- **Thu thập dữ liệu**: mã đang tải và số mã đã xong. Xong mà có mã chưa lưu được đủ (không có dữ liệu, hoặc lệch khối lượng) thì trang nêu tên các mã đó; chạy lại trong hôm nay để lấy bù. TCBS từ chối giữa chừng thì báo lỗi kèm tên mã; chạy lại để tải tiếp.
+- **Lỗi**: nói dừng ở agent hoặc bước nào, kèm nội dung lỗi và nút "Chạy lại từ đầu". Bốn agent phòng Phân tích chạy cùng lúc, nên khi phòng đó lỗi thì không biết chắc agent nào.
+- **Log chạy**: 8 dòng mới nhất; bấm "Xem cả log" để xem đủ (giữ 500 dòng cuối).
+
+Tắt giao diện khi lệnh đang chạy thì lệnh mất và không tự chạy lại. Lệnh chạy từ terminal không hiện ở màn này.
 
 ### Các màn khác
 
-- **Tác vụ và hệ thống** (`#/control`): chạy lệnh Morning / Evening / Collect / Research, streaming log, danh sách báo cáo (lọc theo loại). Mục **Báo cáo** trên menu mở cùng màn này, cuộn sẵn tới danh sách báo cáo. Nếu TCBS hết đăng nhập hoặc còn dưới 60 phút, nhập Smart OTP ngay trên trang (tài khoản và mật khẩu đã lưu từ CLI). Morning và evening gọi model (tốn tiền) nên cần xác nhận.
+- **Báo cáo** (`#/reports`): danh sách báo cáo (lọc theo loại) và nội dung báo cáo đang chọn.
 - **Backtest** (`#/replay`): phát lại dữ liệu 1 phút từ market.db qua hệ thống paper account. Đặt vốn, bấm Bắt đầu, xem đường equity so với mua-và-giữ VN30. Tốc độ ×1 đến ×100. Kết quả chỉ mang tính tham khảo.
 
 **Liên kết sâu**: thêm tham số sau dấu `?` để mở đúng chỗ thay vì đầu trang.
 
 | Liên kết | Kết quả |
 |---|---|
-| `#/control?report=…` | Mở sẵn báo cáo có tên đó |
-| `#/control?filter=all\|morning\|evening\|ranking\|research` | Chọn sẵn bộ lọc báo cáo |
-| `#/control?section=run\|login\|reports` | Cuộn tới và làm nổi khối nút lệnh, khối đăng nhập TCBS (chỉ khi đang hiện) hoặc danh sách báo cáo |
+| `#/reports?report=…` | Mở sẵn báo cáo có tên đó |
+| `#/reports?filter=all\|morning\|evening\|ranking\|research` | Chọn sẵn bộ lọc báo cáo |
+| `#/control?section=run\|login` | Cuộn tới và làm nổi khối nút lệnh hoặc khối đăng nhập TCBS |
 | `#/?section=holdings\|alerts\|market\|plan` | Cuộn tới và làm nổi danh sách mã, cảnh báo, thị trường hoặc kế hoạch |
 | `#/?symbol=…` | Cuộn tới và làm nổi dòng của mã (không phân biệt hoa thường); mã ở nhóm "Chỉ giữ" đang thu gọn thì nhóm tự mở |
 
-Các tham số kết hợp được bằng `&`, ví dụ `#/control?filter=ranking&section=reports`. Khi có cả `symbol` và `section` hợp lệ, chỉ dòng của mã được làm nổi. Phần được làm nổi nhận focus bàn phím; viền nổi mất sau 2 giây, và không có hiệu ứng chuyển động nếu hệ điều hành bật giảm chuyển động. Tham số sai hoặc không tồn tại sẽ bị bỏ qua, màn mở như bình thường. `section=alerts` mở sẵn danh sách cảnh báo.
+Các tham số kết hợp được bằng `&`, ví dụ `#/reports?filter=ranking&report=…`. Khi có cả `symbol` và `section` hợp lệ, chỉ dòng của mã được làm nổi. Phần được làm nổi nhận focus bàn phím; viền nổi mất sau 2 giây, và không có hiệu ứng chuyển động nếu hệ điều hành bật giảm chuyển động. Tham số sai hoặc không tồn tại sẽ bị bỏ qua, màn mở như bình thường. `section=alerts` mở sẵn danh sách cảnh báo.
 
 **Liên kết cũ** vẫn dùng được, trang tự chuyển sang địa chỉ mới (nút Back không quay lại địa chỉ cũ). Màn "Văn phòng AI" đã bỏ:
 
@@ -658,8 +675,11 @@ Các tham số kết hợp được bằng `&`, ví dụ `#/control?filter=ranki
 | `#/office?room=trading` | `#/?section=holdings` |
 | `#/office?room=risk` | `#/?section=alerts` |
 | `#/office?room=account` | `#/account` |
-| `#/office?room=analysts\|news\|debate` | `#/control?filter=research` |
-| `#/status`, `#/alerts`, `#/reports` | `#/control`, `#/`, `#/control?section=reports` |
+| `#/office?room=analysts\|news\|debate` | `#/reports?filter=research` |
+| `#/status`, `#/alerts` | `#/control`, `#/` |
+| `#/control?section=reports` | `#/reports` |
+| `#/control?report=…` | `#/reports?report=…` |
+| `#/control?filter=…` | `#/reports?filter=…` |
 
 ### Dữ liệu và vận hành
 
@@ -668,9 +688,10 @@ Trong phiên (09:00–15:00, thứ Hai đến thứ Sáu), giao diện tự ch�
 - **Biểu đồ mã**: xem mục "Màn Chi tiết một mã" ở trên. Trong phiên, nến hôm nay cập nhật mỗi 2 phút theo giá quét; ngoài phiên dùng nến 1 phút đã thu thập.
 - **Làm dừng**: Ctrl+C dừng server trong vài giây, kể cả khi trang đang mở.
 - **An toàn**: trang chỉ nghe trên 127.0.0.1 hoặc localhost, từ chối yêu cầu từ máy khác.
+- **An toàn khi chạy lệnh**: lệnh chỉ chạy khi bấm từ trang TradingAgents hoặc gọi bằng script; trang web khác đang mở trong trình duyệt gửi lệnh tới thì bị từ chối.
 - TCBS hết đăng nhập: trang giữ số cũ kèm giờ. Dòng đầu màn có liên kết đăng nhập lại; nếu chưa từng lưu API key thì chạy `tradingagents login tcbs`.
 - Quét lỗi hoặc số cũ trong phiên: xem băng báo ở mục "Khung trang".
-- Ngày lễ: sau 9:20 nếu chỉ số chưa có phiên hôm nay, giao diện dừng quét đến hôm sau.
+- Ngày lễ: sau 9:20 nếu chỉ số chưa có phiên hôm nay, giao diện dừng quét đến hôm sau. Mở giao diện sau 15:00 mà hôm nay chưa quét lần nào thì trang cũng tự kiểm tra chỉ số để biết có phiên hay không.
 - Lãi/lỗ chưa trừ lãi vay margin (API không trả dư nợ), dùng phí 0,15% mỗi chiều và thuế 0,1% (đổi phí trong `risk_limits.fee_pct`).
 
 ---

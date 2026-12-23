@@ -1,4 +1,4 @@
-import type { Account, AccountRow, Overview, Status, ChartData, Tile } from "./api";
+import type { Account, AccountRow, Overview, Status, ChartData, Tile, Task, Tasks } from "./api";
 
 /** A pick not held, with nothing due; a test names only what it is about. */
 export const tile = (more: Partial<Tile> = {}): Tile => ({
@@ -105,4 +105,16 @@ export const chartData: ChartData = {
   held: true,
   as_of: "2026-11-06",
   kind: "live",
+};
+
+const task = (id: Task["id"], more: Partial<Task> = {}): Task => ({ id, state: "ready", at: null, error: null, ...more });
+
+export const tasks: Tasks = {
+  tasks: [
+    task("scan", { state: "running", phase: "open", last_ok: "13:14", failures: 0 }),
+    task("morning"), task("evening"), task("collect", { at: "2026-11-06T08:05:00+07:00" }),
+    task("research", { symbol: null }), task("tcbs", { at: "2026-11-07T09:00:00+07:00" }), task("docgraph", { state: "off" }),
+  ],
+  activity: [], analyses: { rows: [], buy: 0, hold: 0, sell: 0, unknown: 0 }, rounds: { debate: 1, risk: 1 },
+  collect_allowed: false,
 };

@@ -5,8 +5,10 @@ price carries its time and whether it is a live match or a close."""
 from __future__ import annotations
 
 import contextlib
+import re
 import sqlite3
 from datetime import date, datetime
+from pathlib import Path
 
 from tradingagents import daily, executions, guard, paper, rank, scan
 from tradingagents.ui import pnl
@@ -15,7 +17,7 @@ from tradingagents.ui.scanloop import EVERY, RED_AFTER, LoopState
 HOST = "127.0.0.1 · trên máy này"
 NO_ACCOUNT = ("Chưa có dữ liệu tài khoản: chạy `tradingagents evening VN30 --portfolio tcbs`, "
               "hoặc mở giao diện trong phiên.")
-__all__ = ["EVERY", "account", "chart", "overview", "scan_status", "status"]
+__all__ = ["EVERY", "account", "chart", "collect_gate", "overview", "scan_status", "status", "tasks"]
 
 
 def _hm(t: datetime | None) -> str | None:
@@ -443,6 +445,181 @@ def status(config: dict, loop, now: datetime, basket: str = "VN30", runner=None)
             "llm": _llm(config), "host": HOST,
             "kill": guard.killed(config), "run": runner.status() if runner is not None else None,
             "scan": scan, "tcbs": _tcbs(now), "docgraph": _docgraph(config), "collect": _last_collect(config)}
+
+
+def collect_gate(loop, now: datetime, state: LoopState | None = None) -> tuple[bool, bool]:
+    """Whether a collection may start now, and whether it must be told there is no session:
+    a weekend or a holiday in market hours. ``state`` is the caller's snapshot of the loop's."""
+    day = now.date().isoformat()
+    if not rank.session_open(day, now):
+        return True, False
+    state = state or (loop.state if loop is not None else None)
+    closed = _phase(now, getattr(state, "no_session", None) == day) == "none"
+    return closed, closed
+
+
+_REPORT_TIME = re.compile(r"_(\d{4}-\d{2}-\d{2})_(\d{2})-(\d{2})-(\d{2})(?:\.md)?$")
+_LEANS = {"buy": "buy", "overweight": "buy", "hold": "hold", "underweight": "sell", "sell": "sell"}
+
+
+def _local(stamp: str) -> datetime:
+    """A time kept without an offset (the runner, the collection, a report's name) is this machine's."""
+    return datetime.fromisoformat(stamp).astimezone(rank.HANOI)
+
+
+def _symbol(ticker: str | None) -> str | None:
+    return ticker.split(".")[0] if ticker else None
+
+
+def _reports_of(config: dict, day: str) -> list[tuple[datetime, dict]]:
+    """The reports made on ``day``, oldest first, each with the time in its name."""
+    from tradingagents.ui import reports
+
+    found = []
+    for r in reports.list_reports(config):
+        m = _REPORT_TIME.search(r["name"])
+        at = _local(f"{m[1]}T{m[2]}:{m[3]}:{m[4]}") if m else None
+        if at and at.date().isoformat() == day:
+            found.append((at, r))
+    return sorted(found, key=lambda item: item[0])
+
+
+def _rating(config: dict, name: str) -> str | None:
+    """The final rating in an analysis's header; None when it cannot be read or is none of the ratings."""
+    from tradingagents.memory.docgraph import _REPORT_HEADER
+
+    try:
+        with (Path(config["final_reports_dir"]).expanduser() / name).open(encoding="utf-8") as f:
+            head = f.read(2000)
+    except (OSError, UnicodeError):
+        return None
+    rating = next((v for k, v in _REPORT_HEADER.findall(head) if k == "Rating"), "").strip().strip("*").strip()
+    return rating if rating.lower() in _LEANS else None
+
+
+def _analyses(config: dict, reports_today: list[tuple[datetime, dict]]) -> dict:
+    """Each listing's newest analysis of the day, and how many lean each way."""
+    newest = {r["ticker"]: (at, r["name"]) for at, r in reports_today if r["type"] == "research" and not r["is_dir"]}
+    rows = [{"symbol": _symbol(ticker), "at": _hm(at), "rating": _rating(config, name), "report": name}
+            for ticker, (at, name) in sorted(newest.items())]
+    leans = [_LEANS[r["rating"].lower()] if r["rating"] else "unknown" for r in rows]
+    return {"rows": rows, **{k: leans.count(k) for k in ("buy", "hold", "sell", "unknown")}}
+
+
+def _collected(config: dict, day: str) -> list[tuple[datetime, str]]:
+    """When each listing of the collections run on ``day`` was written, with the listing."""
+    from tradingagents import collect
+
+    path = collect.db_path(config)
+    if not path.is_file():
+        return []
+    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=0.5)
+    try:
+        # ``at`` is this machine's time: a day of margin, then told apart in Hanoi
+        rows = conn.execute("SELECT at, symbol FROM collect_runs WHERE status = 'ok' AND at >= date(?, '-1 day')",
+                            (day,)).fetchall()
+    except sqlite3.Error:
+        rows = []
+    finally:
+        conn.close()
+    return [(at, symbol) for at, symbol in ((_local(a), s) for a, s in rows) if at.date().isoformat() == day]
+
+
+def _activity(config: dict, history: list[dict], reports_today: list[tuple[datetime, dict]], scans: dict,
+              day: str, phase: str) -> list[dict]:
+    """What happened on ``day``, newest first. A run from the page shows once: not again as the report
+    it wrote or the collection it made."""
+    events: list[tuple[str, dict]] = []     # (HH:MM:SS to sort by, item)
+
+    def add(at: datetime, kind: str, **more) -> None:
+        if at.date().isoformat() == day:
+            events.append((at.strftime("%H:%M:%S"), {"at": _hm(at), "kind": kind, **more}))
+
+    windows = []
+    for run in history:
+        began, ended = _local(run["began"]), _local(run["ended"]) if run["ended"] else None
+        what = {"command": run["command"], "symbol": _symbol(run["ticker"])}
+        if run["command"] == "collect":
+            windows.append((began, ended))
+        if ended and run["status"] == "error":
+            add(ended, "run_error", **what, error=run["error"])
+        elif ended:
+            add(ended, "run_done", **what, rating=run["rating"], report=run["report"])
+        add(began, "run_start", **what)
+    own = {run["report"] for run in history}
+    for at, r in reports_today:
+        if r["name"] not in own:
+            add(at, "report", type=r["type"], symbol=_symbol(r["ticker"]), report=r["name"])
+    # one line for the collections run elsewhere, at the last of them
+    elsewhere = [(at, s) for at, s in _collected(config, day)
+                 if not any(began <= at and (ended is None or at <= ended) for began, ended in windows)]
+    if elsewhere:
+        add(max(at for at, _ in elsewhere), "collect", symbols=len({s for _, s in elsewhere}))
+    events += [(a["at"], {"at": a["at"], "kind": "alert", "alert": a})
+               for a in _marked(scans.get("alerts") or [], scans, phase)]
+    return [item for _, item in sorted(events, key=lambda e: e[0], reverse=True)]
+
+
+def tasks(config: dict, basket: str, loop, now: datetime, runner=None) -> dict:
+    """The tasks screen: the state of each of the seven tasks, the day's activity and its analyses."""
+    day = now.date().isoformat()
+    state = loop.state if loop is not None else None
+    scan = scan_status(loop, now, state)
+    phase = _phase(now, scan.get("no_session", False))
+    tcbs = _tcbs(now)
+    history = runner.history if runner is not None else []
+    allowed = collect_gate(loop, now, state)[0]
+    last_collect = _last_collect(config)
+
+    def task(task_id: str, state_: str, at: datetime | None = None, error: str | None = None, **more) -> dict:
+        return {"id": task_id, "state": state_, "at": at.isoformat(timespec="seconds") if at else None,
+                "error": error or None, **more}
+
+    def command(task_id: str) -> dict:
+        mine = [r for r in history if r["command"] == task_id]
+        last = mine[-1] if mine else {}
+        running = last.get("status") == "running"
+        if runner is None:
+            state_ = "off"
+        elif running:
+            state_ = "running"
+        elif task_id in ("morning", "evening") and not tcbs["signed_in"]:
+            state_ = "blocked"
+        else:
+            state_ = "waiting" if task_id == "collect" and not allowed else "ready"
+        at = _local(last["began"] if running else last["ended"]) if last else None
+        if task_id == "collect" and not running and last_collect:
+            at = _local(last_collect["at"])
+        error = last.get("error")
+        # a collection made since, from here or elsewhere, has overtaken the failed run
+        if task_id == "collect" and error and last_collect and _local(last_collect["at"]) > _local(last["ended"]):
+            error = None
+        more = {"symbol": _symbol(last.get("ticker"))} if task_id == "research" else {}
+        return task(task_id, state_, at, error, **more)
+
+    if not scan["running"]:
+        scan_state = "off"
+    elif (scan["red"] and scan["in_session"]) or not tcbs["signed_in"]:
+        scan_state = "blocked"
+    else:
+        scan_state = "running" if scan["in_session"] else "ready"
+    expires = datetime.fromisoformat(tcbs["expires_at"]) if tcbs["expires_at"] else None
+    docgraph = _docgraph(config)
+    scans = daily.read_day(config, basket, day).get("scans") or {}
+    reports_today = _reports_of(config, day)
+    return {
+        "tasks": [
+            task("scan", scan_state, state.last_ok if state else None, scan.get("error"), phase=phase,
+                 last_ok=scan.get("last_ok"), failures=scan.get("failures", 0)),
+            *(command(c) for c in ("morning", "evening", "collect", "research")),
+            task("tcbs", "ready" if tcbs["signed_in"] else "blocked", expires, expired=tcbs["expired"]),
+            task("docgraph", "ready" if docgraph["configured"] else "off"),
+        ],
+        "activity": _activity(config, history, reports_today, scans, day, phase),
+        "analyses": _analyses(config, reports_today),
+        "rounds": {"debate": config.get("max_debate_rounds", 1), "risk": config.get("max_risk_discuss_rounds", 1)},
+        "collect_allowed": allowed,
+    }
 
 
 def _candle(points: list, t: str) -> dict:

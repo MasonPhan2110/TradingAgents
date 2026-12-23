@@ -97,7 +97,8 @@ def _build_run_config(selections: dict, checkpoint: bool | None) -> dict:
     return config
 
 
-def run_analysis(checkpoint: bool | None = None, portfolio=None, flags=None):
+def run_analysis(checkpoint: bool | None = None, portfolio=None, flags=None, on_state=None):
+    """``on_state(state, config)``, when given, sees each state the graph streams."""
     flags = flags or {}
     # With no terminal nothing can answer a prompt: name every question still
     # open before any model is called, rather than stopping at the first one.
@@ -341,6 +342,8 @@ def run_analysis(checkpoint: bool | None = None, portfolio=None, flags=None):
                 update_display(layout, stats_handler=stats_handler, start_time=start_time)
 
                 trace.append(chunk)
+                if on_state is not None:
+                    on_state(chunk, config)
 
             # Streamed chunks are per-node deltas, not full state. Merge them
             # so every report field populated across the run is present.

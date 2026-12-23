@@ -180,3 +180,66 @@ def test_ui_unset_means_no_public_hosts(ui_cli):
     assert run_ui().exit_code == 0
     assert ui_cli["create"]["public_hosts"] == () and ui_cli["create"]["access"] is None
     assert ui_cli["run"]["host"] == "127.0.0.1"
+
+
+def test_ui_leaves_no_terminal_for_a_run_to_ask_at(ui_cli, monkeypatch, capsys):
+    import sys
+
+    import typer
+    import uvicorn
+
+    from cli.run import run_analysis
+
+    def serve(_app, **_kw):
+        assert not sys.stdin.isatty()
+        with pytest.raises(typer.Exit):
+            run_analysis(flags={"ticker": "HPG.VN"})
+        ui_cli["run"] = True
+
+    monkeypatch.setattr(sys, "stdin", sys.stdin)        # put back after the test
+    assert sys.stdin.isatty()
+    monkeypatch.setattr(uvicorn, "run", serve)
+    monkeypatch.setattr("cli.run.get_user_selections", lambda flags: pytest.fail("asked"))
+    cli.ui()
+    assert ui_cli["run"] is True and "No terminal" in capsys.readouterr().out
+
+
+RUN_REFUSED = "Yêu cầu chạy lệnh phải đến từ trang TradingAgents."
+RUN_PATHS = ("/api/run/research", "/api/run/morning")
+
+
+@pytest.fixture
+def run_app(tmp_path):
+    from types import SimpleNamespace
+
+    started = []
+    runner = SimpleNamespace(start=lambda command, *_a, **_kw: started.append(command) or {})
+    app = ui_app.create_app({"results_dir": str(tmp_path)}, "VN30", loop=None, dist=tmp_path, runner=runner,
+                            public_hosts=(PUB,), access=AccessVerifier(TEAM, AUD, lambda: [jwk(KEY, "k1")], lambda: NOW))
+    return TestClient(app, base_url="http://127.0.0.1"), started
+
+
+@pytest.mark.parametrize("path", RUN_PATHS)
+@pytest.mark.parametrize("headers", [
+    {"Origin": "http://evil.example"}, {"Origin": "null"}, {"Origin": "http://127.0.0.1:9999"},
+    {"Sec-Fetch-Site": "cross-site"}, {"Origin": "http://127.0.0.1:8700", "Sec-Fetch-Site": "cross-site"},
+    {"Host": PUB, "Cf-Access-Jwt-Assertion": token(KEY), "Origin": "https://evil.example"},
+])
+def test_a_command_from_another_site_is_refused(run_app, path, headers):
+    client, started = run_app
+    # a body that is not JSON: reading it would be a 500, not the refusal
+    r = client.post(path, content=b"{", headers={"Host": "127.0.0.1:8700", **headers})
+    assert r.status_code == 403 and r.json()["detail"] == RUN_REFUSED and started == []
+
+
+@pytest.mark.parametrize("path", RUN_PATHS)
+@pytest.mark.parametrize("headers", [
+    {}, {"Host": "127.0.0.1:8700"},
+    {"Host": "127.0.0.1:8700", "Origin": "http://127.0.0.1:8700", "Sec-Fetch-Site": "same-origin"},
+    {"Host": "localhost:8700", "Origin": "http://localhost:8700"},
+    {"Host": PUB, "Origin": f"https://{PUB}", "Cf-Access-Jwt-Assertion": token(KEY)},
+])
+def test_a_command_from_the_page_or_a_script_runs(run_app, path, headers):
+    client, started = run_app
+    assert client.post(path, json={"ticker": "HPG"}, headers=headers).status_code == 200
+    assert started == [path.rsplit("/", 1)[1]]

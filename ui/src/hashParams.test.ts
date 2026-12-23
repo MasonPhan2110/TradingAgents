@@ -19,7 +19,7 @@ afterEach(() => {
 });
 
 test("reads the params after the ? (AC-1)", () => {
-  const p = hashParams("#/control?report=abc&filter=morning");
+  const p = hashParams("#/reports?report=abc&filter=morning");
   expect(p.get("report")).toBe("abc");
   expect(p.get("filter")).toBe("morning");
 });
@@ -31,12 +31,12 @@ test.each(["#/control", "#/", ""])("%j has no params (AC-2)", (hash) => {
 });
 
 test("values are URL-decoded and + is a space (AC-3)", () => {
-  expect(hashParams("#/control?report=VN30%202026-11-30").get("report")).toBe("VN30 2026-11-30");
-  expect(hashParams("#/control?report=VN30+2026-11-30").get("report")).toBe("VN30 2026-11-30");
+  expect(hashParams("#/reports?report=VN30%202026-11-30").get("report")).toBe("VN30 2026-11-30");
+  expect(hashParams("#/reports?report=VN30+2026-11-30").get("report")).toBe("VN30 2026-11-30");
 });
 
 test("a repeated key gives the first value (AC-4)", () => {
-  expect(hashParams("#/control?filter=morning&filter=evening").get("filter")).toBe("morning");
+  expect(hashParams("#/reports?filter=morning&filter=evening").get("filter")).toBe("morning");
 });
 
 test.each(["#/?symbol=%E0%A4%A", "#/??", "#/?&&="])("%j does not throw (AC-5)", (hash) => {
@@ -49,7 +49,7 @@ test("without an argument it reads the current hash (AC-6)", () => {
 });
 
 test("the hook follows hashchange, even when only the query changes (AC-7)", () => {
-  window.location.hash = "#/control?filter=morning";
+  window.location.hash = "#/reports?filter=morning";
   let mounts = 0;
   const { result } = renderHook(() => {
     const [id] = useState(() => ++mounts);
@@ -58,7 +58,7 @@ test("the hook follows hashchange, even when only the query changes (AC-7)", () 
   expect(result.current.params.get("filter")).toBe("morning");
   expect(result.current.query).toBe("filter=morning");
   act(() => {
-    window.location.hash = "#/control?filter=evening";
+    window.location.hash = "#/reports?filter=evening";
     window.dispatchEvent(new HashChangeEvent("hashchange"));
   });
   expect(result.current.params.get("filter")).toBe("evening");

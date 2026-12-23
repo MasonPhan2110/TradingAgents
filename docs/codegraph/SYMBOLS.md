@@ -97,14 +97,14 @@ Every class (with its public methods) and top-level function: `L<line>` and its 
 - L1248 `def evening(basket, portfolio, holdings, deep, as_of, open_page, reports)` After the close (before TCBS's overnight processing): the basket screened on the day's closes, its breadth re…
 - L1326 `def research_ingest(inbox, url, reread, only)` Read the brokers' research reports (PDF, markdown or text), from the inbox or by link, into notes the ranking…
 - L1373 `def ui(basket, port, open_page)` The web UI on this machine: the overview, the real account's profit and loss, and the system's state, with a…
-- L1433 `def screen_backtest(basket, start, end, every, top, csv)` Score the basket at each grid date as that day could have, and measure what the top and bottom picks returned…
-- L1484 `def portfolio(ticker)` Show the TCBS account's stock holdings and cash (needs `login tcbs`); pass `--portfolio tcbs` to a run to hav…
-- L1566 `def tickers(basket, plain)` List the Vietnamese tickers in a TCBS basket with today's quote (needs `login tcbs`).
-- L1603 `def docgraph_sync(url, replace)` Index every saved analysis under results_dir into DocGraph, for later runs to recall.
-- L1628 `def _login_tcbs()` Exchange a TCInvest API key and a Smart OTP for the JWT the TCBS vendor sends.
-- L1652 `def _login_claude()` Sign in to Anthropic through the Anthropic CLI (`ant auth login`).
-- L1666 `def login(plan)` Sign in with your ChatGPT Plus or Pro plan (chatgpt), your Anthropic account (claude), or to the TCBS data AP…
-- L1688 `def logout(plan)` Sign out of your ChatGPT plan (revoke this machine's access and forget it), or forget the TCBS token.
+- L1435 `def screen_backtest(basket, start, end, every, top, csv)` Score the basket at each grid date as that day could have, and measure what the top and bottom picks returned…
+- L1486 `def portfolio(ticker)` Show the TCBS account's stock holdings and cash (needs `login tcbs`); pass `--portfolio tcbs` to a run to hav…
+- L1568 `def tickers(basket, plain)` List the Vietnamese tickers in a TCBS basket with today's quote (needs `login tcbs`).
+- L1605 `def docgraph_sync(url, replace)` Index every saved analysis under results_dir into DocGraph, for later runs to recall.
+- L1630 `def _login_tcbs()` Exchange a TCInvest API key and a Smart OTP for the JWT the TCBS vendor sends.
+- L1654 `def _login_claude()` Sign in to Anthropic through the Anthropic CLI (`ant auth login`).
+- L1668 `def login(plan)` Sign in with your ChatGPT Plus or Pro plan (chatgpt), your Anthropic account (claude), or to the TCBS data AP…
+- L1690 `def logout(plan)` Sign out of your ChatGPT plan (revoke this machine's access and forget it), or forget the TCBS token.
 
 ## cli/models.py
 
@@ -163,11 +163,11 @@ Every class (with its public methods) and top-level function: `L<line>` and its 
 - L37 `def _run_directory(config, ticker, trade_date)` Where this run writes, with the ticker validated as a path component.
 - L46 `def _announce_checkpoint_state(graph, ticker, trade_date)` Say whether this run resumed a saved one, where the user can see it.
 - L60 `def _build_run_config(selections, checkpoint)` Assemble the run config from interactive selections, honoring env precedence.
-- L100 `def run_analysis(checkpoint, portfolio, flags)`
-- L394 `def _yes(question)`
-- L398 `def _graphical_browser()` A browser that opens a page in its own window on this machine, or None.
-- L415 `def _open_page(page, ask)` Offer to open the saved page in a browser window (or open it, unless ``ask``), and say where it is if opening…
-- L429 `def _offer_reports(final_state, graph, ticker, save, show, html, pdf)` Save the report tree and show it; ``save``/``show``/``html``/``pdf`` answer the questions when given.
+- L100 `def run_analysis(checkpoint, portfolio, flags, on_state)` ``on_state(state, config)``, when given, sees each state the graph streams.
+- L397 `def _yes(question)`
+- L401 `def _graphical_browser()` A browser that opens a page in its own window on this machine, or None.
+- L418 `def _open_page(page, ask)` Offer to open the saved page in a browser window (or open it, unless ``ask``), and say where it is if opening…
+- L432 `def _offer_reports(final_state, graph, ticker, save, show, html, pdf)` Save the report tree and show it; ``save``/``show``/``html``/``pdf`` answer the questions when given.
 
 ## cli/selections.py
 
@@ -234,8 +234,8 @@ Every class (with its public methods) and top-level function: `L<line>` and its 
 - L177 `def collect_ticks(conn, client, symbol, day, bar_volume)` Keep the listing's tape as ``day``'s when its volume agrees with that day's bars.
 - L203 `def daily_bars(db_path_or_conn, symbols)` Aggregate 1-minute bars into daily OHLCV candles, sorted by (symbol, day).
 - L262 `class Result`
-- L274 `def run(config, symbols, backfill, rate, get, sleep, progress)` One pass over ``symbols``: bars first, since they date the tape.
-- L308 `def status(config, days)` Per recent day: listings with minute bars, bars, listings with a tape, trades, and tapes refused.
+- L274 `def run(config, symbols, backfill, rate, get, sleep, progress, no_session)` One pass over ``symbols``: bars first, since they date the tape.
+- L310 `def status(config, days)` Per recent day: listings with minute bars, bars, listings with a tape, trades, and tapes refused.
 
 ## tradingagents/daily.py
 
@@ -618,22 +618,23 @@ Every class (with its public methods) and top-level function: `L<line>` and its 
 - L122 `class Setting`
 - L215 `def mask(value)` Masked form of a value: never more than its last 4 characters.
 - L227 `def redact(text)` Replace every current secret value found in os.environ by its masked form.
-- L259 `class StoreError(Exception)` The store file exists but cannot be read or decrypted.
-- L263 `def _write_atomic(path, data)` Write ``path`` whole at mode 0600 through a temp file beside it.
-- L281 `def _keyring()` The usable ``keyring`` module, or None (not installed, or a fail/null backend).
-- L296 `def _load_key()`
-- L324 `def _read_store()` Stored values; empty when there is no file; StoreError when it is unreadable.
-- L347 `def _write_store(values)`
-- L354 `def stored_names()` Names held in the store, never their values.
-- L359 `def _check_origin(name, origin)`
-- L364 `def _audit(name, action, origin)` Append one value-free line to the audit log (0600).
-- L378 `def set_value(name, value, origin)` Validate and store one setting, and expose it in this process.
-- L408 `def unset(name, origin)` Remove one setting from the store (and from os.environ when it came from the store).
-- L436 `def unreadable_message()` The user-facing text for a store that cannot be read.
-- L444 `def _read_store_or_raise()`
-- L451 `def load_into_environ()` Put stored values into os.environ where it has none.
-- L477 `def _dotenv_names()`
-- L488 `def source(name)` Where the current value of a setting comes from: env, dotenv, store or none.
+- L252 `def redact_ids(text)` ``redact`` for logs and error text on a screen: custody codes, account numbers and long digit runs become ``*…
+- L268 `class StoreError(Exception)` The store file exists but cannot be read or decrypted.
+- L272 `def _write_atomic(path, data)` Write ``path`` whole at mode 0600 through a temp file beside it.
+- L290 `def _keyring()` The usable ``keyring`` module, or None (not installed, or a fail/null backend).
+- L305 `def _load_key()`
+- L333 `def _read_store()` Stored values; empty when there is no file; StoreError when it is unreadable.
+- L356 `def _write_store(values)`
+- L363 `def stored_names()` Names held in the store, never their values.
+- L368 `def _check_origin(name, origin)`
+- L373 `def _audit(name, action, origin)` Append one value-free line to the audit log (0600).
+- L387 `def set_value(name, value, origin)` Validate and store one setting, and expose it in this process.
+- L417 `def unset(name, origin)` Remove one setting from the store (and from os.environ when it came from the store).
+- L445 `def unreadable_message()` The user-facing text for a store that cannot be read.
+- L453 `def _read_store_or_raise()`
+- L460 `def load_into_environ()` Put stored values into os.environ where it has none.
+- L486 `def _dotenv_names()`
+- L497 `def source(name)` Where the current value of a setting comes from: env, dotenv, store or none.
 
 ## tradingagents/telegram_bot.py
 
@@ -1386,15 +1387,17 @@ Every class (with its public methods) and top-level function: `L<line>` and its 
 
 ## tradingagents/ui/app.py
 
-- L37 `def parse_moves(params)` ``all=<pct>``, ``pct.<CODE>=<pct>``, ``price.<CODE>=<VND>`` as ``views.account``'s moves; anything else, or a…
-- L63 `def sse_stream(version, build, disconnected, sleep, poll_s, keepalive_s)` The overview each time ``version`` gives another value, and a comment now and then so that nothing between th…
-- L95 `def _sse_with_replay(version, build, disconnected, poll_s, keepalive_s)`
-- L132 `class _AccessGate` Pure ASGI middleware: a request on a public host name needs a valid Cloudflare Access JWT.
-- L171 `def _setting_view(name)` One setting as the API shows it: a secret only masked, a blank value as not set.
-- L187 `def _request_host(raw)`
-- L196 `def settings_write_guard(request)` Refuse a settings write unless it is local, carries the guard header and a matching Origin (403).
-- L211 `def settings_write_result(name)` The body of a successful settings write.
-- L218 `def create_app(config, basket, loop, now, dist, allowed_hosts, replay, runner, public_hosts, access, settings_remote_writes)`
+- L39 `def parse_moves(params)` ``all=<pct>``, ``pct.<CODE>=<pct>``, ``price.<CODE>=<VND>`` as ``views.account``'s moves; anything else, or a…
+- L65 `def sse_stream(version, build, disconnected, sleep, poll_s, keepalive_s)` The overview each time ``version`` gives another value, and a comment now and then so that nothing between th…
+- L97 `def _sse_with_replay(version, build, disconnected, poll_s, keepalive_s)`
+- L134 `class _AccessGate` Pure ASGI middleware: a request on a public host name needs a valid Cloudflare Access JWT.
+- L173 `def _setting_view(name)` One setting as the API shows it: a secret only masked, a blank value as not set.
+- L189 `def _request_host(raw)`
+- L198 `def _foreign_origin(headers)` An Origin that is not the host the request was sent to; the scheme may differ behind a proxy.
+- L204 `def run_guard(request)` Refuse a command another site had the browser send (403); a script sends neither header.
+- L210 `def settings_write_guard(request)` Refuse a settings write unless it is local, carries the guard header and a matching Origin (403).
+- L224 `def settings_write_result(name)` The body of a successful settings write.
+- L231 `def create_app(config, basket, loop, now, dist, allowed_hosts, replay, runner, public_hosts, access, settings_remote_writes)`
 
 ## tradingagents/ui/cf_access.py
 
@@ -1413,6 +1416,25 @@ Every class (with its public methods) and top-level function: `L<line>` and its 
 - L62 `def day_change(h, fills)` Today's change: the shares held since yesterday from the reference, those bought today from their price, and…
 - L76 `def table(holdings, cash, fills, fee_pct, tax_pct)` Each holding's row and the account's totals; ``complete`` is False when a holding has no price or no cost, an…
 - L109 `def whatif(holdings, cash, fills, fee_pct, tax_pct, all_pct, pct, price)` ``table`` after moving prices: each listing takes one move from its price now, its own ``price`` if given, el…
+
+## tradingagents/ui/progress.py
+
+- L26 `def _stamp(now)`
+- L30 `class AgentProgress` The twelve agents of one analysis, read from the graph's states in the order it runs them.
+  - L45 `.feed(state, config)`
+  - L127 `.finish()`
+  - L130 `.fail()`
+  - L151 `.view(texts)`
+- L182 `class StepProgress` The six steps of the morning or evening routine.
+  - L207 `.say(msg)`
+  - L216 `.finish()`
+  - L221 `.fail()`
+  - L229 `.view(texts)`
+- L233 `class CollectProgress` The listing being collected, from collect.run's "HPG (3/30)" messages.
+  - L241 `.say(msg)`
+  - L252 `.finish(result)`
+  - L264 `.fail()`
+  - L267 `.view(texts)`
 
 ## tradingagents/ui/replay.py
 
@@ -1447,61 +1469,73 @@ Every class (with its public methods) and top-level function: `L<line>` and its 
 
 ## tradingagents/ui/runner.py
 
-- L25 `class _LogWriter(io.TextIOBase)` A writable stream that appends each line to a deque.
-  - L32 `.write(s)`
-  - L41 `.flush()`
-  - L44 `.close()`
-- L51 `class _DequeHandler(logging.Handler)` Logging handler that appends formatted records to a deque.
-  - L58 `.emit(record)`
-- L63 `class CommandRunner`
-  - L77 `.start(command, config, basket, ticker)`
-  - L97 `.status()`
-  - L109 `.log(since)`
+- L27 `class _LogWriter(io.TextIOBase)` A writable stream that hands each line to ``append``.
+  - L34 `.write(s)`
+  - L43 `.flush()`
+  - L46 `.drain()` Hand over a last line that never got its newline.
+  - L52 `.close()`
+- L57 `class _DequeHandler(logging.Handler)` Logging handler that hands formatted records to ``append``.
+  - L64 `.emit(record)`
+- L69 `class CommandRunner`
+  - L103 `.start(command, config, basket, ticker, no_session)`
+  - L135 `.status(texts)`
+  - L158 `.history`
+  - L162 `.log(since)` The lines from the ``since``-th of this run on, as far as the buffer still holds them.
 
 ## tradingagents/ui/scanloop.py
 
-- L31 `class LoopState` Replaced whole after each scan, never changed in place: read ``loop.state`` once and use that object, so a re…
-- L49 `def _redact(text)` Error text goes to the screens: custody codes, account numbers and long digit runs become ``***``.
-- L54 `def _no_session(result, day)` No session today: every index's latest bar is older than today and no listing has traded.
+- L33 `class LoopState` Replaced whole after each scan, never changed in place: read ``loop.state`` once and use that object, so a re…
+- L48 `def _no_session(result, day)` No session today: every index's latest bar is older than today and no listing has traded.
+- L55 `def _latest_index_dates(day)` The day of each index's latest daily bar.
 - L61 `class ScanLoop`
-  - L81 `.in_session(now, st)` ``st`` is a snapshot the caller already read; default the current state.
-  - L87 `.due(now)`
-  - L91 `.stale(now, st)`
-  - L95 `.red()`
-  - L98 `.tick()` Scan if one is due; True when it did.
-  - L106 `.scan_once(now)`
-  - L131 `.start()`
-  - L138 `.stop()`
+  - L85 `.in_session(now, st)` ``st`` is a snapshot the caller already read; default the current state.
+  - L91 `.due(now)`
+  - L95 `.stale(now, st)`
+  - L100 `.red()`
+  - L103 `.tick()` Scan if one is due; True when it did.
+  - L111 `.scan_once(now)`
+  - L136 `.check_holiday()` Once a day, after the close of a weekday nothing recorded: with every index's latest bar older than today, th…
+  - L173 `.start()`
+  - L181 `.stop()`
 
 ## tradingagents/ui/views.py
 
-- L21 `def _hm(t)`
-- L25 `def _recent(config, basket, day, keep)` The recorded days up to ``day``, oldest first: all of them, as the scan reads its stops, or the last ``keep``.
-- L31 `def _evenings(days, day)`
-- L35 `def _latest(days, part, day)`
-- L39 `def _ranking(config, basket)` The latest ranking, with its file name and whether it is the only one of its date.
-- L48 `def _same_ranking(record, ranking)` Whether a journal record was made from ``ranking``.
-- L56 `def _plan_record(evenings, ranking)` The plan as the latest evening of this ranking recorded it; empty when none did.
-- L61 `def _zones(ranking, prices)` Each pick's entry zone; with the listing's price known, only levels within half to double of it.
-- L74 `def scan_status(loop, now, state)` The scan loop's health for the banner, from one snapshot of its state.
-- L86 `def account(config, basket, loop, now, moves, *, state, days, ranking)` The real account's rows and totals (``pnl.table``), or after ``moves`` (``pnl.whatif``): in the session from…
-- L146 `def _indices(scans, evenings, day, kind)` The indices: today's scan, labelled ``kind``, until the close is written, else the evening's closes against t…
-- L163 `def _plan(ranking, evenings)`
-- L173 `def _bars(config, symbols, day)` Each listing's minute closes of the latest collected day up to ``day``, as ``[HH:MM, close]``, and that day.
-- L199 `def _targets(days, day, ranking)` Each pick's share of the capital today, in percent, and the tranches met: today's scan's, else the latest eve…
-- L216 `def _waiting_for(pick, stance, met)` Why a buy waits: the tranche that has not come, with its conditions, else the cash.
-- L230 `def _tiles(config, days, acc, ranking, day, phase)` A tile per holding and pick: its price line and levels, and what is due for it.
-- L307 `def _tcbs(now)`
-- L319 `def _marked(alerts, scans, phase)` Each alert with whether it still holds: in the session, and raised by the latest scan.
-- L327 `def overview(config, basket, loop, now)` The home screen: indices, plan, alerts, the account and a tile per listing, each with its time and kind.
-- L362 `def _last_collect(config)`
-- L378 `def _docgraph(config)`
-- L382 `def _phase(now, no_session)` Where the day is: ``none`` (no session), ``before``, ``open`` or ``after``.
-- L392 `def signature(config, basket, loop, now)` What an open screen depends on, cheap enough to look at every second: it changes with a scan, the day, its ph…
-- L404 `def _written(record)` When a record was written, in Hanoi; one without an offset is this machine's local time.
-- L410 `def _is_close(day, record, today, phase)` Whether an evening record holds ``day``'s final close: a run before 15:00 or on a weekend does not.
-- L418 `def _price_stamp(days, day, phase)` Which prices the screens hold and from when; ``at`` is a day for a close, else a scan's time.
-- L431 `def _llm(config)`
-- L436 `def status(config, loop, now, basket, runner)` What the shell and the status page read: the day, its phase and prices, the kill switch, the run, the scan lo…
-- L448 `def _candle(points, t)` One candle from ``[time, price]`` points (no volume is known for them).
-- L454 `def chart(config, basket, symbol, loop, now, tf, days)` Everything the chart of one listing draws: daily candles from ``market.db``, today's line (scan points, else…
+- L23 `def _hm(t)`
+- L27 `def _recent(config, basket, day, keep)` The recorded days up to ``day``, oldest first: all of them, as the scan reads its stops, or the last ``keep``.
+- L33 `def _evenings(days, day)`
+- L37 `def _latest(days, part, day)`
+- L41 `def _ranking(config, basket)` The latest ranking, with its file name and whether it is the only one of its date.
+- L50 `def _same_ranking(record, ranking)` Whether a journal record was made from ``ranking``.
+- L58 `def _plan_record(evenings, ranking)` The plan as the latest evening of this ranking recorded it; empty when none did.
+- L63 `def _zones(ranking, prices)` Each pick's entry zone; with the listing's price known, only levels within half to double of it.
+- L76 `def scan_status(loop, now, state)` The scan loop's health for the banner, from one snapshot of its state.
+- L88 `def account(config, basket, loop, now, moves, *, state, days, ranking)` The real account's rows and totals (``pnl.table``), or after ``moves`` (``pnl.whatif``): in the session from…
+- L148 `def _indices(scans, evenings, day, kind)` The indices: today's scan, labelled ``kind``, until the close is written, else the evening's closes against t…
+- L165 `def _plan(ranking, evenings)`
+- L175 `def _bars(config, symbols, day)` Each listing's minute closes of the latest collected day up to ``day``, as ``[HH:MM, close]``, and that day.
+- L201 `def _targets(days, day, ranking)` Each pick's share of the capital today, in percent, and the tranches met: today's scan's, else the latest eve…
+- L218 `def _waiting_for(pick, stance, met)` Why a buy waits: the tranche that has not come, with its conditions, else the cash.
+- L232 `def _tiles(config, days, acc, ranking, day, phase)` A tile per holding and pick: its price line and levels, and what is due for it.
+- L309 `def _tcbs(now)`
+- L321 `def _marked(alerts, scans, phase)` Each alert with whether it still holds: in the session, and raised by the latest scan.
+- L329 `def overview(config, basket, loop, now)` The home screen: indices, plan, alerts, the account and a tile per listing, each with its time and kind.
+- L364 `def _last_collect(config)`
+- L380 `def _docgraph(config)`
+- L384 `def _phase(now, no_session)` Where the day is: ``none`` (no session), ``before``, ``open`` or ``after``.
+- L394 `def signature(config, basket, loop, now)` What an open screen depends on, cheap enough to look at every second: it changes with a scan, the day, its ph…
+- L406 `def _written(record)` When a record was written, in Hanoi; one without an offset is this machine's local time.
+- L412 `def _is_close(day, record, today, phase)` Whether an evening record holds ``day``'s final close: a run before 15:00 or on a weekend does not.
+- L420 `def _price_stamp(days, day, phase)` Which prices the screens hold and from when; ``at`` is a day for a close, else a scan's time.
+- L433 `def _llm(config)`
+- L438 `def status(config, loop, now, basket, runner)` What the shell and the status page read: the day, its phase and prices, the kill switch, the run, the scan lo…
+- L450 `def collect_gate(loop, now, state)` Whether a collection may start now, and whether it must be told there is no session: a weekend or a holiday i…
+- L465 `def _local(stamp)` A time kept without an offset (the runner, the collection, a report's name) is this machine's.
+- L470 `def _symbol(ticker)`
+- L474 `def _reports_of(config, day)` The reports made on ``day``, oldest first, each with the time in its name.
+- L487 `def _rating(config, name)` The final rating in an analysis's header; None when it cannot be read or is none of the ratings.
+- L500 `def _analyses(config, reports_today)` Each listing's newest analysis of the day, and how many lean each way.
+- L509 `def _collected(config, day)` When each listing of the collections run on ``day`` was written, with the listing.
+- L528 `def _activity(config, history, reports_today, scans, day, phase)` What happened on ``day``, newest first.
+- L563 `def tasks(config, basket, loop, now, runner)` The tasks screen: the state of each of the seven tasks, the day's activity and its analyses.
+- L625 `def _candle(points, t)` One candle from ``[time, price]`` points (no volume is known for them).
+- L631 `def chart(config, basket, symbol, loop, now, tf, days)` Everything the chart of one listing draws: daily candles from ``market.db``, today's line (scan points, else…

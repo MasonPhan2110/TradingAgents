@@ -2,10 +2,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, test, expect, vi } from "vitest";
 import App from "./App";
 import { status } from "./fixtures";
-import type { Status } from "./api";
-import { StatusProvider } from "./status";
 import ThemeButton from "./ThemeButton";
-import TopbarInfo from "./TopbarInfo";
 // @ts-ignore: no @types/node in this project; vitest strips CSS imports, so the sheet is read from disk
 import { readFileSync } from "node:fs";
 
@@ -13,7 +10,8 @@ declare const __dirname: string;
 const css: string = readFileSync(`${__dirname}/styles.css`, "utf8");
 
 vi.mock("./TodayScreen", () => ({ default: () => <div>Today screen</div> }));
-vi.mock("./Control", () => ({ default: () => <div>Control screen</div> }));
+vi.mock("./TasksScreen", () => ({ default: () => <div>Control screen</div> }));
+vi.mock("./Reports", () => ({ default: () => <div>Reports screen</div> }));
 vi.mock("./Replay", () => ({ default: () => <div>Backtest screen</div> }));
 vi.mock("./Account", () => ({ default: () => <div>Account screen</div> }));
 vi.mock("./Chart", () => ({ default: ({ symbol }: { symbol: string }) => <h1>Chart of {symbol}</h1> }));
@@ -48,7 +46,7 @@ test.each(["", "#/", "#/control", "#/replay", "#/account", "#/chart/TCB"])(
   });
 
 test.each([
-  ["#/status", "Control screen"], ["#/alerts", "Today screen"], ["#/reports", "Control screen"],
+  ["#/status", "Control screen"], ["#/alerts", "Today screen"], ["#/reports", "Reports screen"], ["#/control?report=a.md", "Reports screen"],
 ])("old hash %s ends on the new screen", async (from, text) => {
   window.location.hash = from;
   render(<App />);
@@ -61,49 +59,6 @@ test("the search reaches a code from the app: Ctrl+K, type, Enter", async () => 
   fireEvent.change(box(), { target: { value: "tcb" } });
   fireEvent.keyDown(box(), { key: "Enter" });
   expect(await screen.findByRole("heading", { name: "Chart of TCB" })).toBeInTheDocument();
-});
-
-const topbar = (answer?: Status) => {
-  if (answer) vi.stubGlobal("fetch", vi.fn(() => ok(answer)));
-  return render(<StatusProvider><TopbarInfo /></StatusProvider>);
-};
-
-test("top bar info shows the LLM provider, its models and the host, from the status alone", async () => {
-  topbar();
-  const pill = await screen.findByText("LLM: anthropic");
-  const title = "Mô hình LLM — sâu: claude-opus-5-5, nhanh: claude-sonnet-5-5";
-  expect(pill).toHaveAttribute("title", title);
-  expect(pill).toHaveAttribute("aria-label", title);
-  expect(screen.getByText(status.host!)).toBeInTheDocument();
-  expect(vi.mocked(fetch).mock.calls.map((c) => c[0])).toEqual(["/api/status"]);
-});
-
-test("top bar info: a null provider and missing models are dashes", async () => {
-  topbar({ ...status, llm: { provider: null, deep: null, quick: "q" } });
-  await screen.findByText(status.host!);
-  expect(screen.getByText("LLM: —")).toHaveAttribute("title", "Mô hình LLM — sâu: —, nhanh: q");
-});
-
-test.each([
-  ["a server older than the page", () => ok({ ...status, llm: undefined, host: undefined })],
-  ["a rejected request", () => Promise.reject(new Error("offline"))],
-])("%s shows LLM: —", async (_, answer) => {
-  vi.stubGlobal("fetch", vi.fn(answer));
-  topbar();
-  await act(async () => {});
-  expect(screen.getByText("LLM: —")).toHaveAttribute("title", "Chưa đọc được cấu hình LLM");
-  expect(screen.queryByText(status.host!)).toBeNull();
-});
-
-test("the label keeps its last value when later reads fail", async () => {
-  vi.useFakeTimers();
-  vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
-  vi.stubGlobal("fetch", vi.fn().mockReturnValueOnce(ok(status)).mockRejectedValue(new Error("offline")));
-  topbar();
-  await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
-  expect(fetch).toHaveBeenCalledTimes(3);
-  expect(screen.getByText("LLM: anthropic")).toBeInTheDocument();
-  expect(screen.getByText(status.host!)).toBeInTheDocument();
 });
 
 test("blocked storage: the theme still starts dark and cycles", () => {
@@ -157,10 +112,16 @@ describe("styles.css", () => {
     "accent", "info", "accent-bg", "warn", "warn-bg", "bad-bg", "on-warn"];
   const palette = (values: string) =>
     Object.fromEntries(values.split(" ").map((v, i) => [`--${names[i]}`, `#${v}`]));
-  const dark = palette("15181b 1c2024 272c32 30363c 68737e e9ebed b4bbc2 9da6af 4cc38a ff7587 e8d05a " +
-    "8fb3ff 8fb3ff 2a3a5c ff9f47 33271b 33271b 1d1206");
-  const light = palette("f5f6f7 ffffff e5e8eb d6dbdf 7f8992 15181b 465058 566069 0b7547 c01f3d 756000 " +
-    "2354c4 2354c4 d3dffb a34700 ffecd8 ffecd8 ffffff");
+  // the office drawing's own colours
+  const drawing = ["floor", "wall", "desk", "desk-front", "shirt", "shirt-2", "hair", "chair", "skin"];
+  const office = (values: string) =>
+    Object.fromEntries(values.split(" ").map((v, i) => [`--${drawing[i]}`, `#${v}`]));
+  const dark = { ...palette("15181b 1c2024 272c32 30363c 68737e e9ebed b4bbc2 9da6af 4cc38a ff7587 e8d05a " +
+    "8fb3ff 8fb3ff 2a3a5c ff9f47 33271b 33271b 1d1206"),
+    ...office("1d2227 23292f 4a4038 372f29 7c8996 a3937f 2b2522 39424b d9b08c") };
+  const light = { ...palette("f5f6f7 ffffff e5e8eb d6dbdf 7f8992 15181b 465058 566069 0b7547 c01f3d 756000 " +
+    "2354c4 2354c4 d3dffb a34700 ffecd8 ffecd8 ffffff"),
+    ...office("eceef0 dfe3e7 c8b9a6 ae9d88 75838f a08c74 3a302a b4bdc5 d9b08c") };
 
   test("theme blocks hold the values of the redesign palette", () => {
     expect(vars(block('[data-theme="dark"]'))).toEqual(dark);

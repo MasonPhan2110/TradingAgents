@@ -6,7 +6,8 @@ import { status } from "./fixtures";
 import { NAV, redirectOf } from "./nav";
 
 vi.mock("./TodayScreen", () => ({ default: () => <div>Today screen</div> }));
-vi.mock("./Control", () => ({ default: () => <div>Control screen</div> }));
+vi.mock("./TasksScreen", () => ({ default: () => <div>Control screen</div> }));
+vi.mock("./Reports", () => ({ default: () => <div>Reports screen</div> }));
 vi.mock("./Replay", () => ({ default: () => <div>Backtest screen</div> }));
 vi.mock("./Account", () => ({ default: () => <div>Account screen</div> }));
 const mounted = vi.fn();
@@ -35,7 +36,7 @@ const go = (hash: string) => act(() => {
 test("menu: the items in order, with a short label for the phone menu", () => {
   expect(NAV.map((i) => [i.href, i.label, i.short])).toEqual([
     ["#/", "Hôm nay", "Hôm nay"], ["#/account", "Tài khoản", "Tài khoản"],
-    ["#/control?section=reports", "Báo cáo", "Báo cáo"], ["#/replay", "Backtest", "Backtest"],
+    ["#/reports", "Báo cáo", "Báo cáo"], ["#/replay", "Backtest", "Backtest"],
     ["#/control", "Tác vụ và hệ thống", "Tác vụ"], ["#/settings", "Cài đặt", "Cài đặt"]]);
   render(<App />);
   const links = within(nav()).getAllByRole("link");
@@ -53,8 +54,8 @@ test.each([
   ["#/replay", "Backtest screen", "Backtest"],
   ["#/control", "Control screen", "Tác vụ và hệ thống"], ["#/control?section=run", "Control screen", "Tác vụ và hệ thống"],
   ["#/control?section=login", "Control screen", "Tác vụ và hệ thống"],
-  ["#/control?section=reports", "Control screen", "Báo cáo"], ["#/control?report=a.md", "Control screen", "Báo cáo"],
-  ["#/control?report=%E0", "Control screen", "Báo cáo"], ["#/control?filter=research", "Control screen", "Báo cáo"],
+  ["#/reports", "Reports screen", "Báo cáo"], ["#/reports?report=a.md", "Reports screen", "Báo cáo"],
+  ["#/reports?report=%E0", "Reports screen", "Báo cáo"], ["#/reports?filter=research", "Reports screen", "Báo cáo"],
   ["#/settings", "Settings screen", "Cài đặt"], ["#/settings?x=1", "Settings screen", "Cài đặt"],
   ["#/settingsx", "Today screen", "Hôm nay"], ["#/settings/x", "Today screen", "Hôm nay"],
 ])("hash %j shows %s and marks only %s", (hash, text, label) => {
@@ -73,11 +74,14 @@ test("the current item follows the hash", () => {
 });
 
 const REDIRECTED: [string, string][] = [
-  ["#/status", "#/control"], ["#/alerts", "#/"], ["#/reports", "#/control?section=reports"],
+  ["#/status", "#/control"], ["#/alerts", "#/"], ["#/control?section=reports", "#/reports"], ["#/control?report=a.md", "#/reports?report=a.md"],
+  ["#/control?filter=morning", "#/reports?filter=morning"],
+  ["#/control?section=reports&filter=ranking", "#/reports?filter=ranking"],
+  ["#/control?report=VN30%20%26%2F%3F%23+a.md&section=run", "#/reports?report=VN30%20%26%2F%3F%23+a.md"],
   ["#/office", "#/"], ["#/office?room=market", "#/?section=market"], ["#/office?room=strategy", "#/?section=plan"],
   ["#/office?room=trading", "#/?section=holdings"], ["#/office?room=risk", "#/?section=alerts"],
-  ["#/office?room=account", "#/account"], ["#/office?room=analysts", "#/control?filter=research"],
-  ["#/office?room=news", "#/control?filter=research"], ["#/office?room=debate", "#/control?filter=research"],
+  ["#/office?room=account", "#/account"], ["#/office?room=analysts", "#/reports?filter=research"],
+  ["#/office?room=news", "#/reports?filter=research"], ["#/office?room=debate", "#/reports?filter=research"],
   ["#/office?room=x", "#/"], ["#/office?room=constructor", "#/"], ["#/office?room=%E0%A4%A", "#/"],
   ["#/office?room=risk&room=market", "#/?section=alerts"],
 ];
@@ -90,7 +94,7 @@ test.each(REDIRECTED)("old address %s redirects to %s, and Back does not return 
   expect(window.history.length).toBe(length);
 });
 
-test.each(["", "#/", "#/control", "#/chart/TCB", "#/officex", "#/?room=market"])("%j is not redirected", (hash) => {
+test.each(["", "#/", "#/control", "#/control?section=login", "#/reports", "#/chart/TCB", "#/officex", "#/?room=market"])("%j is not redirected", (hash) => {
   expect(redirectOf(hash)).toBeNull();
 });
 

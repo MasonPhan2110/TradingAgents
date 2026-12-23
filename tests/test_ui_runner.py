@@ -474,6 +474,20 @@ def test_a_report_folder_under_the_home_is_found(tmp_path, monkeypatch):
     assert CommandRunner()._find_report({"final_reports_dir": "~/final"}, 0) == "HPG.VN_2026-11-12_10-00-00.md"
 
 
+def test_a_report_saved_as_the_run_starts_is_found(tmp_path):
+    import os
+
+    from tradingagents.ui.runner import CommandRunner
+
+    report = tmp_path / "VN30_2026-11-12.md"
+    report.write_text("# report")
+    config = {"final_reports_dir": str(tmp_path)}
+    os.utime(report, (999.995, 999.995))        # Linux stamps files from a clock some ms behind time.time()
+    assert CommandRunner()._find_report(config, 1000.0) == report.name
+    os.utime(report, (999, 999))
+    assert CommandRunner()._find_report(config, 1000.0) is None
+
+
 def test_a_routine_without_the_account_says_so_in_the_compact_log(monkeypatch):
     from tradingagents.ui.runner import CommandRunner
 

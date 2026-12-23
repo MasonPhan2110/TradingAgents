@@ -17,6 +17,19 @@ CAPITAL = 300_000_000
 DAYS = ["2026-11-02", "2026-11-03", "2026-11-04"]
 
 
+@pytest.fixture(autouse=True)
+def _hanoi_machine(monkeypatch):
+    """The times in these tests are Hanoi's; ranking names and files are read in the machine's zone."""
+    if not hasattr(time, "tzset"):              # Windows
+        yield
+        return
+    with monkeypatch.context() as m:
+        m.setenv("TZ", "Asia/Ho_Chi_Minh")
+        time.tzset()
+        yield
+    time.tzset()
+
+
 def _db(path, rows):
     """rows: (symbol, day, close); one flat bar of the morning each, in VND as collect stores them."""
     con = sqlite3.connect(path)

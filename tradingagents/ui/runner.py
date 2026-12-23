@@ -185,10 +185,11 @@ class CommandRunner:
         if not p.is_dir():
             return None
         prefix = f"{self._ticker}_" if self._command == "research" else ""
+        since = start_time - 0.05       # Linux stamps files from a clock up to 10 ms behind time.time()
         newest = None
         for f in p.iterdir():
             is_report = (f.is_file() and f.suffix == ".md") or (f.is_dir() and (f / "_index.md").exists())
-            if is_report and f.name.startswith(prefix) and f.stat().st_mtime >= start_time and (
+            if is_report and f.name.startswith(prefix) and f.stat().st_mtime >= since and (
                     newest is None or f.stat().st_mtime > newest.stat().st_mtime):
                 newest = f
         return newest.name if newest else None

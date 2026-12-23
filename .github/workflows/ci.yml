@@ -51,6 +51,21 @@ jobs:
           # install must import the package and the CLI module.
           python -c "import tradingagents, cli.main; print('clean-install import OK')"
 
+  ui-build:
+    name: ui build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      # The Pi deploy runs the same two commands (deploy/pi/deploy.sh, build_ui).
+      - run: npm ci
+      - run: npm run build
+
   lint:
     name: ruff (strict, full repo)
     runs-on: ubuntu-latest

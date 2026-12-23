@@ -178,12 +178,12 @@ def test_errors_shown_to_the_screens_carry_no_account_numbers():
     clock = Clock(MONDAY)
 
     def book():
-        raise RuntimeError("TCBS 806003 for 0001L42929 custody 105C123456 ref 123456789012")
+        raise RuntimeError("TCBS 806003 for 0001L00001 custody 105C123456 ref 123456789012")
 
     loop, _calls = _loop(clock, book=book, fail=lambda: True)
     loop.tick()
     for text in (loop.state.book_error, loop.state.error):
-        assert "0001L42929" not in text and "105C123456" not in text and "123456789012" not in text
+        assert "0001L00001" not in text and "105C123456" not in text and "123456789012" not in text
     assert "***" in loop.state.book_error and "806003" in loop.state.book_error
 
 
@@ -230,10 +230,10 @@ def test_identifiers_and_all_digit_secrets_are_hidden_together(monkeypatch):
     digits = "98765432101"
     monkeypatch.setenv("TCBS_TOKEN", SECRET)
     monkeypatch.setenv("OPENAI_API_KEY", digits)
-    loop = _secret_loop(Clock(MONDAY), scan_exc=RuntimeError(f"{SECRET} 105C123456 {digits} 0001L42929"))
+    loop = _secret_loop(Clock(MONDAY), scan_exc=RuntimeError(f"{SECRET} 105C123456 {digits} 0001L00001"))
     loop.tick()
     text = loop.state.error
-    for hidden in (SECRET, "105C123456", digits, "0001L42929"):
+    for hidden in (SECRET, "105C123456", digits, "0001L00001"):
         assert hidden not in text
     assert "***" in text
 

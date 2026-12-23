@@ -445,6 +445,22 @@ def test_watch_adds_the_tranches_met_and_applies_the_cut(tmp_path):
 
 
 @pytest.mark.unit
+def test_holdings_count_a_tranche_from_the_day_it_was_met_and_a_cut_scales_every_pick():
+    picks = [{"rank": 1, "symbol": "HDB", "weight_pct": 60, "buy_on": 0},
+             {"rank": 2, "symbol": "HPG", "weight_pct": 40, "buy_on": 0},
+             {"rank": 3, "symbol": "VIC", "weight_pct": 10, "buy_on": 1}]
+    stance = rank.MarketStance(stance="defensive", exposure_pct=30, reduce_if="x", reduce_to_pct=10, rationale="r",
+                               tranches=[rank.Tranche(pct=20, trigger="a"), rank.Tranche(pct=15, trigger="b")])
+    hits = {"1": "2026-11-03", "2": None, "cut": "2026-11-05"}
+    assert rank.holdings_at(picks, stance, hits, "2026-11-02") == (30, pytest.approx({"HDB": 18, "HPG": 12, "VIC": 0}))
+    before_the_cut = (50, pytest.approx({"HDB": 18, "HPG": 12, "VIC": 20}))
+    assert rank.holdings_at(picks, stance, hits, "2026-11-03") == before_the_cut
+    assert rank.holdings_at(picks, stance, hits, "2026-11-04") == before_the_cut
+    assert rank.holdings_at(picks, stance, hits, "2026-11-05") == (
+        10, pytest.approx({"HDB": 3.6, "HPG": 2.4, "VIC": 4}))
+
+
+@pytest.mark.unit
 def test_watch_needs_a_ranking_with_a_plan(tmp_path):
     config = {"results_dir": str(tmp_path)}
     assert rank.watch(config, "VN30", today="2026-11-04") is None

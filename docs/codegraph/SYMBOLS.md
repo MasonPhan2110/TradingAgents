@@ -448,21 +448,22 @@ Every class (with its public methods) and top-level function: `L<line>` and its 
 - L1035 `def breadth_history(config, basket)` ``(date, breadth)`` of every evening recorded for the basket, oldest first.
 - L1049 `def first_breadth_hit(history, after, rules)` The evening after ``after`` on which every rule has held for its run of evenings.
 - L1061 `def _saved_by(path, as_of, now)` Whether the ranking file existed at ``now``: its name holds the date ranked and the time saved.
-- L1071 `def watch(config, basket, today, index_bars, breadth, now)` The latest ranking's stance checked against the index closes since, and against the evenings' breadth reading…
-- L1136 `def vnd_levels(text)` The VND prices written in ``text`` ("21.600-22.000", "20,700"), in order; index points and percentages (under…
-- L1143 `def last_price(code)` The listing's price in VND: TCBS's last match when signed in, else vnstock's last close.
-- L1160 `class Order`
-  - L1173 `.value`
-- L1178 `class Rebalance`
-  - L1185 `.buys`
-  - L1189 `.sells`
-- L1193 `def rebalance(w, book, price)` The orders that bring the account to the plan's holdings today: each pick to its share of the capital, a list…
-- L1260 `class Ranking`
-- L1276 `def run(basket, as_of, top, size, deep, context, book, config, max_sector_pct, progress, stance, index_bars)` Rank the basket as of ``as_of`` (today by default) and write the report.
-- L1393 `def _guard(fn, failures)`
-- L1405 `def report_parts(result, rows, macro, sectors, dossiers)` The report's sections in reading order, the decision first, as ``reporting`` lays them out: ``(heading, folde…
-- L1439 `def write_report(result, rows, macro, sectors, dossiers, config)` The ranking as a directory in ``final_reports_dir`` (<BASKET>_<date>_<time>/, with _index.md) and as an HTML…
-- L1467 `def _write_json(result, rows, config)`
+- L1071 `def holdings_at(picks, stance, hits, day)` The plan's exposure and each pick's share of the capital on ``day``, both in percent, after the triggers met…
+- L1088 `def watch(config, basket, today, index_bars, breadth, now)` The latest ranking's stance checked against the index closes since, and against the evenings' breadth reading…
+- L1143 `def vnd_levels(text)` The VND prices written in ``text`` ("21.600-22.000", "20,700"), in order; index points and percentages (under…
+- L1150 `def last_price(code)` The listing's price in VND: TCBS's last match when signed in, else vnstock's last close.
+- L1167 `class Order`
+  - L1180 `.value`
+- L1185 `class Rebalance`
+  - L1192 `.buys`
+  - L1196 `.sells`
+- L1200 `def rebalance(w, book, price)` The orders that bring the account to the plan's holdings today: each pick to its share of the capital, a list…
+- L1267 `class Ranking`
+- L1283 `def run(basket, as_of, top, size, deep, context, book, config, max_sector_pct, progress, stance, index_bars)` Rank the basket as of ``as_of`` (today by default) and write the report.
+- L1400 `def _guard(fn, failures)`
+- L1412 `def report_parts(result, rows, macro, sectors, dossiers)` The report's sections in reading order, the decision first, as ``reporting`` lays them out: ``(heading, folde…
+- L1446 `def write_report(result, rows, macro, sectors, dossiers, config)` The ranking as a directory in ``final_reports_dir`` (<BASKET>_<date>_<time>/, with _index.md) and as an HTML…
+- L1474 `def _write_json(result, rows, config)`
 
 ## tradingagents/report_html.py
 
@@ -1414,6 +1415,32 @@ Every class (with its public methods) and top-level function: `L<line>` and its 
   - L63 `.verify(token)`
 - L99 `def ui_public_settings(config)` The public host names the UI accepts and the verifier guarding them; ((), None) when unset.
 
+## tradingagents/ui/measure.py
+
+- L29 `class Prices`
+- L36 `class Span`
+  - L44 `.diff`
+- L48 `def _day(stamp)`
+- L52 `def span(prices, symbol, after, horizon)` The listing's return over ``horizon`` of its own sessions from the first close after ``after``.
+- L66 `def windows(items)` One mean per window of ``(start, end, value)`` items.
+- L78 `def level(values)` What the windows' values allow to be said: "none", "few", "useful" or "useless".
+- L88 `def plans(rankings)` The last ranking of each day ranked, newest first (``rankings`` in ``rank.load_rankings``' order).
+- L94 `def _weighted(values, weights)` The weighted mean; None when a value is missing.
+- L101 `def _picks_over(ranking, prices, horizon)` A ranking's figures over one horizon, and each pick's span.
+- L121 `def picks(rankings, prices)` Each day's ranking: its picks by weight against the ETF and the basket's mean, newest first.
+- L139 `def _closes(prices, symbols, after)` The listings' closes on every session after ``after`` that any of them traded, a column each.
+- L151 `def _hits(stance, as_of, sessions, last, index_bars, breadth)` When each trigger was met on the records, and those that could not be checked on every one of the market's ``…
+- L177 `def _plan_return(picks, stance, hits, closes)` What the plan made of the capital over ``closes``: shares and idle cash, traded only when the triggers met be…
+- L193 `def tranches(rankings, prices, index_bars, breadth)` Each day's ranking: its cash and tranches against the same picks bought in full, newest first.
+- L232 `def _opens(day)`
+- L236 `def _priced_on(day, before_open)` The day whose prices a record of ``day`` speaks of: written before the open, it knew only the close before.
+- L241 `def _reviews(days)` Every holdings review as ``(day, when written, positions by symbol)``, oldest first as in ``daily.latest_revi…
+- L257 `def _scale(prices, symbol, closes)` What turns a price written on a day into the scale of the bars: the adjusted close over the one collected, on…
+- L270 `def stops(rankings, days, prices)` Each time a listing held or planned closed under its stop, newest first, and its return from that close.
+- L322 `def _lot(prices, symbol, day)`
+- L328 `def advice(days, prices)` The reviews' advice on each holding by action, newest first: the same advice in a row is one lot, measured fr…
+- L343 `def ratings(entries, prices)` The memory log's calls on Vietnamese listings by rating, newest first, settled or not; the last one of a day…
+
 ## tradingagents/ui/pnl.py
 
 - L10 `class Holding`
@@ -1454,6 +1481,58 @@ Every class (with its public methods) and top-level function: `L<line>` and its 
 - L82 `def report_files(config, name)` The folder's markdown files in the order ``_index.md`` links them, then the unlinked ones.
 - L110 `def read_report_full(config, name)` ``_index.md`` with each link replaced by its file, then the unlinked files.
 - L131 `def read_report(config, filename)`
+
+## tradingagents/ui/results.py
+
+- L49 `class Unavailable(Exception)` Nothing can be measured; the message is shown to the user.
+- L53 `def path(config, basket)`
+- L59 `def _iso_day(text)`
+- L65 `def _iso_time(text)`
+- L75 `class _Pick(BaseModel)`
+- L82 `class _Ranking(BaseModel)`
+- L90 `class _Position(BaseModel)`
+- L96 `class _Review(BaseModel)`
+- L100 `class _Part(BaseModel)`
+- L106 `class _JournalDay(BaseModel)`
+- L113 `class _Call(BaseModel)`
+- L117 `def _read(file, model, skipped)` The record as written once it fits ``model``; None, and its name in ``skipped``, when it does not.
+- L129 `def _rankings(config, basket, skipped)` The usable rankings, in ``rank.load_rankings``' order.
+- L136 `def _journal(config, basket, skipped)` The usable journal days, oldest first.
+- L150 `def _calls(config, skipped)` The memory log's entries on Vietnamese listings.
+- L174 `def _symbols(rankings, days, calls)` Every listing a question asks about.
+- L189 `def _closed(bars, now)` The final closes among ``bars``, those without a price left out; None when there are none.
+- L198 `def _collected(config, bars)` Each listing's close as it was seen on each day of its bars, VND: the last match of the day's tape, which is…
+- L215 `def load_prices(config, symbols, start, now, fetch, pace)` The closes known at ``now`` of the ETF and the listings, in VND, and the listings without any.
+- L243 `def _index_closes(rankings, start, now, load)` The closes of the indices the plans' rules name; one that cannot be read is left out, and the tranches that n…
+- L270 `def _mean(values)`
+- L274 `def _tenths(x)` A fraction in points of a percent, as shown: words and levels follow the figure on the screen.
+- L279 `def _summary(items, hits_of)` ``(start, end, value)`` of each case measured, a value above 0 speaking for the AI.
+- L292 `def _picks(rows)`
+- L299 `def _tranches(rows)`
+- L307 `def _stops(rows)` ``mean`` is the price's own change after the break: below 0, the stops were right.
+- L316 `def _graded(lots, sides, ordered)` The groups of advice or ratings, and the summary of those that say to buy or to sell.
+- L354 `def _dm(day)`
+- L358 `def _points(x)`
+- L362 `def _signed(x)`
+- L366 `def _upper(text)`
+- L370 `def _than(x, sessions)` "hơn 0,2 điểm % sau 20 phiên".
+- L376 `def _waits(row, missing)` Whether the ranking will be measured by itself: one without picks, or with a pick without prices, never is.
+- L381 `def _picks_answer(picks, missing)`
+- L395 `def _waiting(rankings)` The newest ranking still waiting among ``(as_of, sessions done)``.
+- L401 `def _tranches_answer(tranches, waiting)` ``waiting``: the ids of the rankings whose picks all have prices.
+- L422 `def _stops_answer(stops)`
+- L435 `def _advice_answer(advice)`
+- L446 `def _ratings_answer(ratings)`
+- L469 `def _questions(picks, tranches, stops, advice, ratings, missing)` The summary's five lines.
+- L497 `def _headline(levels, rows, first, any_figure, scarce)` The title and the line under it.
+- L532 `def _sessions_after(day, n)` The ``n``-th session after ``day``, Monday to Friday but for 1 January.
+- L542 `def _due(row, day, done, horizon, closes_to)` The day a waiting span ends; None when it has ended, or when no price will ever start it.
+- L551 `def _upcoming(rows, breaks, closes_to, missing)` The rankings and breaks to be measured next and the day it is expected, soonest first.
+- L561 `def _first_result(upcoming, groups, closes_to, missing)` The day the first figure of any question is expected, the graded advice and ratings among them.
+- L570 `def compute(config, basket, now, fetch, index_bars, pace)` The five questions measured on the records and the closes known at ``now``.
+- L605 `class Results` The saved result and the one background run that replaces it.
+  - L627 `.view()`
+  - L633 `.start()` Compute again in the background; RuntimeError, with the reason, while that or a command runs.
 
 ## tradingagents/ui/runner.py
 
@@ -1503,27 +1582,27 @@ Every class (with its public methods) and top-level function: `L<line>` and its 
 - L175 `def _bars(config, symbols, day)` Each listing's minute closes of the latest collected day up to ``day``, as ``[HH:MM, close]``, and that day.
 - L201 `def _targets(days, day, ranking)` Each pick's share of the capital today, in percent, and the tranches met: today's scan's, else the latest eve…
 - L218 `def _waiting_for(pick, stance, met)` Why a buy waits: the tranche that has not come, with its conditions, else the cash.
-- L232 `def _tiles(config, days, acc, ranking, day, phase)` A tile per holding and pick: its price line and levels, and what is due for it.
-- L309 `def _tcbs(now)`
-- L321 `def _marked(alerts, scans, phase)` Each alert with whether it still holds: in the session, and raised by the latest scan.
-- L329 `def overview(config, basket, loop, now)` The home screen: indices, plan, alerts, the account and a tile per listing, each with its time and kind.
-- L364 `def _last_collect(config)`
-- L380 `def _docgraph(config)`
-- L384 `def _phase(now, no_session)` Where the day is: ``none`` (no session), ``before``, ``open`` or ``after``.
-- L394 `def signature(config, basket, loop, now)` What an open screen depends on, cheap enough to look at every second: it changes with a scan, the day, its ph…
-- L406 `def _written(record)` When a record was written, in Hanoi; one without an offset is this machine's local time.
-- L412 `def _is_close(day, record, today, phase)` Whether an evening record holds ``day``'s final close: a run before 15:00 or on a weekend does not.
-- L420 `def _price_stamp(days, day, phase)` Which prices the screens hold and from when; ``at`` is a day for a close, else a scan's time.
-- L433 `def _llm(config)`
-- L438 `def status(config, loop, now, basket, runner)` What the shell and the status page read: the day, its phase and prices, the kill switch, the run, the scan lo…
-- L450 `def collect_gate(loop, now, state)` Whether a collection may start now, and whether it must be told there is no session: a weekend or a holiday i…
-- L465 `def _local(stamp)` A time kept without an offset (the runner, the collection, a report's name) is this machine's.
-- L470 `def _symbol(ticker)`
-- L474 `def _reports_of(config, day)` The reports made on ``day``, oldest first, each with the time in its name.
-- L487 `def _rating(config, name)` The final rating in an analysis's header; None when it cannot be read or is none of the ratings.
-- L500 `def _analyses(config, reports_today)` Each listing's newest analysis of the day, and how many lean each way.
-- L509 `def _collected(config, day)` When each listing of the collections run on ``day`` was written, with the listing.
-- L528 `def _activity(config, history, reports_today, scans, day, phase)` What happened on ``day``, newest first.
-- L563 `def tasks(config, basket, loop, now, runner)` The tasks screen: the state of each of the seven tasks, the day's activity and its analyses.
-- L625 `def _candle(points, t)` One candle from ``[time, price]`` points (no volume is known for them).
-- L631 `def chart(config, basket, symbol, loop, now, tf, days)` Everything the chart of one listing draws: daily candles from ``market.db``, today's line (scan points, else…
+- L232 `def _tiles(config, days, acc, ranking, day, phase, outside)` A tile per holding and pick, and for the listing ``outside`` them when one is given: its price line and level…
+- L311 `def _tcbs(now)`
+- L323 `def _marked(alerts, scans, phase)` Each alert with whether it still holds: in the session, and raised by the latest scan.
+- L331 `def overview(config, basket, loop, now)` The home screen: indices, plan, alerts, the account and a tile per listing, each with its time and kind.
+- L366 `def _last_collect(config)`
+- L382 `def _docgraph(config)`
+- L386 `def _phase(now, no_session)` Where the day is: ``none`` (no session), ``before``, ``open`` or ``after``.
+- L396 `def signature(config, basket, loop, now)` What an open screen depends on, cheap enough to look at every second: it changes with a scan, the day, its ph…
+- L408 `def _written(record)` When a record was written, in Hanoi; one without an offset is this machine's local time.
+- L414 `def _is_close(day, record, today, phase)` Whether an evening record holds ``day``'s final close: a run before 15:00 or on a weekend does not.
+- L422 `def _price_stamp(days, day, phase)` Which prices the screens hold and from when; ``at`` is a day for a close, else a scan's time.
+- L435 `def _llm(config)`
+- L440 `def status(config, loop, now, basket, runner)` What the shell and the status page read: the day, its phase and prices, the kill switch, the run, the scan lo…
+- L452 `def collect_gate(loop, now, state)` Whether a collection may start now, and whether it must be told there is no session: a weekend or a holiday i…
+- L467 `def _local(stamp)` A time kept without an offset (the runner, the collection, a report's name) is this machine's.
+- L472 `def _symbol(ticker)`
+- L476 `def _reports_of(config, day)` The reports made on ``day``, oldest first, each with the time in its name.
+- L489 `def _rating(config, name)` The final rating in an analysis's header; None when it cannot be read or is none of the ratings.
+- L502 `def _analyses(config, reports_today)` Each listing's newest analysis of the day, and how many lean each way.
+- L511 `def _collected(config, day)` When each listing of the collections run on ``day`` was written, with the listing.
+- L530 `def _activity(config, history, reports_today, scans, day, phase)` What happened on ``day``, newest first.
+- L565 `def tasks(config, basket, loop, now, runner)` The tasks screen: the state of each of the seven tasks, the day's activity and its analyses.
+- L627 `def _candle(points, t)` One candle from ``[time, price]`` points (no volume is known for them).
+- L633 `def chart(config, basket, symbol, loop, now, tf, days)` Everything the chart of one listing draws: daily candles from ``market.db``, today's line (scan points, else…

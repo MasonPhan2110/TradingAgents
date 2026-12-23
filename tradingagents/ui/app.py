@@ -1,7 +1,7 @@
 """The UI's web server: read-only routes over ``views``, a server-sent event stream that carries
 the overview after each scan, change of phase and new record, and the React build. The CLI binds it to 127.0.0.1; it has no
-route that places an order. Writes: the TCBS login and the settings routes (``PUT`` and ``DELETE``
-``/api/settings/{name}``, over ``settings_store``). The settings writes are loopback-only by default
+route that places an order. Writes: the results screen's own file, the TCBS login and the settings
+routes (``PUT`` and ``DELETE`` ``/api/settings/{name}``, over ``settings_store``). The settings writes are loopback-only by default
 (a switch turns that off), need the ``X-TradingAgents-Settings: 1`` header and a matching Origin, and
 refuse keys held by the environment or ``.env``. The run routes refuse a request from another site.
 ``GET /api/settings`` lists every setting with its source; no settings route ever returns a secret in plaintext."""
@@ -25,7 +25,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from tradingagents import rank, settings_store
-from tradingagents.ui import backtest, views
+from tradingagents.ui import backtest, results, views
 
 logger = logging.getLogger(__name__)
 
@@ -259,6 +259,20 @@ def create_app(config: dict, basket: str = "VN30", loop=None, now: Callable = ra
             low, high = (f"{v:,}".replace(",", ".") for v in (backtest.MIN_CAPITAL, backtest.MAX_CAPITAL))
             raise HTTPException(400, f"Vốn phải là số nguyên từ {low} đến {high} đồng.")
         return await run_in_threadpool(backtest.run, config, basket, capital)
+
+    measured = results.Results(config, basket, now,
+                               busy=lambda: runner is not None and runner.status()["status"] == "running")
+
+    @app.get("/api/results")
+    def results_view():
+        return measured.view()
+
+    @app.post("/api/results", dependencies=[Depends(run_guard)])
+    def results_start():
+        try:
+            return measured.start()
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc)) from None
 
     # -- TCBS login routes -----------------------------------------------------
 

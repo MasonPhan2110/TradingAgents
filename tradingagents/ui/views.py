@@ -229,11 +229,13 @@ def _waiting_for(pick: dict, stance: dict, met: set[int]) -> dict:
 _ROW = ("shares", "available", "settling", "value", "unrealized", "unrealized_pct", "day", "at_stop")
 
 
-def _tiles(config: dict, days: list[tuple[str, dict]], acc: dict, ranking: dict, day: str, phase: str) -> list[dict]:
-    """A tile per holding and pick: its price line and levels, and what is due for it. The price has
-    one source, which gives its kind and time: the account when it is the session's own or holds
-    today's close, else the newest of the record's price, the scan points and the collected minutes.
-    Only a record or an earlier day's minutes are a close."""
+def _tiles(config: dict, days: list[tuple[str, dict]], acc: dict, ranking: dict, day: str, phase: str,
+           outside: str | None = None) -> list[dict]:
+    """A tile per holding and pick, and for the listing ``outside`` them when one is given: its price
+    line and levels, and what is due for it. The price has one source, which gives its kind and time:
+    the account when it is the session's own or holds today's close, else the newest of the record's
+    price, the scan points and the collected minutes. Only a record or an earlier day's minutes are
+    a close."""
     today = dict(days).get(day, {})
     scans = today.get("scans") or {}
     rows = {r["symbol"]: r for r in acc.get("rows") or []}
@@ -243,7 +245,7 @@ def _tiles(config: dict, days: list[tuple[str, dict]], acc: dict, ranking: dict,
     acc_kind = {"live": session, "last": "last"}.get(acc.get("source"), "close")
     acc_at = (acc.get("as_of") or "")[:16].replace("T", " ") or None
     picks = {p["symbol"]: p for p in ranking.get("picks") or []}
-    symbols = list(dict.fromkeys([*rows, *picks]))
+    symbols = list(dict.fromkeys([*rows, *picks, *([outside] if outside else [])]))
     points: dict[str, list] = {s: [] for s in symbols}
     for p in scans.get("points") or []:
         for s, price in (p.get("prices") or {}).items():
@@ -632,7 +634,8 @@ def chart(config: dict, basket: str, symbol: str, loop, now: datetime, tf: str =
           days: int | None = None) -> dict | None:
     """Everything the chart of one listing draws: daily candles from ``market.db``, today's line (scan
     points, else the collected minutes), the plan's levels, real and paper trades and the day's alerts.
-    ``None`` when the listing is neither held nor in the latest ranking. Only ``tf="day"`` is built."""
+    A listing neither held nor in the latest ranking has no levels and nothing of the plan, and is
+    ``None`` without candles. Only ``tf="day"`` is built."""
     from tradingagents import collect
 
     symbol = symbol.upper()
@@ -642,12 +645,17 @@ def chart(config: dict, basket: str, symbol: str, loop, now: datetime, tf: str =
     state = loop.state if loop is not None else None
     acc = account(config, basket, loop, now, state=state, days=recent, ranking=ranking)
     row = next((r for r in acc.get("rows") or [] if r["symbol"] == symbol), None)
-    if row is None and symbol not in {p["symbol"] for p in ranking.get("picks") or []}:
+    bars = collect.daily_bars(collect.db_path(config), [symbol])
+    outside = row is None and symbol not in {p["symbol"] for p in ranking.get("picks") or []}
+    if outside and not bars:
         return None
     scans = dict(recent).get(day, {}).get("scans") or {}
     phase = _phase(now, getattr(state, "no_session", None) == day)
-    tile = next(t for t in _tiles(config, recent, acc, ranking, day, phase) if t["symbol"] == symbol)
+    tile = next(t for t in _tiles(config, recent, acc, ranking, day, phase, symbol if outside else None)
+                if t["symbol"] == symbol)
     del tile["points"]
+    if outside:     # an old review of it may be on record
+        tile.update(dict.fromkeys(("stop", "plan_stop", "session_stop", "take_profit", "review", "target")))
     pick = next((p for p in ranking.get("picks") or [] if p["symbol"] == symbol), None)
 
     # Prefer bars_1m for today when collect has already run (spec 4b / section 8).
@@ -665,7 +673,7 @@ def chart(config: dict, basket: str, symbol: str, loop, now: datetime, tf: str =
         candle.update(c=price, h=max(candle["h"], price), l=min(candle["l"], price))
 
     candles = [{"t": b["day"], "o": b["open"], "h": b["high"], "l": b["low"], "c": b["close"], "v": b["volume"]}
-               for b in collect.daily_bars(collect.db_path(config), [symbol]) if not (today and b["day"] == day)]
+               for b in bars if not (today and b["day"] == day)]
     if days:
         candles = candles[-days:]
 

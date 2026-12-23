@@ -1068,6 +1068,23 @@ def _saved_by(path: Path, as_of: str, now: datetime) -> bool:
     return max(named, datetime.fromtimestamp(path.stat().st_mtime, HANOI)) <= now
 
 
+def holdings_at(picks: list, stance: MarketStance, hits: dict[str, str | None], day: str) -> tuple[float, dict[str, float]]:
+    """The plan's exposure and each pick's share of the capital on ``day``, both in percent, after the
+    triggers met by then. ``hits``: a trigger's label ("1", "2"... or "cut") to the date it was met."""
+    met = sorted(((label, hit) for label, hit in hits.items() if hit and hit <= day), key=lambda lh: lh[1])
+    exposure = stance.exposure_pct
+    for label, _ in met:
+        if label == "cut":
+            exposure = exposure if stance.reduce_to_pct is None else min(exposure, stance.reduce_to_pct)
+        else:
+            exposure = min(100.0, exposure + stance.tranches[int(label) - 1].pct)
+    holdings = allocate(picks, stance, {int(label) for label, _ in met if label != "cut"})
+    held = sum(holdings.values())
+    if held > exposure and held:   # the cut scales every holding down
+        holdings = {k: v * exposure / held for k, v in holdings.items()}
+    return exposure, holdings
+
+
 def watch(config: dict, basket: str, today: str | None = None, index_bars: Callable | None = None,
           breadth: list[tuple[str, dict]] | None = None, now: datetime | None = None) -> Watch | None:
     """The latest ranking's stance checked against the index closes since, and against the
@@ -1110,17 +1127,7 @@ def watch(config: dict, basket: str, today: str | None = None, index_bars: Calla
             t.breadth_now = history[-1][1] if history else None
         # Every condition of a trigger must have held; it triggers on the last of them.
         t.hit = max(hits) if hits and all(hits) else None
-    exposure = stance.exposure_pct
-    for t in sorted((t for t in triggers if t.hit), key=lambda t: t.hit):
-        if t.label == "cut":
-            exposure = exposure if stance.reduce_to_pct is None else min(exposure, stance.reduce_to_pct)
-        else:
-            exposure = min(100.0, exposure + stance.tranches[int(t.label) - 1].pct)
-    met = {int(t.label) for t in triggers if t.hit and t.label != "cut"}
-    holdings = allocate(latest["picks"], stance, met)
-    held = sum(holdings.values())
-    if held > exposure and held:   # the cut scales every holding down
-        holdings = {k: v * exposure / held for k, v in holdings.items()}
+    exposure, holdings = holdings_at(latest["picks"], stance, {t.label: t.hit for t in triggers}, today)
     return Watch(basket.upper(), latest["as_of"], today, stance, triggers, exposure,
                  sorted(latest["picks"], key=lambda p: p["rank"]), holdings, path.name)
 

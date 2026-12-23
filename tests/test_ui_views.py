@@ -450,6 +450,30 @@ def test_chart_unknown_symbol_returns_none(config_with_bars):
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("now", [AFTER, IN_SESSION])
+def test_a_listing_outside_the_plan_has_a_chart_once_it_has_candles(config_with_bars, now):
+    conn = collect.connect(config_with_bars)
+    conn.execute("INSERT INTO bars_1m (symbol, ts, day, open, high, low, close, volume) "
+                 "VALUES ('FPT', '2026-11-05 09:15', '2026-11-05', 90000, 91000, 89000, 90500, 100)")
+    conn.commit()
+    conn.close()
+    # sold since: a review of it is still on record, and is not a level in force
+    daily.update_top(config_with_bars, "VN30", "2026-11-05", "evening", lambda ev: {**ev, "holdings_review": {
+        "positions": [{"symbol": "FPT", "action": "sell", "stop": 88_000.0, "take_profit": 99_000.0}]}})
+    daily.update_top(config_with_bars, "VN30", "2026-11-06", "evening", lambda ev: {**ev, "holdings_review": None})
+    data = views.chart(config_with_bars, "VN30", "fpt", loop=None, now=now)
+    assert data["candles"] == [{"t": "2026-11-05", "o": 90_000, "h": 91_000, "l": 89_000, "c": 90_500, "v": 100}]
+    assert data["levels"] == {"entry_zone": None, "stop": None, "take_profit": None, "cost": None}
+    assert (data["held"], data["plan_reason"], data["today"], data["as_of"]) == (False, None, None, "2026-11-05")
+    tile = data["tile"]
+    assert (tile["symbol"], tile["held"], tile["price"], tile["kind"]) == ("FPT", False, 90_500, "close")
+    assert {k: tile[k] for k in ("action", "buy_on", "zone", "stop", "plan_stop", "session_stop", "take_profit", "review",
+                                 "todo", "target", "waiting_for", "order")} == dict.fromkeys(
+        ("action", "buy_on", "zone", "stop", "plan_stop", "session_stop", "take_profit", "review", "todo", "target",
+         "waiting_for", "order"))
+
+
+@pytest.mark.unit
 def test_chart_trades_are_filtered_and_separate(config_with_bars):
     data = views.chart(config_with_bars, "VN30", "TCB", loop=None, now=AFTER)
     assert data["real_trades"] == [

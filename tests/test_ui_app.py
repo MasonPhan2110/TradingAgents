@@ -5,11 +5,13 @@ import inspect
 import json
 import socket
 import threading
+import time
 import webbrowser
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
+import pandas as pd
 import pytest
 
 pytest.importorskip("fastapi")
@@ -65,6 +67,7 @@ def test_reading_the_screens_writes_nothing_and_asks_tcbs_for_nothing(tmp_path, 
     assert client.get("/api/overview").status_code == 200
     assert client.get("/api/status").status_code == 200
     assert client.get("/api/chart/TCB").status_code == (200 if records else 404)
+    assert client.get("/api/results").json()["result"] is None
 
     assert _tree(tmp_path) == before
     assert Path(config["results_dir"]).exists() is records
@@ -95,6 +98,57 @@ def test_what_if_reads_its_moves_and_refuses_the_rest(client):
     assert client.get("/api/account/whatif?pct.TCB=abc").status_code == 400
     for bad in ("all=nan", "all=inf", "price.TCB=0", "price.TCB=-5", "pct.TCB=-100", "all=-100"):
         assert client.get("/api/account/whatif?" + bad).status_code == 400, bad
+
+
+def _results_client(tmp_path, runner=None):
+    config = {"results_dir": str(tmp_path), "market_db_path": str(tmp_path / "market.db")}
+    app = ui_app.create_app(config, "VN30", loop=None, dist=tmp_path / "no-build", now=lambda: AFTER, runner=runner)
+    return TestClient(app, base_url="http://127.0.0.1")
+
+
+@pytest.mark.unit
+def test_the_results_are_computed_in_the_background_and_kept(tmp_path, monkeypatch):
+    from tradingagents.dataflows.vendors import vnstock_source
+
+    gate = threading.Event()
+
+    def bars(code, start, end, kind="stock"):
+        assert gate.wait(5)
+        return pd.DataFrame({"Date": pd.to_datetime(["2026-11-06", "2026-11-09"]), "Close": [20.0, 21.0]})
+
+    monkeypatch.setattr(vnstock_source, "fetch_bars", bars)
+    client = _results_client(tmp_path)
+    started = client.post("/api/results")
+    assert started.status_code == 200 and started.json()["running"] is True
+    again = client.post("/api/results")
+    assert again.status_code == 409 and again.json()["detail"] == "Đang tính kết quả."
+    gate.set()
+    for _ in range(500):
+        view = client.get("/api/results").json()
+        if not view["running"]:
+            break
+        time.sleep(.01)
+    assert view["error"] is None and view["result"]["closes_to"] == "2026-11-09"
+    assert _results_client(tmp_path).get("/api/results").json()["result"] == view["result"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("headers", [{"Origin": "https://evil.example"}, {"Sec-Fetch-Site": "cross-site"}])
+def test_another_site_cannot_start_the_results(tmp_path, headers):
+    client = _results_client(tmp_path)
+    assert client.post("/api/results", headers=headers).status_code == 403
+    assert client.get("/api/results").json()["running"] is False
+
+
+@pytest.mark.unit
+def test_the_results_wait_for_the_command_that_runs(tmp_path):
+    state = {"status": "running"}
+    client = _results_client(tmp_path, SimpleNamespace(status=lambda: state))
+    refused = client.post("/api/results")
+    assert refused.status_code == 409 and refused.json()["detail"].startswith("Đang có lệnh khác chạy.")
+    assert client.get("/api/results").json()["blocked"] == refused.json()["detail"]
+    state["status"] = "done"
+    assert client.get("/api/results").json()["blocked"] is None
 
 
 @pytest.mark.unit

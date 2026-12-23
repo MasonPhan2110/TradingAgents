@@ -25,7 +25,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from tradingagents import rank, settings_store
-from tradingagents.ui import views
+from tradingagents.ui import backtest, views
 
 logger = logging.getLogger(__name__)
 
@@ -87,43 +87,6 @@ async def sse_stream(version: Callable[[], object], build: Callable[[], dict],
                                                               allow_nan=False) + "\n\n"
                 except ValueError:
                     logger.warning("chart not sent: it holds a value JSON cannot carry")
-        else:
-            quiet += poll_s
-            if quiet >= keepalive_s:
-                quiet = 0.0
-                yield ": keepalive\n\n"
-
-
-async def _sse_with_replay(version: Callable[[], object], build: Callable[[], dict],
-                           disconnected: Callable[[], Awaitable[bool]],
-                           poll_s: float = POLL_S, keepalive_s: float = KEEPALIVE_S) -> AsyncIterator[str]:
-    seen, quiet = version(), 0.0
-    while not await disconnected():
-        await asyncio.sleep(poll_s)
-        v = version()
-        if v != seen:
-            seen, quiet = v, 0.0
-            payload = await asyncio.to_thread(build)
-            chart = payload.pop("_chart", None)
-            replay_snap = payload.pop("_replay", None)
-            try:
-                text = json.dumps(payload, ensure_ascii=False, default=str, allow_nan=False)
-            except ValueError:
-                logger.warning("overview not sent: it holds a value JSON cannot carry")
-                continue
-            yield "event: overview\ndata: " + text + "\n\n"
-            if chart is not None:
-                try:
-                    yield "event: chart\ndata: " + json.dumps(chart, ensure_ascii=False, default=str,
-                                                              allow_nan=False) + "\n\n"
-                except ValueError:
-                    logger.warning("chart not sent: it holds a value JSON cannot carry")
-            if replay_snap is not None:
-                try:
-                    yield "event: replay\ndata: " + json.dumps(replay_snap, ensure_ascii=False, default=str,
-                                                               allow_nan=False) + "\n\n"
-                except ValueError:
-                    logger.warning("replay not sent: it holds a value JSON cannot carry")
         else:
             quiet += poll_s
             if quiet >= keepalive_s:
@@ -230,7 +193,7 @@ def settings_write_result(name: str) -> dict:
 
 def create_app(config: dict, basket: str = "VN30", loop=None, now: Callable = rank.hanoi_now,
                dist: Path = DIST, allowed_hosts: tuple[str, ...] = ("127.0.0.1", "localhost"),
-               replay=None, runner=None, public_hosts: tuple[str, ...] = (), access=None,
+               runner=None, public_hosts: tuple[str, ...] = (), access=None,
                settings_remote_writes: bool = False) -> FastAPI:
     public = tuple(h.strip().lower() for h in public_hosts if h and h.strip())
     if public and access is None:
@@ -274,86 +237,28 @@ def create_app(config: dict, basket: str = "VN30", loop=None, now: Callable = ra
         def version():
             return views.signature(config, basket, loop, now())
 
-        if replay is not None:
-            def build_with_replay():
-                payload = views.overview(config, basket, loop, now())
-                if sym:
-                    chart_data = views.chart(config, basket, sym, loop, now())
-                    if chart_data is not None:
-                        payload["_chart"] = chart_data
-                snap = replay.snapshot()
-                if snap.get("status") != "idle":
-                    payload["_replay"] = snap
-                return payload
+        def build():
+            payload = views.overview(config, basket, loop, now())
+            if sym:
+                chart_data = views.chart(config, basket, sym, loop, now())
+                if chart_data is not None:
+                    payload["_chart"] = chart_data
+            return payload
 
-            stream = _sse_with_replay(lambda: (replay.version, version()), build_with_replay, request.is_disconnected)
-        else:
-            def build():
-                payload = views.overview(config, basket, loop, now())
-                if sym:
-                    chart_data = views.chart(config, basket, sym, loop, now())
-                    if chart_data is not None:
-                        payload["_chart"] = chart_data
-                return payload
-
-            stream = sse_stream(version, build, request.is_disconnected)
+        stream = sse_stream(version, build, request.is_disconnected)
         return StreamingResponse(stream, media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
-    # -- Replay / Backtest routes -----------------------------------------------
-
-    @app.get("/api/replay")
-    def replay_state():
-        if replay is None:
-            return {"status": "idle"}
-        return replay.snapshot()
-
-    @app.post("/api/replay/start")
-    async def replay_start(request: Request):
-        if replay is None:
-            raise HTTPException(503, "replay engine not configured")
-        body = await request.json() if await request.body() else {}
-        capital = body.get("capital", 10_000_000)
-        speed = body.get("speed", 1)
-        replay.start(config, basket, capital=capital, speed=speed)
-        return replay.snapshot()
-
-    @app.post("/api/replay/pause")
-    def replay_pause():
-        if replay is None:
-            raise HTTPException(503, "replay engine not configured")
-        replay.pause()
-        return replay.snapshot()
-
-    @app.post("/api/replay/resume")
-    def replay_resume():
-        if replay is None:
-            raise HTTPException(503, "replay engine not configured")
-        replay.resume()
-        return replay.snapshot()
-
-    @app.post("/api/replay/speed")
-    async def replay_speed(request: Request):
-        if replay is None:
-            raise HTTPException(503, "replay engine not configured")
-        body = await request.json()
-        replay.set_speed(body.get("speed", 1))
-        return replay.snapshot()
-
-    @app.post("/api/replay/seek")
-    async def replay_seek(request: Request):
-        if replay is None:
-            raise HTTPException(503, "replay engine not configured")
-        body = await request.json()
-        replay.seek(body.get("day_index", 0))
-        return replay.snapshot()
-
-    @app.post("/api/replay/stop")
-    def replay_stop():
-        if replay is None:
-            raise HTTPException(503, "replay engine not configured")
-        replay.stop()
-        return replay.snapshot()
+    @app.post("/api/backtest", dependencies=[Depends(run_guard)])
+    async def run_backtest(request: Request):
+        try:
+            capital = (await request.json()).get("capital")
+        except (ValueError, AttributeError):
+            capital = None
+        if type(capital) is not int or not backtest.MIN_CAPITAL <= capital <= backtest.MAX_CAPITAL:
+            low, high = (f"{v:,}".replace(",", ".") for v in (backtest.MIN_CAPITAL, backtest.MAX_CAPITAL))
+            raise HTTPException(400, f"Vốn phải là số nguyên từ {low} đến {high} đồng.")
+        return await run_in_threadpool(backtest.run, config, basket, capital)
 
     # -- TCBS login routes -----------------------------------------------------
 
@@ -388,21 +293,22 @@ def create_app(config: dict, basket: str = "VN30", loop=None, now: Callable = ra
         from tradingagents.ui import reports as rpt
         return rpt.list_reports(config)
 
-    @app.get("/api/reports/{name}/tree")
-    def report_tree(name: str):
-        from tradingagents.ui import reports as rpt
-        try:
-            return rpt.report_tree(config, name)
-        except ValueError:
-            raise HTTPException(400, "invalid name") from None
-        except FileNotFoundError:
-            raise HTTPException(404, "report not found") from None
-
     @app.get("/api/reports/{name}/full")
     def report_full(name: str):
         from tradingagents.ui import reports as rpt
         try:
             return {"content": rpt.read_report_full(config, name)}
+        except ValueError:
+            raise HTTPException(400, "invalid name") from None
+        except FileNotFoundError:
+            raise HTTPException(404, "report not found") from None
+
+    # before the {path:path} route, which would take "files" for a path
+    @app.get("/api/reports/{name}/files")
+    def report_files(name: str):
+        from tradingagents.ui import reports as rpt
+        try:
+            return rpt.report_files(config, name)
         except ValueError:
             raise HTTPException(400, "invalid name") from None
         except FileNotFoundError:

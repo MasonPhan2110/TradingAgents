@@ -1,12 +1,12 @@
 # Bàn giao: giao diện web TradingAgents
 
-Cập nhật: 23/12/2026 · Nhánh `vn-market` · Phần 1–3 đã commit
+Cập nhật: 23/12/2026 · Nhánh `vn-market` · Phần 1–4 đã commit, phần 5 đã làm, đã commit
 
 ## Mở lại ở phiên Claude mới
 
 Dán câu sau:
 
-> Đọc `docs/superpowers/HANDOFF.md` (mục "Thiết kế lại giao diện"), spec và plan phần 1–4 trong `docs/superpowers/` cùng `docs/design/`, rồi bắt đầu phần 5 (Báo cáo + Backtest) theo quy trình superpowers (brainstorming → spec → writing-plans → subagent-driven-development).
+> Đọc `docs/superpowers/HANDOFF.md` (mục "Thiết kế lại giao diện"). Cả 5 phần của giao diện đã làm xong. Kiểm tra `git status` xem phần 5 đã commit chưa, rồi hỏi tôi muốn làm gì tiếp; việc nhỏ còn lại nằm ở các mục "Còn nhỏ, chưa sửa".
 
 Các skill của superpowers 5.0.7 đã cài và bật, nhưng có thể không hiện trong danh sách skill của phiên. Khi đó, đọc trực tiếp các file sau:
 
@@ -16,7 +16,7 @@ Các skill của superpowers 5.0.7 đã cài và bật, nhưng có thể không 
 
 ## Thiết kế lại giao diện
 
-Đang làm, ưu tiên hơn các dự án con B–G bên dưới. Thiết kế: `docs/design/`. Spec phần 1: `docs/superpowers/specs/2026-12-22-ui-redesign-1-shell-design.md`. Plan phần 1: `docs/superpowers/plans/2026-12-22-ui-redesign-1-shell.md`.
+Đã làm xong cả 5 phần; thay cho các màn của dự án con B–G bên dưới. Thiết kế: `docs/design/`. Spec phần 1: `docs/superpowers/specs/2026-12-22-ui-redesign-1-shell-design.md`. Plan phần 1: `docs/superpowers/plans/2026-12-22-ui-redesign-1-shell.md`.
 
 | Phần | Nội dung | Trạng thái |
 |---|---|---|
@@ -24,15 +24,13 @@ Các skill của superpowers 5.0.7 đã cài và bật, nhưng có thể không 
 | 2 | Hôm nay + Chi tiết một mã, bỏ Văn phòng AI và Dashboard | xong, đã push |
 | 3 | Tài khoản | xong, đã commit |
 | 4 | Tác vụ và hệ thống, màn chạy | xong, đã commit |
-| 5 | Báo cáo + Backtest | tiếp theo |
+| 5 | Báo cáo + Backtest | đã làm, đã commit |
 
 - `/api/status` là chỗ đọc dùng chung duy nhất của khung (ngày, phiên, giá, TCBS, KILL, quét, lệnh đang chạy).
 - `StatusProvider` (`ui/src/status.tsx`) là nơi duy nhất gọi nó, 10 giây một lần; màn nào cần thì dùng `useStatus()`.
 - `ui/src/statusText.ts` giữ toàn bộ chữ và quy tắc của dòng đầu màn, băng báo và dải lệnh.
 - **Sự cố 22/12/2026:** test đăng nhập TCBS gọi `_share_to_vnstock` thật, ghi token giả vào keyring của vnstock, rồi `tcbs.token()` chép sang `~/.tradingagents/tcbs-auth.json` và làm mất `api_key`. Đã chặn trong `tests/conftest.py`. Cần đăng nhập lại bằng `tradingagents login tcbs`.
 - **Đã sửa (duyệt 22/12/2026):** `tcbs.token()` giữ `api_key` và các trường khác khi chép token mới hơn từ vnstock.
-- **Để lại cho phần sau:**
-  - Phần 5: bấm lại "Báo cáo" khi địa chỉ không đổi thì không cuộn.
 
 ### Phần 2: đã làm, đã push
 
@@ -67,7 +65,7 @@ Spec `specs/2026-12-23-ui-redesign-3-account-design.md`, plan `plans/2026-12-23-
 
 Spec `specs/2026-12-23-ui-redesign-4-tasks-design.md`, plan `plans/2026-12-23-ui-redesign-4-tasks.md`, sổ ghi `.superpowers/sdd/2026-12-23-ui-redesign-4-tasks/progress.md`.
 
-- **File mới:** `tradingagents/ui/progress.py` (tiến độ agent, bước, mã); `ui/src/tasksModel.ts`, `TasksScreen.tsx`, `Confirm.tsx`; `runModel.ts`, `useRun.ts`, `RunScreen.tsx`, `OfficeFloor.tsx`, `StateIcon.tsx`; `Reports.tsx` (tách nguyên từ `Control.tsx`). Đã bỏ `Control`, `StatusBar`, `TopbarInfo`.
+- **File mới:** `tradingagents/ui/progress.py` (tiến độ agent, bước, mã); `ui/src/tasksModel.ts`, `TasksScreen.tsx`, `Confirm.tsx`; `runModel.ts`, `useRun.ts`, `RunScreen.tsx`, `OfficeFloor.tsx`, `StateIcon.tsx`; `Reports.tsx` (tách nguyên từ `Control.tsx`, phần 5 đã thay). Đã bỏ `Control`, `StatusBar`, `TopbarInfo`.
 - **Phải giữ:**
   - Bước của báo cáo nhận từ chuỗi `say(...)` trong `daily.py`, so bằng tiền tố. Đổi câu ở đó thì đổi cả `progress.py`; có test chạy `daily` thật với fake để bắt lỗi này.
   - Trạng thái agent suy từ state của graph (`count`, các `*_history`), qua `run_analysis(on_state=)`. Lỗi hiển thị tiến độ chỉ ghi log, không làm hỏng lệnh.
@@ -77,11 +75,22 @@ Spec `specs/2026-12-23-ui-redesign-4-tasks-design.md`, plan `plans/2026-12-23-ui
   - Mọi dòng log và lỗi của lệnh đi qua `settings_store.redact_ids` (che số tài khoản); chữ của agent chỉ qua `redact` để không che nhầm số liệu.
 - **Còn nhỏ, chưa sửa:** nhiều lần thu thập từ terminal trong một ngày gộp thành một dòng hoạt động; phân tích nối tiếp từ checkpoint gộp các lượt cũ thành một đoạn; chạy lại báo cáo cùng tên thì bản đang mở ở Báo cáo chưa tự đổi.
 
+### Phần 5: đã làm, đã commit
+
+Spec `specs/2026-12-23-ui-redesign-5-reports-backtest-design.md`, plan `plans/2026-12-23-ui-redesign-5-reports-backtest.md`, sổ ghi `.superpowers/sdd/2026-12-23-ui-redesign-5-reports-backtest/progress.md`.
+
+- **File mới:** `tradingagents/ui/backtest.py` (thay `replay.py`); `ui/src/backtestModel.ts`, `BacktestScreen.tsx` (thay `Replay.tsx`); `reportsModel.ts` (tên tiếng Việt, tìm, dựng HTML và mục lục), `ReportsScreen.tsx`, `ReportReader.tsx` (thay `Reports.tsx`). Đã bỏ `/api/replay/*`, sự kiện `replay` và `/api/reports/{name}/tree`.
+- **Phải giữ:**
+  - Backtest chỉ dùng thứ đã có trước 08:30 của phiên: `rank.watch(now=)` và `paper.place(now=)`. Không truyền `now` thì chạy như cũ. Không thay đồng hồ chung `rank.hanoi_now`.
+  - `POST /api/backtest` tính hết các phiên một lần, trong thư mục tạm; phát, tua, dừng đều ở trang.
+  - Báo cáo có chữ do model và báo chí viết: HTML đi ra trang chỉ qua `reportsModel.render`, nơi mọi thẻ HTML thành chữ và liên kết theo danh sách cho phép.
+  - Số La Mã ở `##` là dấu hiệu tiêu đề của chương trình; mục lục dựa vào đó để bỏ qua tiêu đề của model. Đổi tên phần hoặc tên agent trong `rank.py`, `reporting.py` thì đổi cả bảng tên trong `reportsModel.ts`.
+  - Địa chỉ `#/reports?filter=&report=&file=` là trạng thái của màn; bấm mục lục không đổi địa chỉ.
+- **Còn nhỏ, chưa sửa:** `rank.settle` ghi file không nguyên tử (có từ trước); yêu cầu backtest không bao giờ trả lời thì nút chạy bị khóa tới khi tải lại trang; phần nào của xếp hạng quá ngắn thì nằm thẳng trong `_index.md` nên không có trong danh sách file (chưa gặp trên dữ liệu thật).
+
 ### Việc còn lại
 
 - **Màn Cài đặt** (`#/settings`, PR #1) đã gộp vào khung mới: mục thứ 6 của menu, nội dung giữ như cũ, chưa thiết kế lại.
-
-- **Phần 5, Báo cáo + Backtest.**
 
 ## Quy ước đã chốt (giữ nguyên cho các dự án con sau)
 
@@ -185,6 +194,8 @@ Spec `specs/2026-12-23-ui-redesign-4-tasks-design.md`, plan `plans/2026-12-23-ui
 
 ## Dự án D: chưa commit, chưa chạy thật
 
+Đã được thay ở phần 5 của đợt làm lại giao diện: `ReplayEngine` và `/api/replay/*` không còn; nay là `tradingagents/ui/backtest.py` và `POST /api/backtest`.
+
 - **Spec:** `docs/superpowers/specs/2026-11-12-replay-backtest-design.md`
 - **Plan:** `docs/superpowers/plans/2026-11-12-replay-backtest.md`
 - **SDD ledger:** `.superpowers/sdd/2026-11-12-replay-backtest/progress.md`
@@ -286,12 +297,12 @@ Spec `specs/2026-12-23-ui-redesign-4-tasks-design.md`, plan `plans/2026-12-23-ui
 
 | # | Dự án con | Phụ thuộc | Ghi chú |
 |---|---|---|---|
-| **B** | ~~Màn chart đầy đủ~~ **Đã xong, chưa commit** | A | Xem phần "Dự án B" ở trên |
-| **C** | ~~Màn cảnh báo: lọc theo mã và mức, bấm mở chart~~ **Đã xong, chưa commit** | A, B | Xem phần "Dự án C" ở dưới |
-| **D** | ~~Bot trên dữ liệu test: phát lại market.db, equity vs VN30~~ **Đã xong, chưa commit** | A, B | Xem phần "Dự án D" ở trên |
-| **E** | ~~Nút chạy morning/evening/collect có xác nhận~~ **Đã xong, chưa commit** | A | Xem phần "Dự án E" ở trên |
-| **F** | ~~Xem báo cáo, streaming log, research mã~~ **Đã xong, chưa commit** | E | Xem phần "Dự án F" ở trên |
-| **G** | ~~UX redesign: gộp 6 tab thành 3 màn + status bar + TCBS OTP login~~ **Đã xong, chưa commit** | A–F | Xem phần "Dự án G" ở trên |
+| **B** | ~~Màn chart đầy đủ~~ **Đã xong, đã commit** | A | Xem phần "Dự án B" ở trên |
+| **C** | ~~Màn cảnh báo: lọc theo mã và mức, bấm mở chart~~ **Đã xong, đã commit** | A, B | Xem phần "Dự án C" ở dưới |
+| **D** | ~~Bot trên dữ liệu test: phát lại market.db, equity vs VN30~~ **Đã xong, đã commit** | A, B | Xem phần "Dự án D" ở trên |
+| **E** | ~~Nút chạy morning/evening/collect có xác nhận~~ **Đã xong, đã commit** | A | Xem phần "Dự án E" ở trên |
+| **F** | ~~Xem báo cáo, streaming log, research mã~~ **Đã xong, đã commit** | E | Xem phần "Dự án F" ở trên |
+| **G** | ~~UX redesign: gộp 6 tab thành 3 màn + status bar + TCBS OTP login~~ **Đã xong, đã commit** | A–F | Xem phần "Dự án G" ở trên |
 
 ## Việc khác chưa commit trong cây làm việc
 - Phần BTC: xu hướng 5 và 20 phiên cùng Bitcoin trong `global_markets.py` và test của nó, và `docs/todo-btc.md`.

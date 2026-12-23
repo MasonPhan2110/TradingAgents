@@ -98,33 +98,32 @@ export function getChart(symbol: string, tf = "day"): Promise<ChartData> {
   return getJSON(`/api/chart/${symbol}?tf=${tf}`);
 }
 
-export type ReplaySnapshot = {
-  status: "idle" | "starting" | "running" | "paused" | "done";
-  speed: number;
-  day_index: number;
-  days: string[];
-  current_day: string;
-  equity_curve: { day: string; equity: number; cash: number; vn30_benchmark: number }[];
+export type BacktestDay = {
+  day: string; equity: number; vn30: number | null;
   positions: { symbol: string; shares: number; cost: number; price: number }[];
-  trades: { day: string; symbol: string; side: string; shares: number; price: number; time: string | null }[];
-  alerts: Alert[];
-  decisions: { symbol: string; side: string; shares: number; status: string; reasons: string[] }[];
-  stats: { capital: number; equity: number; return_pct: number; vn30_pct: number; alpha: number; max_drawdown: number };
-  error?: string;
+};
+export type BacktestTrade = { day: string; time: string | null; symbol: string; side: string; shares: number; price: number };
+export type Backtest = {
+  reason: null | "no_data" | "no_plan"; capital: number; vn30: boolean; days: BacktestDay[]; trades: BacktestTrade[];
+  unchecked: string[];   // indices the plans' rules could not read
 };
 
-export async function replayAction(action: string, body?: object): Promise<ReplaySnapshot> {
-  const response = await fetch(`/api/replay/${action}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  if (!response.ok) throw new Error(`replay/${action}: ${response.status}`);
-  return response.json() as Promise<ReplaySnapshot>;
-}
-
-export function getReplay(): Promise<ReplaySnapshot> {
-  return getJSON("/api/replay");
+export async function postBacktest(capital: number): Promise<Backtest> {
+  let response: Response;
+  try {
+    response = await fetch("/api/backtest", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ capital }),
+    });
+  } catch {
+    throw new Error("Không gửi được yêu cầu. Kiểm tra tradingagents ui còn chạy không.");
+  }
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as { detail?: unknown } | null;
+    throw new Error(typeof body?.detail === "string" ? body.detail : `Máy chủ báo lỗi ${response.status}.`);
+  }
+  return response.json() as Promise<Backtest>;
 }
 
 export type RunStatus = {
@@ -217,21 +216,16 @@ export function getTasks(): Promise<Tasks> {
 }
 
 export type Report = {
-  filename: string;
   name: string;
   type: string;
   date: string;
+  time: string | null;
   ticker: string | null;
   basket: string | null;
   is_dir: boolean;
 };
 
-export type TreeNode = {
-  type: "file" | "dir";
-  name: string;
-  path: string;
-  children?: TreeNode[];
-};
+export type ReportFile = { path: string; title: string; group: string };
 
 export function getReports(): Promise<Report[]> {
   return getJSON("/api/reports");
@@ -241,12 +235,12 @@ export function getReportContent(filename: string): Promise<{ content: string }>
   return getJSON(`/api/reports/${encodeURIComponent(filename)}`);
 }
 
-export function getReportTree(name: string): Promise<TreeNode[]> {
-  return getJSON(`/api/reports/${encodeURIComponent(name)}/tree`);
+export function getReportFiles(name: string): Promise<ReportFile[]> {
+  return getJSON(`/api/reports/${encodeURIComponent(name)}/files`);
 }
 
 export function getReportFile(name: string, path: string): Promise<{ content: string }> {
-  return getJSON(`/api/reports/${encodeURIComponent(name)}/${path}`);
+  return getJSON(`/api/reports/${encodeURIComponent(name)}/${path.split("/").map(encodeURIComponent).join("/")}`);
 }
 
 export function getReportFull(name: string): Promise<{ content: string }> {

@@ -126,7 +126,7 @@ def _equity_marks(state: dict) -> tuple[float | None, float | None]:
 # --- morning: orders through the guard -----------------------------------------------------------
 
 def place(config: dict, basket: str, w, day: str, price: Callable | None = None,
-          limits: guard.Limits | None = None) -> list[guard.Decision]:
+          limits: guard.Limits | None = None, now: datetime | None = None) -> list[guard.Decision]:
     """The plan's orders for the paper account today, through the risk guard; the accepted ones
     wait for the session (an earlier list of the same day is replaced)."""
     from tradingagents import rank
@@ -134,7 +134,7 @@ def place(config: dict, basket: str, w, day: str, price: Callable | None = None,
     state = load(config, basket)
     if state is None or w is None:
         return []
-    now = rank.hanoi_now()
+    now = now or rank.hanoi_now()
     in_session = rank.session_open(day, now)
     # The day's orders are placed once: a run in the session keeps those placed before it, and an
     # order first placed in the session fills only from that minute. After the close it is too late.

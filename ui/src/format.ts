@@ -48,6 +48,9 @@ export const worldChange = (
   return row.kind === "yield" ? (v == null ? "—" : sign(r0(v)) + Math.abs(r0(v)) + " bp") : pct(v);
 };
 
+/** Lower case without Vietnamese marks, so "tac vu" finds "Tác vụ". */
+export const fold = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/đ/g, "d");
+
 /** A share of a whole (a weight, a breadth reading): a percent with no sign. */
 export const share = (v: Num, digits = 1) => (v == null ? "—" : pct(Math.abs(v), digits).replace(/^\+/, ""));
 

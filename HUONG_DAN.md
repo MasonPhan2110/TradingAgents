@@ -648,16 +648,44 @@ Tự mở khi bạn chạy một lệnh từ trang. Rời màn thì lệnh vẫn
 
 Tắt giao diện khi lệnh đang chạy thì lệnh mất và không tự chạy lại. Lệnh chạy từ terminal không hiện ở màn này.
 
-### Các màn khác
+### Màn Báo cáo (`#/reports`)
 
-- **Báo cáo** (`#/reports`): danh sách báo cáo (lọc theo loại) và nội dung báo cáo đang chọn.
-- **Backtest** (`#/replay`): phát lại dữ liệu 1 phút từ market.db qua hệ thống paper account. Đặt vốn, bấm Bắt đầu, xem đường equity so với mua-và-giữ VN30. Tốc độ ×1 đến ×100. Kết quả chỉ mang tính tham khảo.
+**Danh sách**: mọi báo cáo đã lưu, nhóm theo ngày, mới nhất trước.
+
+- Bộ lọc kèm số lượng: Tất cả, Báo cáo sáng, Báo cáo chiều, Phân tích mã, Xếp hạng.
+- Ô "Mã hoặc ngày" tìm theo mã, tên và ngày (`21/12`, `21/12/2026`), không cần gõ dấu. Ô này không tìm trong nội dung báo cáo.
+
+**Đọc**: bấm một dòng để mở; nút "Danh sách báo cáo" hoặc nút Back của trình duyệt để quay lại.
+
+- **Báo cáo sáng, chiều, phân tích mã, và xếp hạng cũ**: đọc liền một bài. Mục lục ở bên trái, bấm để nhảy tới phần đó.
+- **Xếp hạng**: gồm nhiều file, danh sách "Các file" ở bên trái ("Quan điểm thị trường", "Quyết định của CIO", thẻ từng mã…), nút "Trước" và "Tiếp" ở cuối bài.
+- Cửa sổ hẹp và điện thoại: mục lục và danh sách file thu lại thành một nút ở đầu bài.
+- Tên phần và tên agent do chương trình đặt hiện bằng tiếng Việt; nội dung giữ nguyên như đã lưu.
+- Ngày và giờ dưới tiêu đề là lúc lưu báo cáo; riêng báo cáo sáng, chiều, ngày ghi ở đó là ngày của báo cáo, không phải ngày lưu. Với báo cáo đọc liền một bài, ngày phân tích khác ngày lưu thì đầu bài ghi thêm "Ngày phân tích".
+- Chạy xong một báo cáo thì danh sách tự có thêm báo cáo đó, bài đang đọc không đổi.
+
+### Màn Backtest (`#/replay`)
+
+Thử lại các kế hoạch xếp hạng đã lưu trên nến 1 phút đã thu thập, bằng tài khoản giả lập tạm: cùng luật khớp lệnh, phí, thuế và giới hạn rủi ro. Màn này không gọi model nên không tốn tiền, và không đụng tới tài khoản thật hay tài khoản giả lập của bạn.
+
+- **Vốn**: mặc định 300.000.000, tối thiểu 10.000.000. Bấm "Bắt đầu"; máy chủ tính hết mọi phiên một lần, rồi trang phát lại từng phiên.
+- **Tốc độ**: ×1 (1 phiên mỗi giây), ×10 (mặc định), ×50, ×100; đổi được khi đang chạy.
+- **Tạm dừng, Tiếp tục, Dừng hẳn**: dừng hẳn vẫn giữ kết quả tới phiên đó. Kéo thanh "Tua tới phiên" thì các số, vị thế và lệnh đổi theo.
+- **Kết quả**: tài sản, lãi/lỗ, VN30 mua và giữ, Alpha (chênh lệch với VN30), sụt giảm lớn nhất, biểu đồ, vị thế và lệnh khớp giả lập. Không lấy được VN30 thì hai ô VN30 và Alpha hiện "—".
+- Rời màn rồi quay lại thì còn kết quả, ở trạng thái tạm dừng. Tải lại trang thì mất.
+
+**Kế hoạch được dùng thế nào**: backtest bắt đầu từ phiên đầu tiên có kế hoạch, nên lúc này mới có 21 phiên (03/11 đến 02/12/2026); thu thập thêm dữ liệu thì có thêm phiên. Mỗi sáng chỉ dùng thứ đã có trước 08:30 hôm đó: kế hoạch lưu trong ngày hoặc buổi tối thì từ sáng phiên sau mới được dùng. Chưa có dữ liệu 1 phút hoặc chưa có kế hoạch thì trang nói rõ.
+
+**Kết quả backtest xem trước 23/12/2026 không dùng được**: bản cũ mua theo cả những kế hoạch lúc đó chưa được viết. Hãy chạy lại. Vài chục phiên vẫn là quá ít để kết luận chiến lược tốt hay xấu.
+
+### Liên kết sâu và liên kết cũ
 
 **Liên kết sâu**: thêm tham số sau dấu `?` để mở đúng chỗ thay vì đầu trang.
 
 | Liên kết | Kết quả |
 |---|---|
-| `#/reports?report=…` | Mở sẵn báo cáo có tên đó |
+| `#/reports?report=…` | Mở sẵn báo cáo có tên đó; không còn báo cáo đó thì trang nói rõ |
+| `#/reports?report=…&file=…` | Mở sẵn một file của báo cáo nhiều file |
 | `#/reports?filter=all\|morning\|evening\|ranking\|research` | Chọn sẵn bộ lọc báo cáo |
 | `#/control?section=run\|login` | Cuộn tới và làm nổi khối nút lệnh hoặc khối đăng nhập TCBS |
 | `#/?section=holdings\|alerts\|market\|plan` | Cuộn tới và làm nổi danh sách mã, cảnh báo, thị trường hoặc kế hoạch |

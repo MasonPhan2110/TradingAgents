@@ -6,7 +6,7 @@ import { when } from "./tasksModel";
 type Agents = Extract<Progress, { kind: "agents" }>;
 export type ViewState = "waiting" | "running" | "done" | "skipped" | "error" | "stopped" | "not_run";
 
-const AGENT_NAMES: Record<string, string> = {
+export const AGENT_NAMES: Record<string, string> = {
   market: "Thị trường", sentiment: "Tâm lý", news: "Tin tức", fundamentals: "Cơ bản", bull: "Phe mua", bear: "Phe bán",
   manager: "Chủ trì", trader: "Người lập", aggressive: "Mạo hiểm", conservative: "Thận trọng", neutral: "Trung lập",
   portfolio: "Quản lý",

@@ -1,10 +1,8 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { fold } from "./format";
 import { NAV } from "./nav";
 
 export type Suggestion = { href: string; label: string; hint: string };
-
-/** Lower case without Vietnamese marks, so "tac vu" finds "Tác vụ". */
-const fold = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/đ/g, "d");
 
 const PAGES: Suggestion[] = NAV.map(({ href, label }) => ({ href, label, hint: "Màn" }));
 const NONE = "Không tìm thấy màn hay mã nào.";

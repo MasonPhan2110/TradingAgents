@@ -1386,7 +1386,6 @@ def ui(
         import uvicorn
 
         from tradingagents.ui.app import DIST, HOST, create_app
-        from tradingagents.ui.replay import ReplayEngine
         from tradingagents.ui.runner import CommandRunner
         from tradingagents.ui.scanloop import ScanLoop
     except ImportError as exc:
@@ -1412,7 +1411,6 @@ def ui(
         console.print(f"[red]{escape(str(exc))}[/red]")
         raise typer.Exit(code=1) from None
     loop = ScanLoop(config, basket.upper())
-    replay = ReplayEngine()
     runner = CommandRunner(portfolio="tcbs")
     loop.start()
     url = f"http://{HOST}:{port}"
@@ -1423,7 +1421,7 @@ def ui(
     sys.stdin = open(os.devnull)  # noqa: SIM115
     try:
         # An open tab holds an endless stream: without a limit, Ctrl+C would wait for it forever.
-        uvicorn.run(create_app(config, basket.upper(), loop, replay=replay, runner=runner,
+        uvicorn.run(create_app(config, basket.upper(), loop, runner=runner,
                                public_hosts=public_hosts, access=access,
                                settings_remote_writes=bool(config.get("ui_settings_remote_writes"))),
                     host=HOST, port=port, log_level="warning", timeout_graceful_shutdown=2)

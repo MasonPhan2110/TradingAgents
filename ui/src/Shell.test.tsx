@@ -11,8 +11,8 @@ const css: string = readFileSync(`${__dirname}/styles.css`, "utf8");
 
 vi.mock("./TodayScreen", () => ({ default: () => <div>Today screen</div> }));
 vi.mock("./TasksScreen", () => ({ default: () => <div>Control screen</div> }));
-vi.mock("./Reports", () => ({ default: () => <div>Reports screen</div> }));
-vi.mock("./Replay", () => ({ default: () => <div>Backtest screen</div> }));
+vi.mock("./ReportsScreen", () => ({ default: () => <div>Reports screen</div> }));
+vi.mock("./BacktestScreen", () => ({ default: () => <div>Backtest screen</div> }));
 vi.mock("./Account", () => ({ default: () => <div>Account screen</div> }));
 vi.mock("./Chart", () => ({ default: ({ symbol }: { symbol: string }) => <h1>Chart of {symbol}</h1> }));
 vi.mock("./Settings", () => ({ default: () => <div>Settings screen</div> }));

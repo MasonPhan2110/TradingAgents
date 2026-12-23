@@ -98,7 +98,7 @@ def test_host_is_normalised(tmp_path):
 
 @pytest.mark.parametrize("method,path", [
     ("GET", "/"), ("GET", "/api/events"), ("POST", "/api/login/tcbs"), ("POST", "/api/run/research"),
-    ("POST", "/api/replay/start"), ("GET", "/api/status"), ("GET", "/api/nope"),
+    ("POST", "/api/backtest"), ("GET", "/api/status"), ("GET", "/api/nope"),
 ])
 def test_every_path_is_403_without_jwt(tmp_path, method, path):
     r = get(make_app(tmp_path), path, PUB, method=method)

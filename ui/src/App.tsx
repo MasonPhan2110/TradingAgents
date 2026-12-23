@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import Account from "./Account";
+import BacktestScreen from "./BacktestScreen";
 import Chart from "./Chart";
 import ErrorBoundary from "./ErrorBoundary";
 import { activeHref, NAV, redirectOf } from "./nav";
 import PageSearch from "./PageSearch";
-import Replay from "./Replay";
-import Reports from "./Reports";
+import ReportsScreen from "./ReportsScreen";
 import RunScreen from "./RunScreen";
 import RunStrip from "./RunStrip";
 import Settings from "./Settings";
@@ -61,8 +61,8 @@ function Screens() {
           : route === "#/account" ? <Account />
           : route === "#/control" ? <TasksScreen />
           : route === "#/run" ? <RunScreen />
-          : route === "#/reports" ? <Reports />
-          : route === "#/replay" ? <Replay />
+          : route === "#/reports" ? <ReportsScreen />
+          : route === "#/replay" ? <BacktestScreen />
           : route === "#/settings" ? <Settings />
           : <Today />}
       </ErrorBoundary>

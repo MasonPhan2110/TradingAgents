@@ -26,12 +26,6 @@ test("a long banner is clamped to three lines", () => {
   expect(body).toMatch(/overflow:\s*hidden/);
 });
 
-test("the report list fills the box on the control screen", () => {
-  const body = readFileSync("src/styles.css", "utf8").match(/\n\.control-reports \.reports-list \{([^}]*)\}/)?.[1];
-  expect(body).toMatch(/width:\s*auto/);
-  expect(body).toMatch(/min-width:\s*0/);
-});
-
 test("lost offers a retry, announced politely and without taking the focus", () => {
   state = read({ kill: true }, true);
   render(<SystemBanners />);

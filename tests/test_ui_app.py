@@ -36,7 +36,7 @@ def test_every_route_only_reads(client):
     routes = [r for r in client.app.routes if isinstance(r, APIRoute)]
     view_routes = {r.path for r in routes if r.methods <= {"GET", "HEAD"}}
     assert {"/api/overview", "/api/account", "/api/account/whatif", "/api/status",
-            "/api/events", "/api/chart/{symbol}", "/api/replay", "/api/run"} <= view_routes
+            "/api/events", "/api/chart/{symbol}", "/api/run"} <= view_routes
     assert client.post("/api/overview").status_code == 405
 
 
@@ -314,8 +314,7 @@ def test_events_build_adds_a_chart_only_with_a_symbol(chart_client, monkeypatch)
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("replay", [None, SimpleNamespace(version=0, snapshot=lambda: {"status": "idle"})])
-def test_an_open_tab_leaves_the_session_and_gets_the_close_without_a_scan(tmp_path, monkeypatch, replay):
+def test_an_open_tab_leaves_the_session_and_gets_the_close_without_a_scan(tmp_path, monkeypatch):
     from tests.test_ui_views import DAY, _at, _live, _planned, _records
     from tradingagents import daily
 
@@ -324,15 +323,14 @@ def test_an_open_tab_leaves_the_session_and_gets_the_close_without_a_scan(tmp_pa
     loop = _live(config)
     loop.version = 7
     clock = {"now": _at(14, 58)}
-    name = "sse_stream" if replay is None else "_sse_with_replay"
-    stream, asked, builds = getattr(ui_app, name), {}, []
+    stream, asked, builds = ui_app.sse_stream, {}, []
 
     def capture(version, build, disconnected, **kw):
         asked.update(version=version, build=lambda: builds.append(1) or build())
         return stream(version, build, lambda: asyncio.sleep(0, True), poll_s=0)
 
-    monkeypatch.setattr(ui_app, name, capture)
-    app = ui_app.create_app(config, "VN30", loop=loop, now=lambda: clock["now"], dist=tmp_path / "no", replay=replay)
+    monkeypatch.setattr(ui_app, "sse_stream", capture)
+    app = ui_app.create_app(config, "VN30", loop=loop, now=lambda: clock["now"], dist=tmp_path / "no")
     TestClient(app, base_url="http://127.0.0.1").get("/api/events?symbol=HDB")
 
     evening = {"closes": {"VNINDEX": 1730.0}, "account": {"cash": 5.0, "positions": {}}}
@@ -366,56 +364,6 @@ def test_the_overview_reads_no_index_bars(chart_client, monkeypatch):
 
     monkeypatch.setattr(rank, "_index_bars", refuse)
     assert chart_client.get("/api/overview").status_code == 200
-
-
-# ---------------------------------------------------------------------------
-# Replay routes
-# ---------------------------------------------------------------------------
-
-
-@pytest.fixture
-def replay_client(tmp_path):
-    from tradingagents.ui.replay import ReplayEngine
-
-    config = {"results_dir": str(tmp_path), "market_db_path": str(tmp_path / "market.db")}
-    engine = ReplayEngine()
-    app = ui_app.create_app(config, "VN30", loop=None, dist=tmp_path / "no-build", replay=engine)
-    return TestClient(app, base_url="http://127.0.0.1")
-
-
-@pytest.mark.unit
-def test_replay_idle_before_start(replay_client):
-    r = replay_client.get("/api/replay")
-    assert r.status_code == 200
-    assert r.json()["status"] == "idle"
-
-
-@pytest.mark.unit
-def test_replay_start_returns_snapshot(replay_client):
-    r = replay_client.post("/api/replay/start", json={"capital": 5_000_000})
-    assert r.status_code == 200
-    assert r.json()["status"] in ("starting", "running", "done")
-
-
-@pytest.mark.unit
-def test_replay_stop(replay_client):
-    replay_client.post("/api/replay/start", json={"capital": 5_000_000})
-    r = replay_client.post("/api/replay/stop")
-    assert r.json()["status"] == "idle"
-
-
-@pytest.mark.unit
-def test_replay_speed(replay_client):
-    replay_client.post("/api/replay/start", json={"capital": 5_000_000, "speed": 100})
-    r = replay_client.post("/api/replay/speed", json={"speed": 50})
-    assert r.json()["speed"] == 50
-
-
-@pytest.mark.unit
-def test_replay_without_engine(client):
-    """When no replay engine is configured, GET returns idle."""
-    r = client.get("/api/replay")
-    assert r.json()["status"] == "idle"
 
 
 # ---------------------------------------------------------------------------
@@ -595,6 +543,18 @@ def test_report_read(reports_client):
     r = reports_client.get("/api/reports/DAILY-VN30-morning_2026-11-12_07-00-35.md")
     assert r.status_code == 200
     assert "Morning report" in r.json()["content"]
+
+
+@pytest.mark.unit
+def test_report_files(reports_client, tmp_path):
+    root = tmp_path / "final_reports" / "VN30_2026-11-12_09-00-00"
+    root.mkdir()
+    (root / "_index.md").write_text("## I. Decision\n- [CIO](cio.md)\n")
+    (root / "cio.md").write_text("x")
+    r = reports_client.get(f"/api/reports/{root.name}/files")
+    assert r.status_code == 200
+    assert r.json() == [{"path": "cio.md", "title": "CIO", "group": "Decision"}]
+    assert reports_client.get("/api/reports/nope/files").status_code == 404
 
 
 @pytest.mark.unit

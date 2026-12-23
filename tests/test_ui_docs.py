@@ -52,3 +52,19 @@ def test_the_tasks_and_run_screens_are_described(section):
         "Chạy lại từ đầu", "Log chạy", "Lệnh chạy từ terminal không hiện",
     ]) == []
     assert "Tạm thời chưa có" not in section
+
+
+@pytest.mark.unit
+def test_the_reports_screens_are_described(section):
+    assert _missing(section, [
+        "Màn Báo cáo", "#/reports", "Mã hoặc ngày", "21/12", "Mục lục", "Các file", "Trước", "Tiếp", "Quyết định của CIO",
+        "#/reports?report=…&file=…",
+    ]) == []
+
+
+@pytest.mark.unit
+def test_the_backtest_screen_is_described(section):
+    assert _missing(section, [
+        "Màn Backtest", "#/replay", "300.000.000", "10.000.000", "×10", "Tua tới phiên", "Dừng hẳn", "21 phiên", "08:30",
+        "không gọi model", "trước 23/12/2026",
+    ]) == []

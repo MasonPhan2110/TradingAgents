@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -912,7 +913,10 @@ def settle(config: dict, basket: str, quick_llm=None, today: str | None = None,
             r["outcome"]["capital_return"] = r["outcome"]["picks_return"] * r["stance"]["exposure_pct"] / 100
         if quick_llm is not None:
             r["lesson"] = _lesson(quick_llm, r)
+        # The file's time says when the plan was saved (_saved_by, load_rankings' order): keep it.
+        saved = path.stat()
         path.write_text(json.dumps(r, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.utime(path, ns=(saved.st_atime_ns, saved.st_mtime_ns))
         settled += 1
     return settled
 
@@ -1054,14 +1058,26 @@ def first_breadth_hit(history: list[tuple[str, dict]], after: str, rules: list[B
     return None
 
 
+def _saved_by(path: Path, as_of: str, now: datetime) -> bool:
+    """Whether the ranking file existed at ``now``: its name holds the date ranked and the time saved."""
+    try:
+        named = datetime.strptime(path.stem.split("_", 1)[1], "%Y-%m-%d_%H%M%S").astimezone(HANOI)   # machine's clock
+    except ValueError:
+        return as_of < now.date().isoformat()
+    # The name's date is the date ranked, not saved (--as-of, a pass past midnight): the file's time may be later.
+    return max(named, datetime.fromtimestamp(path.stat().st_mtime, HANOI)) <= now
+
+
 def watch(config: dict, basket: str, today: str | None = None, index_bars: Callable | None = None,
-          breadth: list[tuple[str, dict]] | None = None) -> Watch | None:
+          breadth: list[tuple[str, dict]] | None = None, now: datetime | None = None) -> Watch | None:
     """The latest ranking's stance checked against the index closes since, and against the
     evenings' breadth readings (``breadth``, the journal's by default): which tranches have
     triggered, whether the cut has, and the exposure the plan calls for today.
-    None when there is no ranking, or the latest was made without a stance."""
-    today = today or date.today().isoformat()
-    ranked = [(p, r) for p, r in load_rankings(config, basket) if r["as_of"] <= today]
+    None when there is no ranking, or the latest was made without a stance.
+    With ``now``, only what was known then is read: rankings saved and sessions closed by it."""
+    today = today or (now.date() if now else date.today()).isoformat()
+    ranked = [(p, r) for p, r in load_rankings(config, basket)
+              if r["as_of"] <= today and (now is None or _saved_by(p, r["as_of"], now))]
     if not ranked or not ranked[-1][1].get("stance"):
         return None                  # an older plan is not today's when the latest ranking had none
     path, latest = ranked[-1]
@@ -1076,13 +1092,16 @@ def watch(config: dict, basket: str, today: str | None = None, index_bars: Calla
             bars[code] = (index_bars or _index_bars)(code, today)
         except Exception as exc:  # noqa: BLE001 — its triggers stay unchecked
             logger.warning("Index %s unavailable: %s", code, exc)
-    history = [(d, b) for d, b in (breadth_history(config, basket) if breadth is None else breadth) if d <= today]
+    history = [(d, b) for d, b in (breadth_history(config, basket) if breadth is None else breadth) if d <= today
+               and (now is None or session_closed(d, now))]
     for t in triggers:
         hits = []
         if t.rule:
             series = bars.get(t.rule.index)
+            if now is not None:
+                series = closed_bars(series, today, now)
             if series is not None and not series.empty:
-                hits.append(first_hit(closed_bars(series, today), latest["as_of"], t.rule))
+                hits.append(first_hit(closed_bars(series, today, now), latest["as_of"], t.rule))
                 t.last_close = float(series["Close"].iloc[-1])
             else:
                 hits.append(None)

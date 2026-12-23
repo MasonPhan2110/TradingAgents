@@ -7,8 +7,8 @@ import { NAV, redirectOf } from "./nav";
 
 vi.mock("./TodayScreen", () => ({ default: () => <div>Today screen</div> }));
 vi.mock("./TasksScreen", () => ({ default: () => <div>Control screen</div> }));
-vi.mock("./Reports", () => ({ default: () => <div>Reports screen</div> }));
-vi.mock("./Replay", () => ({ default: () => <div>Backtest screen</div> }));
+vi.mock("./ReportsScreen", () => ({ default: () => <div>Reports screen</div> }));
+vi.mock("./BacktestScreen", () => ({ default: () => <div>Backtest screen</div> }));
 vi.mock("./Account", () => ({ default: () => <div>Account screen</div> }));
 const mounted = vi.fn();
 vi.mock("./Chart", () => ({ default: ({ symbol, back }: { symbol: string; back: { href: string; label: string } }) => {

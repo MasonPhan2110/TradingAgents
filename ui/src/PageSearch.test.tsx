@@ -18,7 +18,7 @@ const open = () => fireEvent.click(opener());
 const type = (value: string) => fireEvent.change(box(), { target: { value } });
 const options = () => screen.queryAllByRole("option").map((o) => o.querySelector("span")?.textContent ?? o.textContent);
 const press = (key: string) => fireEvent.keyDown(box(), { key });
-const PAGES = ["Hôm nay", "Tài khoản", "Báo cáo", "Backtest", "Tác vụ và hệ thống", "Cài đặt"];
+const PAGES = ["Hôm nay", "Tài khoản", "Báo cáo", "Kết quả", "Backtest", "Tác vụ và hệ thống", "Cài đặt"];
 
 test("the button opens the box, focuses it and lists the screens", () => {
   render(<PageSearch />);
@@ -55,6 +55,10 @@ test("matching ignores case and Vietnamese marks, screens before the code", () =
   expect(suggest("TAI").map((s) => s.label)).toEqual(["Tài khoản", "TAI"]);
   expect(suggest("tac vu").map((s) => s.label)).toEqual(["Tác vụ và hệ thống"]);
   expect(suggest("  ").map((s) => s.label)).toEqual(PAGES);
+});
+
+test("the search offers the results screen", () => {
+  expect(suggest("ket qua")).toEqual([{ href: "#/results", label: "Kết quả", hint: "Màn" }]);
 });
 
 test("the search offers the settings page", () => {

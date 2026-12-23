@@ -486,7 +486,7 @@ export default function Chart({ symbol, back }: { symbol: string; back: { href: 
           {shown ? <Head symbol={symbol} data={shown} alerts={alerts} /> : <h1>{symbol}</h1>}
         </div>
         {error && <p>{error.endsWith(": 404")
-          ? `Chưa có dữ liệu cho mã ${symbol}. Chỉ xem được mã trong kế hoạch hoặc đang giữ.`
+          ? `Chưa có dữ liệu cho mã ${symbol}. Chỉ xem được mã trong kế hoạch, đang giữ hoặc đã thu thập giá.`
           : `Lỗi tải biểu đồ: ${error}`}</p>}
         {!shown && !error && <p>Đang tải…</p>}
         {gap && (

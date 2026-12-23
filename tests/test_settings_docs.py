@@ -79,7 +79,7 @@ def test_ac37_one_time_setup_gives_the_three_ways_and_links():
 @pytest.mark.unit
 def test_ac38_web_section_lists_the_page_and_mentions_migrate():
     web = _section("## 3m.")
-    assert "| Cài đặt | `#/settings` | Cài đặt |" in web
+    assert "| Cài đặt | `#/settings` | không có; mở từ màn Tác vụ" in web  # off the phone menu since the results screen
     read_only = next(line for line in web.splitlines() if line.startswith("- **Dòng chỉ đọc**"))
     assert "`tradingagents settings migrate`" in read_only
     assert "`.env`" in read_only

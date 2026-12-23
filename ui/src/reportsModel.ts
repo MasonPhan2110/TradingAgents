@@ -2,6 +2,7 @@
 import { Marked, type Tokens } from "marked";
 import type { Report, ReportFile } from "./api";
 import { fold } from "./format";
+import { rankingHref } from "./resultsModel";
 import { AGENT_NAMES } from "./runModel";
 import { ROOMS } from "./statusText";
 
@@ -45,8 +46,19 @@ const HEADINGS = new Map([
 /** "Summary" is only a file's name: as a heading it is a model's own word for something else. */
 export const fileTitle = (title: string) => (title === "Summary" ? "Tất cả các mã" : HEADINGS.get(title) ?? title);
 
-export function address({ filter, report, file }: { filter?: string; report?: string; file?: string }): string {
-  const params = Object.entries({ filter: filter === "all" ? "" : filter, report, file })
+/** Where a report was opened from: the list and its filter, or a ranking on the results screen. */
+export type Origin = { filter?: string; from?: "results"; ranking?: string };
+
+export function originOf(params: URLSearchParams): Origin {
+  const filter = FILTERS.find(([id]) => id === params.get("filter"))?.[0] ?? "all";
+  return params.get("from") === "results" ? { filter, from: "results", ranking: params.get("ranking") ?? "" } : { filter };
+}
+
+export const backTo = ({ filter, from, ranking }: Origin) => (from
+  ? { href: rankingHref(ranking || null), label: "Kết quả" } : { href: address({ filter }), label: "Danh sách báo cáo" });
+
+export function address({ filter, report, file, from, ranking }: Origin & { report?: string; file?: string }): string {
+  const params = Object.entries({ filter: filter === "all" ? "" : filter, report, file, from, ranking })
     .flatMap(([key, value]) => (value ? [`${key}=${encodeURIComponent(value)}`] : []));
   return ["#/reports", params.join("&")].filter(Boolean).join("?");
 }

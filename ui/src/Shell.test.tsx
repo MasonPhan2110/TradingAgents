@@ -39,7 +39,7 @@ test.each(["", "#/", "#/control", "#/replay", "#/account", "#/chart/TCB"])(
   "menu, search, theme button and status line are on %j", (hash) => {
     window.location.hash = hash;
     render(<App />);
-    expect(within(nav()).getAllByRole("link")).toHaveLength(6);
+    expect(within(nav()).getAllByRole("link")).toHaveLength(7);
     expect(screen.getByRole("button", { name: "Tìm màn, mã" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^Giao diện:/ })).toBeInTheDocument();
     expect(screen.getByRole("main").querySelector(".status-line")).not.toBeNull();
@@ -154,6 +154,8 @@ describe("styles.css", () => {
     expect(nav).toMatch(/position: fixed;[\s\S]*bottom: 0/);
     expect(Number(/z-index: (\d+)/.exec(nav)![1])).toBeLessThan(50);
     expect(phone()).toMatch(/\.nav-item \{[^}]*min-height: 44px/);
+    expect(phone()).toMatch(/\.nav-item\.off-phone \{ display: none/);
+    expect(nav).toContain("repeat(6, minmax(0, 1fr))");
     expect(phone()).toMatch(/\.content \{[^}]*calc\(54px \+ env\(safe-area-inset-bottom\)/);
   });
 

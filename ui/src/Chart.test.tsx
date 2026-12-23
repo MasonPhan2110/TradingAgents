@@ -430,12 +430,23 @@ test("a server older than the page: price from the last candle, no sentence, hol
   expect(screen.queryByRole("heading", { name: "Kế hoạch" })).toBeNull();
 });
 
+test("a listing neither held nor in the plan says so, and has no stop or buying zone", async () => {
+  await open({ ...DATA, held: false, plan_reason: null, alerts: [], real_trades: [], paper_trades: [],
+    levels: { entry_zone: null, stop: null, take_profit: null, cost: null },
+    tile: tile({ symbol: "TCB", price: 21650, ref: 21950, action: null, plan_stop: null }) });
+  expect(document.querySelector(".detail-head")).toHaveTextContent("Không có trong kế hoạch và chưa nắm giữ.");
+  expect(box("Kế hoạch")).toHaveTextContent(/^Kế hoạchKhông có trong kế hoạch\.$/);
+  expect(screen.queryByRole("heading", { name: "Đang giữ" })).toBeNull();
+  expect([...box("Các mức giá").querySelectorAll(".kv")].map((k) => k.firstElementChild!.textContent)).toEqual(["Giá"]);
+  expect(screen.queryByText(/Cắt lỗ|Vùng mua/, { selector: ".kv *" })).toBeNull();
+});
+
 test("an unknown listing says which ones can be viewed", async () => {
   const { getChart } = await import("./api");
   await mocks();
   vi.mocked(getChart).mockRejectedValue(new Error("/api/chart/XYZ?tf=day: 404"));
   render(<Chart symbol="XYZ" back={BACK} />);
-  expect(await screen.findByText("Chưa có dữ liệu cho mã XYZ. Chỉ xem được mã trong kế hoạch hoặc đang giữ.")).toBeInTheDocument();
+  expect(await screen.findByText("Chưa có dữ liệu cho mã XYZ. Chỉ xem được mã trong kế hoạch, đang giữ hoặc đã thu thập giá.")).toBeInTheDocument();
   expect(screen.queryByText(/Lỗi tải biểu đồ/)).toBeNull();
 });
 

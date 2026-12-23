@@ -6,6 +6,8 @@ import ErrorBoundary from "./ErrorBoundary";
 import { activeHref, NAV, redirectOf } from "./nav";
 import PageSearch from "./PageSearch";
 import ReportsScreen from "./ReportsScreen";
+import type { Memory } from "./ResultsParts";
+import ResultsScreen from "./ResultsScreen";
 import RunScreen from "./RunScreen";
 import RunStrip from "./RunStrip";
 import Settings from "./Settings";
@@ -37,8 +39,9 @@ export default function App() {
 function Screens() {
   const raw = useHash();
   const chartMatch = raw.match(/^#\/chart\/([A-Z0-9]+)$/);
-  // where a chart's back button leads: the last of these two screens that was open
+  // where a chart's back button leads: the last of these three screens that was open, the results with the detail shown
   const back = useRef({ href: "#/", label: "Hôm nay" });
+  const memory = useRef<Memory>(new Map());
 
   const redirect = redirectOf(raw);
   if (redirect) {
@@ -50,8 +53,8 @@ function Screens() {
   const current = activeHref(raw);
   // the run screen is reached from the tasks screen, so the menu keeps that one lit
   const route = chartMatch ? raw : raw.split("?")[0] === "#/run" ? "#/run" : current.split("?")[0];
-  if (!chartMatch && (route === "#/" || route === "#/account"))
-    back.current = NAV.find((i) => i.href === route)!;
+  if (!chartMatch && (route === "#/" || route === "#/account" || route === "#/results"))
+    back.current = { href: route === "#/results" ? raw : route, label: NAV.find((i) => i.href === route)!.label };
   return (
     <Shell current={current} route={route}>
       {/* one chart screen for every listing, so its code strip keeps the focus */}
@@ -62,6 +65,7 @@ function Screens() {
           : route === "#/control" ? <TasksScreen />
           : route === "#/run" ? <RunScreen />
           : route === "#/reports" ? <ReportsScreen />
+          : route === "#/results" ? <ResultsScreen hash={raw} memory={memory.current} />
           : route === "#/replay" ? <BacktestScreen />
           : route === "#/settings" ? <Settings />
           : <Today />}
@@ -87,7 +91,7 @@ function Shell({ current, route, children }: { current: string; route: string; c
           <PageSearch />
           <nav className="nav" aria-label="Các màn">
             {NAV.map((i) => (
-              <a key={i.href} href={i.href} className="nav-item" aria-label={i.label}
+              <a key={i.href} href={i.href} className={i.phone === false ? "nav-item off-phone" : "nav-item"} aria-label={i.label}
                 aria-current={current === i.href ? "page" : undefined}
                 // an address that names a part of its screen scrolls there itself
                 onClick={() => { if (!i.href.includes("?")) window.scrollTo(0, 0); }}>

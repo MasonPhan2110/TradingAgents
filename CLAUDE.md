@@ -57,7 +57,7 @@ vnstock and vnstock_quant are installed from vnstocks.com's own index (`--extra-
    - `collect.py`: one-minute bars and the whole market's trade tape in `data/market.db`, a record that cannot be rebuilt (a tape exists only on its day); paced and resumable.
    - `upkeep.py`: housekeeping and backup.
    - `services.py`: `up`, `down`, `status`: DocGraph and the bot apart from any terminal; `down` stops only what `up` started.
-   - `ui/` (React) and `tradingagents/ui/` (FastAPI): `tradingagents ui`, read only on 127.0.0.1; `scanloop` runs `scan.run` every 2 minutes in the session (no review), `views` builds each screen from the records, `pnl` computes the account's profit and loss.
+   - `ui/` (React) and `tradingagents/ui/` (FastAPI): `tradingagents ui`, read only on 127.0.0.1; `scanloop` runs `scan.run` every 2 minutes in the session (no review), `views` builds each screen from the records, `pnl` computes the account's profit and loss, `results` measures what the AI said against later prices (`measure`: the evidence rules; its file in `<results_dir>/results/` is derived).
 5. **Inputs:**
    - Vendors in `dataflows/vendors/`: `tcbs.py` (account, quotes, bars), `vnstock_source.py` (statements, bars, index bars), `vnstock_quant_engine.py` (indicators and ratios), `vnnews.py` (Vietnamese press RSS and market commentary).
    - `research.py`: broker PDFs, from the inbox or by link, read into notes; cards read their calls, thesis and risks, and what sector reports say of a listing.

@@ -16,11 +16,11 @@ const section = (head: string) => {
 };
 
 test("AC-6: the settings page is the menu's last item", () => {
-  expect(NAV.at(-1)).toEqual({ href: "#/settings", label: "Cài đặt", short: "Cài đặt" });
+  expect(NAV.at(-1)).toEqual({ href: "#/settings", label: "Cài đặt", short: "Cài đặt", phone: false });
 });
 
 test("AC-39: the guide's menu table names the settings page", () => {
-  expect(section("### Khung trang")).toContain("| Cài đặt | `#/settings` | Cài đặt |");
+  expect(section("### Khung trang")).toContain("| Cài đặt | `#/settings` | không có; mở từ màn Tác vụ");
 });
 
 test.each([

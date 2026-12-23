@@ -8,6 +8,7 @@ import { NAV, redirectOf } from "./nav";
 vi.mock("./TodayScreen", () => ({ default: () => <div>Today screen</div> }));
 vi.mock("./TasksScreen", () => ({ default: () => <div>Control screen</div> }));
 vi.mock("./ReportsScreen", () => ({ default: () => <div>Reports screen</div> }));
+vi.mock("./ResultsScreen", () => ({ default: () => <div>Results screen</div> }));
 vi.mock("./BacktestScreen", () => ({ default: () => <div>Backtest screen</div> }));
 vi.mock("./Account", () => ({ default: () => <div>Account screen</div> }));
 const mounted = vi.fn();
@@ -36,13 +37,19 @@ const go = (hash: string) => act(() => {
 test("menu: the items in order, with a short label for the phone menu", () => {
   expect(NAV.map((i) => [i.href, i.label, i.short])).toEqual([
     ["#/", "Hôm nay", "Hôm nay"], ["#/account", "Tài khoản", "Tài khoản"],
-    ["#/reports", "Báo cáo", "Báo cáo"], ["#/replay", "Backtest", "Backtest"],
+    ["#/reports", "Báo cáo", "Báo cáo"], ["#/results", "Kết quả", "Kết quả"], ["#/replay", "Backtest", "Backtest"],
     ["#/control", "Tác vụ và hệ thống", "Tác vụ"], ["#/settings", "Cài đặt", "Cài đặt"]]);
   render(<App />);
   const links = within(nav()).getAllByRole("link");
   expect(links.map((l) => l.getAttribute("href"))).toEqual(NAV.map((i) => i.href));
   expect(links.map((l) => l.getAttribute("aria-label"))).toEqual(NAV.map((i) => i.label));
   expect(links.map((l) => l.querySelector(".nav-short")?.textContent ?? null)).toEqual(NAV.map((i) => i.short));
+});
+
+test("the phone menu keeps six items: only the settings leave it", () => {
+  render(<App />);
+  expect(within(nav()).getAllByRole("link").filter((l) => l.classList.contains("off-phone")).map((l) => l.getAttribute("href")))
+    .toEqual(["#/settings"]);
 });
 
 const current = () => within(nav()).getAllByRole("link").filter((l) => l.hasAttribute("aria-current"));
@@ -52,6 +59,7 @@ test.each([
   ["#/?section=alerts", "Today screen", "Hôm nay"], ["#/?symbol=FPT", "Today screen", "Hôm nay"],
   ["#/account", "Account screen", "Tài khoản"],
   ["#/replay", "Backtest screen", "Backtest"],
+  ["#/results", "Results screen", "Kết quả"], ["#/results?rating=Buy", "Results screen", "Kết quả"],
   ["#/control", "Control screen", "Tác vụ và hệ thống"], ["#/control?section=run", "Control screen", "Tác vụ và hệ thống"],
   ["#/control?section=login", "Control screen", "Tác vụ và hệ thống"],
   ["#/reports", "Reports screen", "Báo cáo"], ["#/reports?report=a.md", "Reports screen", "Báo cáo"],
@@ -105,7 +113,7 @@ test.each(["TCB", "E1VFVN30"])("chart route %s renders Chart under Hôm nay", (c
   expect(current().map((l) => l.getAttribute("aria-label"))).toEqual(["Hôm nay"]);
 });
 
-test("a chart goes back to whichever of Hôm nay and Tài khoản was open last", () => {
+test("a chart goes back to whichever of Hôm nay, Tài khoản and Kết quả was open last, with the detail shown there", () => {
   window.location.hash = "#/chart/TCB";
   render(<App />);
   const back = () => screen.getByRole("link", { name: /^← / });
@@ -118,6 +126,12 @@ test("a chart goes back to whichever of Hôm nay and Tài khoản was open last"
   go("#/?symbol=TCB");
   go("#/chart/HDB");
   expect(back()).toHaveTextContent("← Hôm nay");
+  go("#/results?advice=trim");
+  go("#/reports");
+  go("#/chart/HDB");
+  go("#/chart/TCB");
+  expect(back()).toHaveTextContent("← Kết quả");
+  expect(back()).toHaveAttribute("href", "#/results?advice=trim");
 });
 
 test("switching the listing keeps the chart screen mounted, and an error clears with the next one", () => {

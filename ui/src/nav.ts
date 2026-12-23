@@ -2,14 +2,15 @@ import { hashParams } from "./hashParams";
 
 const REPORTS = "#/reports";
 
-/** The menu's screens in order; the search offers the same. `short` is the phone menu's label. */
-export const NAV: { href: string; label: string; short: string }[] = [
+/** The menu's screens in order; the search offers the same. `short` is the phone menu's label; `phone: false` leaves it out there. */
+export const NAV: { href: string; label: string; short: string; phone?: false }[] = [
   { href: "#/", label: "Hôm nay", short: "Hôm nay" },
   { href: "#/account", label: "Tài khoản", short: "Tài khoản" },
   { href: REPORTS, label: "Báo cáo", short: "Báo cáo" },
+  { href: "#/results", label: "Kết quả", short: "Kết quả" },
   { href: "#/replay", label: "Backtest", short: "Backtest" },
   { href: "#/control", label: "Tác vụ và hệ thống", short: "Tác vụ" },
-  { href: "#/settings", label: "Cài đặt", short: "Cài đặt" },
+  { href: "#/settings", label: "Cài đặt", short: "Cài đặt", phone: false },
 ];
 
 /** The menu item a hash belongs to; a chart, an empty or an unknown address is Hôm nay. */

@@ -224,6 +224,7 @@ function System({ status, tasks }: { status: Status; tasks: Tasks | null }) {
         <div className="kv" key={label}><span className="second">{label}</span><span className={tone}>{value ?? "—"}</span></div>
       ))}
       <p className="muted">KILL chỉ xem được ở đây, không bật hay tắt được. Số lượt tranh luận đặt trong cấu hình.</p>
+      <a className="btn" href="#/settings">Cài đặt</a>
     </section>
   );
 }

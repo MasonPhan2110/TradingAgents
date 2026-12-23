@@ -108,14 +108,11 @@ export type Backtest = {
   unchecked: string[];   // indices the plans' rules could not read
 };
 
-export async function postBacktest(capital: number): Promise<Backtest> {
+/** A POST whose refusal carries the server's own words. */
+async function post<T>(path: string, init: RequestInit = {}): Promise<T> {
   let response: Response;
   try {
-    response = await fetch("/api/backtest", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ capital }),
-    });
+    response = await fetch(path, { method: "POST", ...init });
   } catch {
     throw new Error("Không gửi được yêu cầu. Kiểm tra tradingagents ui còn chạy không.");
   }
@@ -123,7 +120,68 @@ export async function postBacktest(capital: number): Promise<Backtest> {
     const body = (await response.json().catch(() => null)) as { detail?: unknown } | null;
     throw new Error(typeof body?.detail === "string" ? body.detail : `Máy chủ báo lỗi ${response.status}.`);
   }
-  return response.json() as Promise<Backtest>;
+  return response.json() as Promise<T>;
+}
+
+export function postBacktest(capital: number): Promise<Backtest> {
+  return post("/api/backtest", { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ capital }) });
+}
+
+/** How much the measured cases allow to be said. */
+export type Evidence = "none" | "few" | "useful" | "useless";
+export type QuestionId = "picks" | "tranches" | "stops" | "advice" | "ratings";
+/** Returns and differences are fractions; `mean` is null while nothing is measured. */
+export type Summary = { mean: number | null; good: number; measured: number; windows: number; level: Evidence };
+export type PicksFigures = {
+  done: number; picks: number | null; basket: number | null; etf: number | null; diff: number | null;
+  beat: number | null; of: number | null; end: string | null;
+};
+export type PicksRow = {
+  id: string; as_of: string; start: string | null; h5: PicksFigures; h20: PicksFigures; lesson: string | null;
+  rows: { rank: number; symbol: string; weight: number; r5: number | null; r20: number | null }[];
+};
+export type TrancheRow = {
+  id: string; as_of: string; start: string | null; end: string | null; done: number;
+  exposure: number | null;    // percent of the capital
+  plan: number | null; all_in: number | null; diff: number | null;
+  unchecked: string[];        // the tranches, by number, and "cut"
+  reason: "no_stance" | null;
+};
+export type StopRow = {
+  day: string; symbol: string; stop: number; close: number; done: number;
+  r5: number | null; r20: number | null; end5: string | null; end20: string | null;
+};
+export type Lot = {
+  day: string; symbol: string; ret: number | null; etf: number | null; diff: number | null; done: number;
+  start: string | null; end: string | null;
+};
+/** One advice or rating: `side` 1 is right above the VN30, -1 below it, 0 is not graded. */
+export type MeasuredGroup = {
+  key: string; side: 1 | 0 | -1; count: number; beat: number; mean: number | null; right: number | null;
+  order: string | null; lots: Lot[];
+};
+export type Results = {
+  schema_version: number; computed_at: string; closes_to: string; title: string; sub: string;
+  missing: string[]; skipped: string[];
+  questions: { id: QuestionId; answer: string; value: string; count: string; level: Evidence }[];
+  picks: { h5: Summary; h20: Summary; rows: PicksRow[] };
+  tranches: Summary & { saved: { mean: number | null; count: number }; given_up: { mean: number | null; count: number }; rows: TrancheRow[] };
+  stops: Summary & { lower5: number; measured5: number; mean5: number | null; rows: StopRow[] };
+  advice: Summary & { groups: MeasuredGroup[] };
+  ratings: Summary & { groups: MeasuredGroup[] };
+  upcoming: { date: string; label: string }[];
+};
+export type ResultsView = {
+  running: boolean; started_at: string | null; blocked: string | null;
+  error: { at: string; message: string } | null; result: Results | null;
+};
+
+export function getResults(): Promise<ResultsView> {
+  return getJSON("/api/results");
+}
+
+export function postResults(): Promise<ResultsView> {
+  return post("/api/results");
 }
 
 export type RunStatus = {

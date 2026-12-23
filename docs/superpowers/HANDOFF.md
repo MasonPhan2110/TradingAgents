@@ -1,12 +1,12 @@
 # Bàn giao: giao diện web TradingAgents
 
-Cập nhật: 23/12/2026 · Nhánh `vn-market` · Phần 1–4 đã commit, phần 5 đã làm, đã commit
+Cập nhật: 23/12/2026 · Nhánh `vn-market` · Giao diện 5 phần đã commit; màn "Kết quả" đã làm, đã commit
 
 ## Mở lại ở phiên Claude mới
 
 Dán câu sau:
 
-> Đọc `docs/superpowers/HANDOFF.md` (mục "Thiết kế lại giao diện"). Cả 5 phần của giao diện đã làm xong. Kiểm tra `git status` xem phần 5 đã commit chưa, rồi hỏi tôi muốn làm gì tiếp; việc nhỏ còn lại nằm ở các mục "Còn nhỏ, chưa sửa".
+> Đọc `docs/superpowers/HANDOFF.md` (mục "Thiết kế lại giao diện"). Cả 5 phần của giao diện và màn "Kết quả" đã làm xong, đã commit. Hỏi tôi muốn làm gì tiếp; việc nhỏ còn lại nằm ở các mục "Còn nhỏ, chưa sửa".
 
 Các skill của superpowers 5.0.7 đã cài và bật, nhưng có thể không hiện trong danh sách skill của phiên. Khi đó, đọc trực tiếp các file sau:
 
@@ -88,9 +88,21 @@ Spec `specs/2026-12-23-ui-redesign-5-reports-backtest-design.md`, plan `plans/20
   - Địa chỉ `#/reports?filter=&report=&file=` là trạng thái của màn; bấm mục lục không đổi địa chỉ.
 - **Còn nhỏ, chưa sửa:** `rank.settle` ghi file không nguyên tử (có từ trước); yêu cầu backtest không bao giờ trả lời thì nút chạy bị khóa tới khi tải lại trang; phần nào của xếp hạng quá ngắn thì nằm thẳng trong `_index.md` nên không có trong danh sách file (chưa gặp trên dữ liệu thật).
 
+### Màn "Kết quả": đã làm, đã commit
+
+Spec `specs/2026-12-23-results-screen-design.md`, plan `plans/2026-12-23-results-screen.md`, sổ ghi `.superpowers/sdd/2026-12-23-results-screen/progress.md`.
+
+- **File mới:** `tradingagents/ui/measure.py` (đo và mức bằng chứng), `tradingagents/ui/results.py` (tính, lưu, `GET`/`POST /api/results`); `ui/src/resultsModel.ts`, `ResultsScreen.tsx`, `ResultsDetail.tsx`, `ResultsParts.tsx`. `rank.holdings_at` tách từ `rank.watch`.
+- **Phải giữ:**
+  - Mọi con số, câu trả lời ngắn và mức bằng chứng do máy chủ gửi; trang chỉ hiển thị. Tiêu đề và câu trả lời không được mâu thuẫn với số hay với mức bằng chứng.
+  - Mức cắt lỗ ghi theo giá lúc đó, còn giá vnstock đã điều chỉnh cổ tức: đổi mức theo tỷ lệ với giá đã thu thập, ưu tiên bảng từng lệnh khớp vì nến 1 phút cũ có thể bị ghi đè bằng giá đã điều chỉnh.
+  - Ngưỡng 10 đợt tách biệt và 2,8 lần sai số chuẩn không được hạ để có kết luận sớm. Các đợt vẫn chồng nhau một phần, nên 2,3 cho khoảng 10% kết luận do may rủi (mô phỏng); 2,8 đưa về khoảng 5%.
+  - Báo cáo của bản xếp hạng được lưu ngay trước file xếp hạng (cho lệch tối đa 60 giây); không khớp rõ một bản thì ẩn nút.
+- **Còn nhỏ, chưa sửa:** bấm chạy một lệnh khác trong lúc đang tính kết quả thì không bị chặn (chiều ngược lại có chặn); mã đã chia cổ tức mà không có giá thu thập vào hoặc trước ngày ghi mức thì mức không được đổi, có thể báo thủng sai; chép lại file xếp hạng làm đổi giờ file thì câu 3 mất mức cắt lỗ của bản đó mà không báo.
+
 ### Việc còn lại
 
-- **Màn Cài đặt** (`#/settings`, PR #1) đã gộp vào khung mới: mục thứ 6 của menu, nội dung giữ như cũ, chưa thiết kế lại.
+- **Màn Cài đặt** (`#/settings`, PR #1) đã gộp vào khung mới: mục thứ 7 của menu (không có trên điện thoại), nội dung giữ như cũ, chưa thiết kế lại.
 
 ## Quy ước đã chốt (giữ nguyên cho các dự án con sau)
 

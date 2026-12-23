@@ -264,6 +264,7 @@ describe("reason", () => {
     ["held under the stop", { price: 59400 }, null, "Đang dưới mức cắt lỗ 300 đồng (0,5%)."],
     ["held, no stop", { stop: null }, null, "Chưa có mức cắt lỗ."],
     ["not held, nothing due", { held: false }, null, "Trong kế hoạch, chưa có việc."],
+    ["neither held nor in the plan", { held: false, action: null, stop: null }, null, "Không có trong kế hoạch và chưa nắm giữ."],
   ])("%s", (_name, more, a, text) => {
     expect(reason(held({ todo: null, ...more }), a, false)).toBe(text);
   });

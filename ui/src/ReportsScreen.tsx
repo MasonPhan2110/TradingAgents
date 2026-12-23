@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { getReports, type Report } from "./api";
 import { useHashParams } from "./hashParams";
 import ReportReader from "./ReportReader";
-import { address, dayOf, FILTERS, matches, reportTitle } from "./reportsModel";
+import { address, backTo, dayOf, FILTERS, matches, originOf, reportTitle } from "./reportsModel";
 import { useStatus } from "./status";
 
 function List({ reports, filter, query, onQuery }: {
@@ -60,7 +60,8 @@ function List({ reports, filter, query, onQuery }: {
 export default function ReportsScreen() {
   const { params } = useHashParams();
   const name = params.get("report") || null;
-  const filter = FILTERS.find(([id]) => id === params.get("filter"))?.[0] ?? "all";
+  const origin = originOf(params);
+  const back = backTo(origin);
   const [reports, setReports] = useState<Report[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [query, setQuery] = useState("");
@@ -107,8 +108,8 @@ export default function ReportsScreen() {
 
   return (
     <div className="account reports" ref={screen}>
-      {report ? <ReportReader key={report.name} report={report} file={params.get("file")} filter={filter} />
-        : reports && !name ? <List reports={reports} filter={filter} query={query} onQuery={setQuery} />
+      {report ? <ReportReader key={report.name} report={report} file={params.get("file")} origin={origin} />
+        : reports && !name ? <List reports={reports} filter={origin.filter!} query={query} onQuery={setQuery} />
         : (
           <>
             <h1 tabIndex={-1}>Báo cáo</h1>
@@ -117,7 +118,7 @@ export default function ReportsScreen() {
                 Không đọc được danh sách báo cáo. <button type="button" className="btn" onClick={() => load(name)}>Thử lại</button>
               </p>
             ) : missing && checked === name ? (
-              <p>Không tìm thấy báo cáo này. <a className="btn" href={address({ filter })}>Danh sách báo cáo</a></p>
+              <p>Không tìm thấy báo cáo này. <a className="btn" href={back.href}>{back.label}</a></p>
             ) : <p>Đang tải…</p>}
           </>
         )}

@@ -494,9 +494,10 @@ Khung này giống nhau ở mọi màn.
 | Hôm nay | `#/` (biểu đồ một mã cũng tính là mục này) | Hôm nay |
 | Tài khoản | `#/account` | Tài khoản |
 | Báo cáo | `#/reports` | Báo cáo |
+| Kết quả | `#/results` | Kết quả |
 | Backtest | `#/replay` | Backtest |
 | Tác vụ và hệ thống | `#/control` | Tác vụ |
-| Cài đặt | `#/settings` | Cài đặt |
+| Cài đặt | `#/settings` | không có; mở từ màn Tác vụ hoặc ô tìm nhanh |
 
 Bấm vào một mã ở bất kỳ đâu thì mở màn **Chi tiết một mã** (`#/chart/<MÃ>`).
 
@@ -507,7 +508,7 @@ Bấm vào một mã ở bất kỳ đâu thì mở màn **Chi tiết một mã*
 **Tìm nhanh**
 
 - Bấm "Tìm màn, mã" (điện thoại chỉ có hình kính lúp), hoặc nhấn **Ctrl+K** (macOS: **⌘K**) từ bất kỳ đâu.
-- Ô trống hiện sáu màn trong bảng trên. Gõ tên màn không cần dấu, không phân biệt hoa thường ("tac vu" ra "Tác vụ và hệ thống").
+- Ô trống hiện bảy màn trong bảng trên. Gõ tên màn không cần dấu, không phân biệt hoa thường ("tac vu" ra "Tác vụ và hệ thống").
 - Gõ 2–5 chữ hoặc số thì có thêm mã đó, ghi "Chi tiết mã", mở biểu đồ của mã.
 - Mũi tên lên/xuống để chọn, Enter để mở. Escape, nút "Đóng" hoặc bấm ra ngoài để đóng hộp.
 - Không khớp thì hiện "Không tìm thấy màn hay mã nào."
@@ -664,6 +665,44 @@ Tắt giao diện khi lệnh đang chạy thì lệnh mất và không tự ch�
 - Ngày và giờ dưới tiêu đề là lúc lưu báo cáo; riêng báo cáo sáng, chiều, ngày ghi ở đó là ngày của báo cáo, không phải ngày lưu. Với báo cáo đọc liền một bài, ngày phân tích khác ngày lưu thì đầu bài ghi thêm "Ngày phân tích".
 - Chạy xong một báo cáo thì danh sách tự có thêm báo cáo đó, bài đang đọc không đổi.
 
+### Màn Kết quả (`#/results`)
+
+Trả lời câu hỏi: những gì AI đã nói, sau này đúng hay sai, và đã đủ bằng chứng để tin chưa. Màn này không gọi model nên không tốn tiền, không đặt lệnh và không sửa bản ghi nào.
+
+- **Tính lại**: bấm nút để tải giá ngày từ vnstock rồi tính lại từ đầu, mất khoảng một phút. Kết quả được lưu lại nên lần sau mở là thấy ngay. Đang chạy báo cáo, thu thập hoặc phân tích thì nút bị khóa và ghi lý do.
+- Tính lỗi thì trang giữ kết quả cũ kèm giờ. Thiếu giá mã nào, hoặc bỏ qua bản ghi hỏng nào, trang ghi rõ.
+
+**Năm câu hỏi**
+
+| Câu | Đo thế nào |
+|---|---|
+| Mã được chọn có hơn VN30 không? | Lợi nhuận theo tỷ trọng của các mã trong bản xếp hạng, so với ETF VN30 và trung bình rổ, sau 5 và 20 phiên |
+| Giữ tiền mặt và mua theo đợt có ích không? | Làm theo kế hoạch so với mua hết ngay từ đầu, cùng mã và cùng tỷ trọng, sau 20 phiên |
+| Cắt lỗ có đúng không? | Sau 20 phiên, giá thấp hơn lúc thủng là "cắt đúng", cao hơn là "bán hụt" |
+| Lời khuyên cho mã đang giữ có đúng không? | Sau 5 phiên: mua thêm đúng khi mã hơn VN30, bán bớt và bán hết đúng khi mã kém VN30. Giữ không chấm |
+| Kết luận phân tích từng mã có đúng không? | Như trên, cho các mức từ Buy tới Sell. Hold không chấm; chỉ tính cổ phiếu Việt Nam |
+
+Bấm một dòng để xem từng mã hoặc từng lượt. Từ đó mở được biểu đồ của mã và báo cáo gốc; nút quay lại đưa về đúng chỗ vừa xem. Bản xếp hạng nào không tìm được chắc chắn báo cáo gốc thì không có nút "Mở báo cáo gốc".
+
+**Mức bằng chứng**
+
+| Nhãn | Nghĩa |
+|---|---|
+| Chưa có dữ liệu | Chưa lượt nào tới hạn |
+| Chưa đủ để kết luận | Có số rồi, nhưng còn ít lượt hoặc kết quả chưa rõ; có thể đảo ngược |
+| Đủ để tin là có ích | Từ 10 đợt tách biệt, và kết quả tốt vượt xa mức may rủi thường gặp |
+| Đủ để tin là không có ích | Từ 10 đợt tách biệt, và kết quả xấu vượt xa mức may rủi thường gặp |
+
+**Vì sao phải chờ lâu**: các lượt có thời gian đo chồng lên nhau thì cùng gặp một đoạn thị trường, nên gộp thành một "đợt tách biệt". Cần 10 đợt: với câu đo sau 5 phiên là ít nhất khoảng hai tháng rưỡi, với câu đo sau 20 phiên là khoảng mười tháng. Trước đó, đừng đổi cách đầu tư chỉ vì một con số trên màn này.
+
+**Cách đo**
+
+- Bắt đầu từ giá đóng cửa của phiên đầu tiên sau ngày có lời khuyên; riêng cắt lỗ bắt đầu từ ngày thủng. Chưa trừ phí và thuế.
+- Lượt chưa đủ phiên ghi "chờ, 3/5 phiên" và không tính vào trung bình.
+- Lời khuyên giống nhau cho một mã trong nhiều ngày liền là một lượt.
+- Dấu ⚠ ở câu 2: có điều kiện mua hoặc giảm tỷ trọng chưa kiểm tra được đầy đủ trên bản ghi, nên có thể đã đạt sớm hơn, hoặc đã đạt mà không thấy.
+- Ngày ở "Kết quả sắp có" là dự kiến, chưa trừ các ngày nghỉ lễ ngoài 01/01.
+
 ### Màn Backtest (`#/replay`)
 
 Thử lại các kế hoạch xếp hạng đã lưu trên nến 1 phút đã thu thập, bằng tài khoản giả lập tạm: cùng luật khớp lệnh, phí, thuế và giới hạn rủi ro. Màn này không gọi model nên không tốn tiền, và không đụng tới tài khoản thật hay tài khoản giả lập của bạn.
@@ -687,6 +726,7 @@ Thử lại các kế hoạch xếp hạng đã lưu trên nến 1 phút đã th
 | `#/reports?report=…` | Mở sẵn báo cáo có tên đó; không còn báo cáo đó thì trang nói rõ |
 | `#/reports?report=…&file=…` | Mở sẵn một file của báo cáo nhiều file |
 | `#/reports?filter=all\|morning\|evening\|ranking\|research` | Chọn sẵn bộ lọc báo cáo |
+| `#/results?ranking=…`, `?advice=…`, `?rating=…` | Mở sẵn chi tiết một bản xếp hạng, một nhóm lời khuyên hoặc một mức kết luận |
 | `#/control?section=run\|login` | Cuộn tới và làm nổi khối nút lệnh hoặc khối đăng nhập TCBS |
 | `#/?section=holdings\|alerts\|market\|plan` | Cuộn tới và làm nổi danh sách mã, cảnh báo, thị trường hoặc kế hoạch |
 | `#/?symbol=…` | Cuộn tới và làm nổi dòng của mã (không phân biệt hoa thường); mã ở nhóm "Chỉ giữ" đang thu gọn thì nhóm tự mở |

@@ -289,7 +289,7 @@ function planText(t: TileData, alert: Alert | null, kill: boolean): string {
       return waitingText(t.waiting_for) + (under && !warned ? ` ${UNDER_PLAN}` : "");
     }
   }
-  if (!t.held) return "Trong kế hoạch, chưa có việc.";
+  if (!t.held) return t.action ? "Trong kế hoạch, chưa có việc." : "Không có trong kế hoạch và chưa nắm giữ.";
   // a stop alert has already said the distance
   if (alert?.kind === "stop" || alert?.kind === "near_stop") return "";
   if (t.stop == null) return "Chưa có mức cắt lỗ.";

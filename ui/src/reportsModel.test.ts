@@ -40,6 +40,7 @@ test("addresses", () => {
   expect(address({})).toBe("#/reports");
   expect(address({ filter: "all" })).toBe("#/reports");
   expect(address({ filter: "ranking", report: "a b.md", file: "1/c.md" })).toBe("#/reports?filter=ranking&report=a%20b.md&file=1%2Fc.md");
+  expect(address({ filter: "all", report: "a.md", from: "results", ranking: "R 1" })).toBe("#/reports?report=a.md&from=results&ranking=R%201");
 });
 
 test("a link is a file of the same report, from its root or from the file being read", () => {

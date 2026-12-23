@@ -62,6 +62,11 @@ test("opening the page reads and runs nothing", async () => {
   expect(within(screen.getByRole("table")).getAllByRole("row")).toHaveLength(8);
 });
 
+test("the settings are reached from here, as the phone menu leaves them out", async () => {
+  await open();
+  expect(screen.getByRole("link", { name: "Cài đặt" })).toHaveAttribute("href", "#/settings");
+});
+
 test("an AI command is sent only after it is confirmed, and leads to the run screen", async () => {
   await open();
   await click(button("Báo cáo sáng"));

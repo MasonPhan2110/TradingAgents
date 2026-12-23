@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { flushSync } from "react-dom";
 import { getReportContent, getReportFile, getReportFiles, getReportFull, type Report, type ReportFile } from "./api";
-import { address, dayOf, fileTitle, linkedFile, render, reportTitle } from "./reportsModel";
+import { address, backTo, dayOf, fileTitle, linkedFile, render, reportTitle, type Origin } from "./reportsModel";
 
 /** One report: a ranking folder file by file, anything else as one text with its contents. */
-export default function ReportReader({ report, file, filter }: { report: Report; file: string | null; filter: string }) {
+export default function ReportReader({ report, file, origin }: { report: Report; file: string | null; origin: Origin }) {
   const { name, is_dir: folder } = report;
   const byFile = folder && report.type === "ranking";
   const [files, setFiles] = useState<ReportFile[] | null>(null);
@@ -49,14 +49,14 @@ export default function ReportReader({ report, file, filter }: { report: Report;
     article.current?.focus({ preventScroll: true });
   }, [file]);
 
-  const to = (f: ReportFile) => address({ filter, report: name, file: f.path });
+  const to = (f: ReportFile) => address({ ...origin, report: name, file: f.path });
   const { html, toc } = useMemo(() => render(text ?? "", {
     date: report.date,
     linkTo: (href) => {
       const target = folder ? linkedFile(href, files, path) : undefined;
-      return target && address({ filter, report: name, file: target });
+      return target && address({ ...origin, report: name, file: target });
     },
-  }), [text, report.date, folder, files, path, filter, name]);
+  }), [text, report.date, folder, files, path, origin.filter, origin.from, origin.ranking, name]);
 
   // the address is the route, so a jump inside the text must not go through the hash
   const jump = (id: string) => {
@@ -74,10 +74,11 @@ export default function ReportReader({ report, file, filter }: { report: Report;
   const at = byFile && current ? files!.indexOf(current) : -1;
   const [previous, next] = at < 0 ? [] : [files![at - 1], files![at + 1]];
   const navName = byFile ? "Các file" : "Mục lục";
+  const back = backTo(origin);
   return (
     <>
       <div>
-        <a className="btn back" href={address({ filter })}><span aria-hidden="true">‹</span> Danh sách báo cáo</a>
+        <a className="btn back" href={back.href}><span aria-hidden="true">‹</span> {back.label}</a>
         <h1 tabIndex={-1}>{reportTitle(report)}</h1>
         <p className="account-sub">{[report.time, dayOf(report)].filter(Boolean).join(", ")}</p>
       </div>

@@ -99,10 +99,11 @@ def table(holdings: list[Holding], cash: float | None, fills=(), fee_pct: float 
     basis = sum(r["cost"] * r["shares"] for r in known)
     days = [r["day"] for r in rows if r["day"] is not None]
     sell_costs = sum(r["value"] for r in known) * (fee_pct + tax_pct) / 100
+    stopped = [r["at_stop"] for r in rows if r["at_stop"] is not None]
     return {"rows": rows, "capital": capital, "stocks": stocks, "cash": cash,
             "unrealized": gain, "unrealized_pct": gain / basis if basis else None,
             "day": sum(days) if days else None, "sell_costs": sell_costs, "if_sold": gain - sell_costs,
-            "complete": len(known) == len(rows)}
+            "at_stop": sum(stopped) if stopped else None, "complete": len(known) == len(rows)}
 
 
 def whatif(holdings: list[Holding], cash: float | None, fills=(), fee_pct: float = 0.15, tax_pct: float = 0.1,

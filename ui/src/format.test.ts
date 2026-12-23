@@ -52,3 +52,11 @@ test("shares have no sign and stamps read Hanoi time from the string", () => {
   expect(stamp("2026-11-06T16:34:18")).toBe("16:34 ngày 06/11");
   expect(stamp("2026-11-06")).toBe("06/11");
 });
+
+test.each([
+  [1173292.5, "1.173.293", "+1.173.293"],
+  [-1173292.5, "−1.173.293", "−1.173.293"],
+  [-0.4, "0", "0"],
+])("halves round away from zero: %d", (v, plain, withSign) => {
+  expect([vnd(v), signed(v)]).toEqual([plain, withSign]);
+});

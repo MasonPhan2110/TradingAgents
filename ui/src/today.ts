@@ -72,7 +72,7 @@ export function groups(o: Overview, kill = false): Group[] {
 }
 
 /** At most three names, then how many are left. */
-const few = (items: string[]) =>
+export const few = (items: string[]) =>
   items.length > 3 ? `${items.slice(0, 3).join(", ")} và ${items.length - 3} mã khác` : items.join(", ");
 
 export const previousWorkday = (day: string) => {
@@ -82,7 +82,7 @@ export const previousWorkday = (day: string) => {
   return d.toISOString().slice(0, 10);
 };
 
-export function dayLabel(o: Overview): string {
+export function dayLabel(o: Pick<Overview, "day" | "account">): string {
   const { source, as_of, ref_as_of } = o.account;
   const day = as_of?.slice(0, 10);
   if (!source || !day || (source !== "close" && day === o.day)) return "Hôm nay";

@@ -1,0 +1,109 @@
+import { useState } from "react";
+import { scaleX, sortRows, stopGap, type SortKey } from "./accountModel";
+import type { Account, AccountRow } from "./api";
+import { pct, pctTone, share, signed, tone, vnd } from "./format";
+import PriceScale from "./PriceScale";
+import { few } from "./today";
+
+const SORTS: [SortKey, string][] = [["stop", "Gần cắt lỗ trước"], ["zone", "Gần vùng mua trước"], ["weight", "Tỷ trọng lớn trước"]];
+const TICKS = [-10, -5, 5, 10];
+
+/** How far the price is from the stop, in words. */
+function cutWords(r: AccountRow) {
+  const gap = stopGap(r);
+  return r.stop == null ? "Chưa có mức cắt lỗ"
+    : gap == null ? "—"
+    : r.price === r.stop ? "Đúng mức cắt lỗ"
+    : gap < 0 ? `Dưới ${share(-gap)}` : share(gap);
+}
+
+/** ``real`` orders and draws the row; ``assumed`` is the same listing at the assumed price, if there is one. */
+function Row({ real, assumed }: { real: AccountRow; assumed?: AccountRow }) {
+  const shown = assumed ?? real;
+  const under = !!shown.price && shown.stop != null && shown.price <= shown.stop;
+  const change = shown.price != null && shown.ref ? shown.price / shown.ref - 1 : null;
+  return (
+    <li className={under ? "distances-row alerted" : "distances-row"} data-symbol={real.symbol}>
+      <div>
+        <a className="code" href={`#/chart/${real.symbol}`}>{real.symbol}</a>
+        <div className="small muted">{vnd(real.shares)} cp</div>
+      </div>
+      <div className="num">
+        <div>{vnd(shown.price)}</div>
+        {assumed
+          ? <div className="small muted">thật {vnd(real.price)}</div>
+          : <div className={"small " + pctTone(change)}>{pct(change)}</div>}
+      </div>
+      <PriceScale row={real} assumed={assumed?.price} />
+      <div className="num distances-cut"><span className="distances-name">Cách cắt lỗ: </span>{cutWords(shown)}
+        {assumed && <div className="small muted">thật {cutWords(real)}</div>}
+      </div>
+      <div className="num">
+        <div className={tone(shown.unrealized)}>{signed(shown.unrealized)}</div>
+        <div className={"small " + pctTone(shown.unrealized_pct)}>{pct(shown.unrealized_pct)}</div>
+        {assumed && <div className="small muted">thật {signed(real.unrealized)}</div>}
+      </div>
+      <div className={"num distances-at-stop " + tone(real.at_stop)}>
+        <span className="distances-name">Nếu đóng cửa ở cắt lỗ: </span>{signed(real.at_stop)}
+      </div>
+    </li>
+  );
+}
+
+function Total({ real }: { real: Account }) {
+  // a server older than the page sends no total
+  if (real.at_stop == null) return null;
+  const left = real.rows.filter((r) => r.at_stop == null);
+  const lacking = ([["mức cắt lỗ", left.filter((r) => r.stop == null)], ["giá vốn", left.filter((r) => r.stop != null)]] as const)
+    .filter(([, rows]) => rows.length)
+    .map(([name, rows]) => `${few(rows.map((r) => r.symbol))} chưa có ${name}`);
+  const note = left.length ? ` (${real.rows.length - left.length}/${real.rows.length} mã; ${lacking.join("; ")})` : "";
+  return (
+    <p className="distances-total">
+      Nếu mọi mã đóng cửa ở mức cắt lỗ: <b className={tone(real.at_stop)}>{signed(real.at_stop)}</b>, chưa trừ phí và thuế.{note}
+    </p>
+  );
+}
+
+export default function Distances({ real, assumed }: { real: Account; assumed: Account | null }) {
+  const [sort, setSort] = useState<SortKey>("stop");
+  const at = new Map(assumed?.rows.map((r) => [r.symbol, r]));
+  return (
+    <section className="distances">
+      <div className="distances-title">
+        <h2>Khoảng cách tới các mức giá</h2>
+        <div role="group" aria-label="Sắp xếp">
+          {SORTS.map(([key, name]) => (
+            <button key={key} type="button" className="btn" aria-pressed={sort === key} onClick={() => setSort(key)}>{name}</button>
+          ))}
+        </div>
+      </div>
+      <div className="legend">
+        <span><i className="scale-key-under" />Dưới cắt lỗ</span>
+        <span><i className="mark-zone" />Vùng mua</span>
+        <span><i className="scale-key-cost" />Giá vốn</span>
+        <span><i className="scale-key-move" />Từ tham chiếu tới giá</span>
+        {assumed && <span><i className="scale-key-assumed" />Giá giả định</span>}
+      </div>
+      <div className="distances-row distances-head">
+        <span>Mã</span>
+        <span className="num">{assumed ? "Giá giả định" : "Giá"}</span>
+        <div className="scale-ticks" aria-hidden="true">
+          {TICKS.map((t) => (
+            <span key={t} style={{ left: `${scaleX(100 + t, 100).x}%` }}>{pct(t / 100, 0)}</span>
+          ))}
+          <b style={{ left: `${scaleX(100, 100).x}%` }}>Giá thật</b>
+        </div>
+        <span className="num distances-cut">Cách cắt lỗ</span>
+        <span className="num">Lãi/lỗ</span>
+        <span className="num distances-at-stop">Nếu đóng cửa ở cắt lỗ</span>
+      </div>
+      <ul>
+        {sortRows(real.rows, sort).map((r) => (
+          <Row key={r.symbol} real={r} assumed={at.get(r.symbol)} />
+        ))}
+      </ul>
+      <Total real={real} />
+    </section>
+  );
+}

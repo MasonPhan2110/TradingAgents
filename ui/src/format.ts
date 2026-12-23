@@ -4,7 +4,8 @@ const two = new Intl.NumberFormat("vi-VN", { minimumFractionDigits: 2, maximumFr
 
 type Num = number | null | undefined;
 
-const r0 = (v: number) => Math.round(v) || 0;
+// halves away from zero, so a loss and its size written without the sign round alike
+const r0 = (v: number) => Math.sign(v) * Math.round(Math.abs(v)) || 0;
 const sign = (v: number) => (v > 0 ? "+" : v < 0 ? MINUS : "");
 
 export const vnd = (v: Num) => (v == null ? "—" : sign(r0(v)) === MINUS ? MINUS + whole.format(-r0(v)) : whole.format(r0(v)));

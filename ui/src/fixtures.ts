@@ -1,4 +1,4 @@
-import type { Account, Overview, Status, ChartData, Tile } from "./api";
+import type { Account, AccountRow, Overview, Status, ChartData, Tile } from "./api";
 
 /** A pick not held, with nothing due; a test names only what it is about. */
 export const tile = (more: Partial<Tile> = {}): Tile => ({
@@ -47,6 +47,29 @@ export const account: Account = {
     { symbol: "HDB", shares: 5, available: 5, settling: 0, cost: 21806, price: 22500, ref: 22450, value: 112500,
       day: 250, unrealized: 3470, unrealized_pct: 0.0318, weight: 0.0102, stop: null, at_stop: null, zone: [21600, 22000] },
   ],
+};
+
+type Held = [symbol: string, shares: number, cost: number, price: number, ref: number, stop: number, zone?: [number, number]];
+const HELD_CAPITAL = 312465000;
+const heldRow = ([symbol, shares, cost, price, ref, stop, zone]: Held): AccountRow => ({
+  symbol, shares, available: shares, settling: 0, cost, price, ref, stop, zone: zone ?? null,
+  value: price * shares, day: (price - ref) * shares, unrealized: (price - cost) * shares,
+  unrealized_pct: (price - cost) / cost, weight: (price * shares) / HELD_CAPITAL, at_stop: (stop - cost) * shares,
+});
+
+/** A made-up account of five listings, for the account screen. */
+export const held: Account = {
+  source: "live", as_of: "2026-11-06T13:14:00+07:00", ref_as_of: "2026-11-05", fee_pct: 0.15, tax_pct: 0.1,
+  complete: true, book_error: "",
+  capital: HELD_CAPITAL, stocks: 216065000, cash: 96400000, unrealized: 4115000, unrealized_pct: 4115000 / 211950000,
+  day: 265000, if_sold: 3574838, sell_costs: 540162, at_stop: -13230000,
+  rows: ([
+    ["HPG", 2000, 26400, 27650, 27250, 24800],
+    ["FPT", 500, 118500, 112300, 113400, 108000],
+    ["TCB", 1500, 33200, 35450, 35100, 31500, [34200, 35000]],
+    ["MWG", 400, 78900, 84200, 84200, 75500],
+    ["VCB", 300, 61800, 59200, 60900, 58900],
+  ] as Held[]).map(heldRow),
 };
 
 export const status: Status = {

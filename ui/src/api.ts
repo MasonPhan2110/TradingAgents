@@ -63,7 +63,7 @@ export type AccountRow = {
   unrealized: number | null; unrealized_pct: number | null; weight: number | null; stop: number | null;
   at_stop: number | null; zone: [number, number] | null; change?: number | null;
 };
-export type Account = AccountSummary & { rows: AccountRow[]; fee_pct?: number; tax_pct?: number; change?: number | null };
+export type Account = AccountSummary & { rows: AccountRow[]; fee_pct?: number; tax_pct?: number; change?: number | null; at_stop?: number | null };
 export type Phase = "none" | "before" | "open" | "after";
 export type Status = {
   // a server older than the page does not send these

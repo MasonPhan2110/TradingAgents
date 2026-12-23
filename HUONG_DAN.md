@@ -617,6 +617,16 @@ Nếu trang mới nhưng máy chủ còn là bản cũ (chưa khởi động l�
 - **Lệnh**: lọc Tất cả, Khớp thật, Giả lập; mới nhất trước. Lệnh thật chỉ gồm lệnh hệ thống đã ghi lại.
 - Mã không nằm trong kế hoạch lẫn danh mục thì màn báo "Chưa có dữ liệu cho mã …".
 
+### Màn Tài khoản (`#/account`)
+
+- **Tiêu đề**: tổng tài sản và kết quả ngày, ví dụ "Tổng tài sản 312.465.000, hôm nay +265.000". Số của phiên khác được ghi ngày ("phiên 01/12"). Thiếu giá một mã thì tiêu đề nói "Thiếu giá FPT, tổng chưa đầy đủ", tỷ trọng hiện "—", và số nào chưa gồm mã đó thì ghi "chưa gồm FPT". Mã thiếu giá vốn, hoặc mới mua nên chưa có giá tham chiếu, cũng được nêu tên như vậy ở lãi/lỗ hoặc kết quả ngày.
+- **Hàng số**: kết quả ngày, lãi/lỗ chưa chốt, "Nếu bán hết" (đã trừ phí và thuế), tổng tài sản, cổ phiếu, tiền mặt.
+- **Khoảng cách tới các mức giá**: mỗi mã đang giữ một thước, giá thật luôn ở cùng một vị trí, từ −13% tới +11%, có cắt lỗ, vùng mua và giá vốn. Mức nằm ngoài đứng ở mép kèm mũi tên. Mã ở hoặc dưới cắt lỗ được làm nổi. Sắp theo: gần cắt lỗ, gần vùng mua, tỷ trọng lớn. Bấm mã để mở Chi tiết. Dòng cuối là tổng lãi/lỗ nếu mọi mã đóng cửa ở mức cắt lỗ, chưa trừ phí và thuế; mã chưa có mức cắt lỗ được nêu tên.
+- **Chi tiết từng mã đang giữ**: số lượng (bán được, đang về), giá vốn, giá, kết quả ngày, lãi/lỗ, giá trị, tỷ trọng. Trên điện thoại bảng thành danh sách.
+- **Giả định giá**: bấm nút, rồi kéo thanh cho cả danh mục hoặc từng mã, từ −10% tới +10%. Băng "Đang giả định giá. Các số bên dưới không phải số thật." hiện suốt lúc đó, và số thật ghi ngay cạnh số giả định. Bấm "Về số thật" hoặc rời màn là hết. Có giá mới thì tính lại, thanh giữ nguyên. Thiếu giá một mã thì chưa giả định được.
+
+Mọi số ở màn này lấy từ cùng một lần đọc tài khoản. Khi hôm nay chưa đọc được tài khoản, giá ở đây là của phiên trước (có ghi ngày), trong khi màn Hôm nay có thể đã có giá mới hơn. Màn tự cập nhật sau mỗi lần quét, không cần tải lại.
+
 ### Tạm thời chưa có
 
 Màn cũ có danh sách agent (đang chạy, bị chặn), dải "Đang diễn ra" và số mã nghiêng mua/bán theo phân tích hôm nay. Các phần này tạm chưa có, sẽ trở lại ở đợt sau (phần 4). Lệnh đang chạy vẫn có dải báo, báo cáo vẫn mở được ở mục Báo cáo.
@@ -655,7 +665,6 @@ Các tham số kết hợp được bằng `&`, ví dụ `#/control?filter=ranki
 
 Trong phiên (09:00–15:00, thứ Hai đến thứ Sáu), giao diện tự chạy `scan` mỗi 2 phút (không gọi model), đọc tài khoản TCBS và đẩy số mới lên trang. Cảnh báo, giá và lệnh khớp trong ngày được ghi vào nhật ký như khi bạn chạy `scan`. Ngoài phiên, trang đọc số của `morning`/`evening`. Mỗi số có nhãn "giá đang khớp", "giá quét cuối phiên" (sau 15:00 trước khi `evening` chạy), hoặc "giá đóng cửa" và giờ.
 
-- **Tài khoản - giả định giá**: thanh trượt cho phép kéo giá một mã hay toàn danh mục để xem lãi/lỗ tức thời. Khi đang xem giá giả định, trang hiện dải "GIẢ ĐỊNH" và các nhãn có kèm "(giả định)"; "Đặt lại" hoặc "Tải lại" trở về số thực. Khi không đặt giả định, trang Tài khoản tự tải lại số thật mỗi 2 phút.
 - **Biểu đồ mã**: xem mục "Màn Chi tiết một mã" ở trên. Trong phiên, nến hôm nay cập nhật mỗi 2 phút theo giá quét; ngoài phiên dùng nến 1 phút đã thu thập.
 - **Làm dừng**: Ctrl+C dừng server trong vài giây, kể cả khi trang đang mở.
 - **An toàn**: trang chỉ nghe trên 127.0.0.1 hoặc localhost, từ chối yêu cầu từ máy khác.

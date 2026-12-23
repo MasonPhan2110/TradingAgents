@@ -1,12 +1,12 @@
 # Bàn giao: giao diện web TradingAgents
 
-Cập nhật: 22/12/2026 · Nhánh `vn-market` · **Chưa commit**
+Cập nhật: 23/12/2026 · Nhánh `vn-market` · Phần 1–3 đã commit
 
 ## Mở lại ở phiên Claude mới
 
 Dán câu sau:
 
-> Đọc `docs/superpowers/HANDOFF.md` (mục "Thiết kế lại giao diện"), spec và plan phần 1–2 trong `docs/superpowers/` cùng `docs/design/`, rồi bắt đầu phần 3 (Tài khoản) theo quy trình superpowers (brainstorming → spec → writing-plans → subagent-driven-development).
+> Đọc `docs/superpowers/HANDOFF.md` (mục "Thiết kế lại giao diện"), spec và plan phần 1–3 trong `docs/superpowers/` cùng `docs/design/`, rồi bắt đầu phần 4 (Tác vụ và hệ thống) theo quy trình superpowers (brainstorming → spec → writing-plans → subagent-driven-development).
 
 Các skill của superpowers 5.0.7 đã cài và bật, nhưng có thể không hiện trong danh sách skill của phiên. Khi đó, đọc trực tiếp các file sau:
 
@@ -20,10 +20,10 @@ Các skill của superpowers 5.0.7 đã cài và bật, nhưng có thể không 
 
 | Phần | Nội dung | Trạng thái |
 |---|---|---|
-| 1 | Nền và khung | xong, chưa commit |
-| 2 | Hôm nay + Chi tiết một mã, bỏ Văn phòng AI và Dashboard | xong, chưa commit |
-| 3 | Tài khoản | tiếp theo |
-| 4 | Tác vụ và hệ thống, gồm API trạng thái từng bước/agent, kết luận Hold, lượt tranh luận | chưa làm |
+| 1 | Nền và khung | xong, đã push |
+| 2 | Hôm nay + Chi tiết một mã, bỏ Văn phòng AI và Dashboard | xong, đã push |
+| 3 | Tài khoản | xong, đã commit |
+| 4 | Tác vụ và hệ thống, gồm API trạng thái từng bước/agent, kết luận Hold, lượt tranh luận | tiếp theo |
 | 5 | Báo cáo + Backtest | chưa làm |
 
 - `/api/status` là chỗ đọc dùng chung duy nhất của khung (ngày, phiên, giá, TCBS, KILL, quét, lệnh đang chạy).
@@ -35,7 +35,7 @@ Các skill của superpowers 5.0.7 đã cài và bật, nhưng có thể không 
   - Phần 4: Control đang mở không thấy lệnh do tab khác chạy; băng "Số liệu đã cũ" hiện nhầm ngay sau khi khởi động lại giữa phiên.
   - Phần 5: bấm lại "Báo cáo" khi địa chỉ không đổi thì không cuộn.
 
-### Phần 2: đã làm, chưa commit
+### Phần 2: đã làm, đã push
 
 Spec `specs/2026-12-22-ui-redesign-2-today-design.md`, plan `plans/2026-12-22-ui-redesign-2-today.md`, sổ ghi `.superpowers/sdd/2026-12-22-ui-redesign-2-today/progress.md`.
 
@@ -56,11 +56,19 @@ Spec `specs/2026-12-22-ui-redesign-2-today-design.md`, plan `plans/2026-12-22-ui
   - Phiên sau ngày lễ không hiện phần trăm trên biểu đồ (chưa biết ngày lễ); build còn cảnh báo chunk trên 500 kB.
   - CSS cũ của các màn đã bỏ từ trước (`.alerts-screen`, `.run-panel`…) vẫn còn trong `styles.css`.
 
+### Phần 3: đã làm, đã commit
+
+Spec `specs/2026-12-23-ui-redesign-3-account-design.md`, plan `plans/2026-12-23-ui-redesign-3-account.md`, sổ ghi `.superpowers/sdd/2026-12-23-ui-redesign-3-account/progress.md`.
+
+- **File mới:** `ui/src/accountModel.ts` (chữ và quy tắc; không đặt là `account.ts`: trùng `Account.tsx` trên ổ đĩa không phân biệt hoa thường), `useAccount.ts` (số thật và số giả định giữ riêng, đọc cùng lúc), `Distances.tsx`, `PriceScale.tsx`. `pnl.table` có thêm tổng `at_stop`.
+- **Phải giữ:** băng báo giả định phụ thuộc vào `moves`, không phụ thuộc câu trả lời của máy chủ; nhãn ngày chỉ lấy từ `dayLabel`; thứ tự mã trên thước theo số thật.
+- **Còn nhỏ, chưa sửa:** màn Hôm nay hiện lãi/lỗ 0 thay vì "—" khi không mã nào có giá vốn, và chưa nói kết quả ngày thiếu mã mới mua; màn Hôm nay vẫn hiện tỷ trọng tính trên tổng chưa đủ khi thiếu giá một mã; `PriceScale` và `Ruler` có vài dòng gần giống nhau; sau khi build lại, trình duyệt có thể giữ `index.html` cũ một lúc (máy chủ không gửi `Cache-Control`), tải lại trang là hết.
+- **Kho GitHub là công khai:** test, tài liệu và ảnh mới chỉ dùng số giả (`held` trong `fixtures.ts`). Một số test và tài liệu cũ từ tháng 11 vẫn có số thật.
+
 ### Việc còn lại
 
 - **Màn Cài đặt** (`#/settings`, PR #1) đã gộp vào khung mới: mục thứ 6 của menu, nội dung giữ như cũ, chưa thiết kế lại.
 
-- **Phần 3, Tài khoản:** màn `#/account` theo `docs/design/`, dùng cùng quy tắc cắt lỗ và việc của mã ở trên.
 - **Phần 4, Tác vụ và hệ thống:** API trạng thái từng bước/agent, kết luận Hold, lượt tranh luận. Trả lại ba thứ đã mất tạm cùng Văn phòng AI: danh sách agent, dải "Đang diễn ra", số mã nghiêng mua/bán theo phân tích hôm nay (`views._debate_rooms` cũ đọc từ `final_reports`; lấy lại từ lịch sử git).
 - **Phần 5, Báo cáo + Backtest.**
 
@@ -261,7 +269,6 @@ Spec `specs/2026-12-22-ui-redesign-2-today-design.md`, plan `plans/2026-12-22-ui
 ### Còn mở trong dự án G (nhỏ)
 - Chưa chạy thật trên Chrome.
 - Dashboard chưa có chart nhỏ (vẫn dùng link `#/chart/SYM`).
-- Account (`#/account`) là hidden route, không có tab — truy cập bằng URL trực tiếp.
 - `StatusBarView` chưa test auto-refresh (chỉ test pure view).
 
 ## Các dự án con tiếp theo

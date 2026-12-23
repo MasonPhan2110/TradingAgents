@@ -28,6 +28,30 @@ def test_the_account_s_gain_today_and_if_sold_now():
     assert next(r for r in t["rows"] if r["symbol"] == "MWG")["at_stop"] is None       # no stop: no guess
 
 
+def _held():
+    rows = [("HPG", 2000, 26_400, 27_650, 27_250, 24_800), ("FPT", 500, 118_500, 112_300, 113_400, 108_000),
+            ("TCB", 1500, 33_200, 35_450, 35_100, 31_500), ("MWG", 400, 78_900, 84_200, 84_200, 75_500),
+            ("VCB", 300, 61_800, 59_200, 60_900, 58_900)]
+    return [pnl.Holding(symbol=s, shares=n, cost=c, price=p, ref=r, stop=stop) for s, n, c, p, r, stop in rows]
+
+
+@pytest.mark.unit
+def test_the_loss_if_every_listing_closes_at_its_stop():
+    book = _held()
+    assert pnl.table(book, 96_400_000)["at_stop"] == -13_230_000
+    book[0].stop = None
+    assert pnl.table(book, 96_400_000)["at_stop"] == -10_030_000      # the others only
+    for h in book:
+        h.stop = None
+    assert pnl.table(book, 96_400_000)["at_stop"] is None             # no stop at all: no total
+
+
+@pytest.mark.unit
+def test_a_what_if_leaves_the_loss_at_the_stops():
+    t = pnl.whatif(_held(), 96_400_000, all_pct=-5)
+    assert t["at_stop"] == -13_230_000 and t["unrealized"] == pytest.approx(-6_688_250)
+
+
 @pytest.mark.unit
 def test_today_s_buys_count_from_their_price_and_sales_from_the_reference():
     h = pnl.Holding(symbol="X", shares=15, cost=100, price=102, ref=100)

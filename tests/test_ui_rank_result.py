@@ -247,4 +247,20 @@ def test_the_tasks_list_is_the_same_with_a_ranking_in_the_history(tmp_path, conf
     response = client.get("/api/tasks")
     assert response.status_code == 200
     assert [task["id"] for task in response.json()["tasks"]] == before
-    assert len(before) == 7
+    assert len(before) == 8
+
+
+def test_the_debate_report_of_an_unreadable_decision_is_not_in_the_activity(tmp_path, config, reports, monkeypatch):
+    name = f"VN30_{datetime.now():%Y-%m-%d_%H-%M-%S}"
+
+    def run(basket, progress, **kwargs):
+        return SimpleNamespace(decision=None, report_path=_report(reports, name))
+
+    _ranking(monkeypatch, run)
+    runner, _ = _run(config)
+    client = _client(tmp_path, config, runner)
+
+    activity = client.get("/api/tasks").json()["activity"]
+    assert [a["kind"] for a in activity] == ["run_error", "run_start"]
+    assert name in activity[0]["error"]
+    assert name in [r["name"] for r in client.get("/api/reports").json()]

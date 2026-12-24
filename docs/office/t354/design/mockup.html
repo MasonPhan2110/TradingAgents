@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="vi" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>t354: Xếp hạng lại trong trang (mockup)</title>
+<style>
+  /* The product's own variables and rules, from ui/src/styles.css */
+  :root { font-family: "Source Sans 3", "Segoe UI", system-ui, sans-serif; font-size: 14px;
+    --fs-1: 12px; --fs-2: 13px; --fs-3: 15px; --fs-4: 17px; --fs-5: 22px; --fs-6: 28px; --fs-7: 32px;
+    --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px; --sp-6: 32px; --r-1: 2px; --r-2: 4px; }
+  [data-theme="dark"] { color-scheme: dark; --bg: #15181b; --panel: #1c2024; --panel-2: #272c32; --line: #30363c; --line-strong: #68737e;
+    --text: #e9ebed; --text-2: #b4bbc2; --muted: #9da6af; --accent: #8fb3ff; --accent-bg: #2a3a5c; --warn: #ff9f47; --warn-bg: #33271b; }
+  [data-theme="light"] { color-scheme: light; --bg: #f5f6f7; --panel: #ffffff; --panel-2: #e5e8eb; --line: #d6dbdf; --line-strong: #7f8992;
+    --text: #15181b; --text-2: #465058; --muted: #566069; --accent: #2354c4; --accent-bg: #d3dffb; --warn: #a34700; --warn-bg: #ffecd8; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--panel-2); color: var(--text); }
+  .app { font-size: var(--fs-3); font-variant-numeric: tabular-nums; }
+  .app h1 { margin: 0; font-size: var(--fs-7); font-weight: 600; line-height: 1.2; text-wrap: balance; }
+  .app h2 { margin: 0 0 var(--sp-1); font-size: var(--fs-4); font-weight: 600; }
+  .app h3 { margin: 0; font-size: var(--fs-3); font-weight: 600; }
+  .app p { margin: var(--sp-1) 0; overflow-wrap: anywhere; }
+  .muted { color: var(--muted); font-size: var(--fs-2); }
+  .second { color: var(--text-2); }
+  .warn-text { color: var(--warn); }
+  .strong { font-weight: 600; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 34px; padding: 0 var(--sp-3);
+    border: 1px solid var(--line-strong); border-radius: var(--r-2); background: none; color: var(--text); font: inherit;
+    text-decoration: none; cursor: pointer; }
+  .btn:hover:not(:disabled) { background: var(--panel-2); }
+  .btn.primary { border-color: var(--accent); background: var(--accent); color: var(--bg); font-weight: 600; }
+  .btn:disabled { opacity: .5; cursor: not-allowed; }
+  .btn:focus-visible, .btn.focused, .run-strip:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .buttons { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-2); }
+  .cl { padding: var(--sp-3) 0; border-top: 1px solid var(--line); }
+  .cl-top { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-2) var(--sp-5); align-items: center; }
+  .cl-do { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+  .cl-code { width: 96px; height: 34px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--r-2);
+    background: var(--panel); color: var(--text); font: inherit; font-weight: 600; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+  th { font-size: 11px; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
+  .task-running { color: var(--accent); font-weight: 600; }
+  .task-blocked { color: var(--warn); font-weight: 600; }
+  .task-off { color: var(--muted); }
+  .task-icon { margin-right: 5px; vertical-align: -1px; }
+  .nk { display: grid; grid-template-columns: 46px minmax(0, 1fr); gap: var(--sp-2); padding: var(--sp-1) 0; overflow-wrap: anywhere; }
+  .run-strip { display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 6px var(--sp-4); border-bottom: 1px solid var(--line);
+    background: var(--accent-bg); color: var(--text); font-size: var(--fs-3); font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
+  .run-strip.done { background: var(--panel-2); }
+  .run-strip.error { background: var(--warn-bg); color: var(--warn); }
+  .run-strip span { margin-left: auto; }
+  .run-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--sp-3) var(--sp-5); }
+  .run-ask { flex-basis: 100%; }
+  .loi-o { margin: var(--sp-4) 0; padding: 14px var(--sp-4); background: var(--warn-bg); border-top: 1px solid var(--warn); border-bottom: 1px solid var(--warn); }
+  .loi-o code { font-family: ui-monospace, "SFMono-Regular", Consolas, monospace; font-size: var(--fs-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .run-steps { margin: 0; padding: 0; list-style: none; }
+  .buoc { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: baseline; gap: 10px; padding: 13px 0; border-top: 1px solid var(--line); }
+  .tt-p { display: inline-flex; color: var(--text-2); }
+  .tt-p.running { color: var(--accent); }
+  .tt-p.error { color: var(--warn); }
+  .reasons { margin: var(--sp-2) 0; padding-left: 18px; }
+
+  /* NEW in this change: the only two rules */
+  .cl-cost { color: var(--text); font-weight: 600; }
+  .app .loi-o code + p { margin-top: var(--sp-2); }
+
+  /* The product's rules at 760px and below, forced on the 360px frames */
+  .phone h1 { font-size: 25px; }
+  .phone .btn { min-height: 44px; }
+  .phone .cl-code { height: 44px; }
+  .phone .cl-top { grid-template-columns: minmax(0, 1fr); }
+
+  /* The mockup's own sheet, not part of the product */
+  .sheet-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; padding: 20px 24px 0; }
+  .sheet-head h1 { margin: 0; font-size: 22px; }
+  .sheet-head p { margin: 0; max-width: 78ch; color: var(--text-2); }
+  .sheet { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 28px 24px; padding: 24px; }
+  figure { margin: 0; flex: 0 1 620px; min-width: 0; max-width: 100%; }
+  figure.side { flex-basis: 336px; }
+  figure.narrow { flex: 0 0 360px; }
+  figcaption { margin-bottom: 8px; font-size: 14px; font-weight: 600; }
+  figcaption span { color: var(--text-2); font-weight: 400; }
+  .frame { border: 1px solid var(--line-strong); background: var(--bg); }
+  .pad { padding: 20px 16px; }
+  .phone .pad { padding: 12px 10px 24px; }
+  .gap { margin-top: var(--sp-5); }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-run" viewBox="0 0 12 12"><path d="M3 1.5 10 6 3 10.5Z" fill="currentColor"/></symbol>
+  <symbol id="i-done" viewBox="0 0 12 12"><path d="m2 6.5 3 3 5-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 16 16"><path d="M8 2 15 14H1ZM8 6.5v3.4M8 12v.01" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+</svg>
+
+<header class="sheet-head">
+  <h1>Xếp hạng lại trong trang</h1>
+  <button type="button" class="btn" id="theme">Giao diện tối</button>
+  <p>Mỗi khung là một trạng thái. Nút trong khung chỉ để xem, không chạy gì.</p>
+</header>
+
+<main class="sheet">
+
+<figure>
+  <figcaption>1. Chạy lệnh, sẵn sàng <span>(#/control)</span></figcaption>
+  <div class="frame app"><div class="pad">
+    <h1>Hệ thống sẵn sàng, không có lệnh đang chạy</h1>
+    <p class="second">Mỗi lúc chỉ chạy một lệnh. Lệnh đã chạy thì không hủy được.</p>
+    <h2 class="gap">Chạy lệnh</h2>
+    <div class="cl"><div class="cl-top"><div><h3>Phân tích một mã</h3><p class="second">12 agent ở 5 phòng cùng đánh giá một mã.</p><p class="muted">Gọi model AI, tốn tiền</p></div>
+      <div class="cl-do"><label for="c1">Mã</label><input id="c1" class="cl-code" value="HPG"><button type="button" class="btn">Phân tích</button></div></div></div>
+    <div class="cl"><div class="cl-top"><div><h3>Báo cáo sáng</h3><p class="second">Kế hoạch trong ngày, chạy trước phiên.</p><p class="muted">Gọi model AI, tốn tiền. Cần TCBS còn đăng nhập.</p></div>
+      <div class="cl-do"><button type="button" class="btn">Chạy</button></div></div></div>
+    <div class="cl"><div class="cl-top"><div><h3>Báo cáo chiều</h3><p class="second">Tổng kết phiên và xem kế hoạch còn đúng không.</p><p class="muted">Gọi model AI, tốn tiền. Cần TCBS còn đăng nhập.</p></div>
+      <div class="cl-do"><button type="button" class="btn">Chạy</button></div></div></div>
+    <div class="cl"><div class="cl-top"><div><h3>Thu thập dữ liệu</h3><p class="second">Tải dữ liệu thị trường mới nhất.</p><p class="muted">Không gọi model AI</p></div>
+      <div class="cl-do"><button type="button" class="btn">Chạy</button></div></div></div>
+    <div class="cl"><div class="cl-top"><div><h3 id="r1">Xếp hạng lại</h3><p class="second">Lập lại kế hoạch của rổ.</p><p class="muted" id="n1"><span class="cl-cost">Gọi model AI, tốn tiền, là lệnh tốn nhất, thường 20–40 phút.</span> Cần TCBS còn đăng nhập.</p></div>
+      <div class="cl-do"><button type="button" class="btn" aria-describedby="r1 n1">Chạy</button></div></div></div>
+  </div></div>
+</figure>
+
+<figure>
+  <figcaption>2. Hỏi xác nhận <span>(con trỏ bàn phím ở "Để sau")</span></figcaption>
+  <div class="frame app"><div class="pad">
+    <div class="cl"><div class="cl-top"><div><h3>Xếp hạng lại</h3><p class="second">Lập lại kế hoạch của rổ.</p><p class="muted"><span class="cl-cost">Gọi model AI, tốn tiền, là lệnh tốn nhất, thường 20–40 phút.</span> Cần TCBS còn đăng nhập.</p></div>
+      <div class="cl-do"><button type="button" class="btn">Chạy</button></div></div>
+      <div role="group" aria-label="Xác nhận chạy lệnh" aria-describedby="q1"><p id="q1"><b>Chạy bây giờ?</b> Xếp hạng lại gọi model AI nên tốn tiền. Đã chạy thì không hủy được. Kế hoạch hiện tại sẽ được thay khi chạy xong.</p>
+        <div class="buttons"><button type="button" class="btn primary">Xác nhận chạy</button><button type="button" class="btn focused">Để sau</button></div></div></div>
+  </div></div>
+
+  <figcaption class="gap">3. Bị khóa và bị từ chối</figcaption>
+  <div class="frame app"><div class="pad">
+    <div class="cl"><div class="cl-top"><div><h3>Xếp hạng lại</h3><p class="second">Lập lại kế hoạch của rổ.</p><p class="muted">Mất kết nối, chưa chạy được lệnh</p></div>
+      <div class="cl-do"><button type="button" class="btn" disabled>Chạy</button></div></div></div>
+    <div class="cl"><div class="cl-top"><div><h3>Xếp hạng lại</h3><p class="second">Lập lại kế hoạch của rổ.</p><p class="warn-text">Bị chặn, cần đăng nhập TCBS</p></div>
+      <div class="cl-do"><button type="button" class="btn" disabled>Chạy</button></div></div></div>
+    <div class="cl"><div class="cl-top"><div><h3>Xếp hạng lại</h3><p class="second">Lập lại kế hoạch của rổ.</p><p class="muted">Chờ lệnh đang chạy xong. Mỗi lúc chỉ chạy một lệnh.</p></div>
+      <div class="cl-do"><button type="button" class="btn" disabled>Chạy</button></div></div>
+      <p class="warn-text">Đang có lệnh khác chạy. Mỗi lúc chỉ chạy một lệnh.</p></div>
+  </div></div>
+
+  <figcaption class="gap">4. Tiêu đề màn: đang chạy, và khi chưa đăng nhập</figcaption>
+  <div class="frame app"><div class="pad">
+    <h1>Đang chạy xếp hạng lại</h1><p class="second">Các lệnh khác chờ tới khi lệnh này xong.</p>
+    <h1 class="gap">Chưa đăng nhập TCBS</h1><p class="second">Quét giá, báo cáo sáng, báo cáo chiều và xếp hạng lại bị chặn tới khi đăng nhập.</p>
+  </div></div>
+</figure>
+
+<figure>
+  <figcaption>5. Trạng thái tác vụ và Hoạt động hôm nay</figcaption>
+  <div class="frame app"><div class="pad">
+    <h2>Trạng thái tác vụ</h2>
+    <table><thead><tr><th scope="col">Tác vụ</th><th scope="col">Trạng thái</th><th scope="col">Ghi chú</th></tr></thead><tbody>
+      <tr><td>Quét giá</td><td class="task-running"><svg class="task-icon" width="11" height="11" aria-hidden="true"><use href="#i-run"/></svg>Đang chạy</td><td>Mỗi 2 phút, gần nhất 09:26</td></tr>
+      <tr><td>Báo cáo sáng</td><td>Sẵn sàng</td><td>Cần TCBS còn đăng nhập</td></tr>
+      <tr><td>Báo cáo chiều</td><td>Sẵn sàng</td><td>Cần TCBS còn đăng nhập</td></tr>
+      <tr><td>Thu thập dữ liệu</td><td>Chờ hết phiên</td><td>Gần nhất 05/11 15:10</td></tr>
+      <tr><td>Phân tích mã</td><td>Sẵn sàng</td><td>Mỗi lần một mã</td></tr>
+      <tr><td>Xếp hạng</td><td class="task-running"><svg class="task-icon" width="11" height="11" aria-hidden="true"><use href="#i-run"/></svg>Đang chạy</td><td>Từ 09:12</td></tr>
+      <tr><td>Đăng nhập TCBS</td><td>Sẵn sàng</td><td>Hết hạn lúc 16:05</td></tr>
+      <tr><td>DocGraph</td><td>Sẵn sàng</td><td>—</td></tr>
+    </tbody></table>
+    <h3 class="gap">Dòng Xếp hạng ở các trạng thái còn lại</h3>
+    <table><tbody>
+      <tr><td>Xếp hạng</td><td>Sẵn sàng</td><td>Cần TCBS còn đăng nhập</td></tr>
+      <tr><td>Xếp hạng</td><td>Sẵn sàng</td><td>Lần chạy gần nhất lỗi: Không đọc được tài khoản TCBS, chưa xếp hạng lại: 401</td></tr>
+      <tr><td>Xếp hạng</td><td class="task-blocked"><svg class="task-icon" width="13" height="13" aria-hidden="true"><use href="#i-warn"/></svg>Bị chặn</td><td>Cần đăng nhập TCBS</td></tr>
+      <tr><td>Xếp hạng</td><td class="task-off">Tắt</td><td>—</td></tr>
+    </tbody></table>
+    <h2 class="gap">Hoạt động hôm nay</h2>
+    <div class="nk"><span class="muted">10:31</span><span>Xếp hạng lại xong</span></div>
+    <div class="nk"><span class="muted">10:02</span><span>Bắt đầu xếp hạng lại</span></div>
+    <div class="nk"><span class="muted">09:33</span><span>Xếp hạng lại dừng vì lỗi</span></div>
+    <div class="nk"><span class="muted">09:12</span><span>Bắt đầu xếp hạng lại</span></div>
+  </div></div>
+</figure>
+
+<figure>
+  <figcaption>6. Màn chạy, đang chạy <span>(#/run)</span></figcaption>
+  <div class="frame app"><div class="pad">
+    <h1>Đang xếp hạng lại</h1>
+    <p class="second">Bắt đầu 09:12, đã chạy 14 phút. Không hủy được. Rời màn này thì lệnh vẫn chạy.</p>
+    <h2 class="gap">Các bước</h2>
+    <ol class="run-steps">
+      <li class="buoc"><span class="tt-p"><svg width="12" height="12" aria-hidden="true"><use href="#i-done"/></svg></span><span>Đọc tài khoản và tổng kết xếp hạng cũ<span class="muted"> (gọi model AI)</span></span><span class="muted">Xong lúc 09:14</span></li>
+      <li class="buoc"><span class="tt-p"><svg width="12" height="12" aria-hidden="true"><use href="#i-done"/></svg></span><span>Lọc cổ phiếu trong rổ</span><span class="muted">Xong lúc 09:16</span></li>
+      <li class="buoc"><span class="tt-p"><svg width="12" height="12" aria-hidden="true"><use href="#i-done"/></svg></span><span>Phân tích vĩ mô và ngành<span class="muted"> (gọi model AI)</span></span><span class="muted">Xong lúc 09:19</span></li>
+      <li class="buoc"><span class="tt-p"><svg width="12" height="12" aria-hidden="true"><use href="#i-done"/></svg></span><span>Quan điểm thị trường<span class="muted"> (gọi model AI)</span></span><span class="muted">Xong lúc 09:20</span></li>
+      <li class="buoc"><span class="tt-p running"><svg width="11" height="11" aria-hidden="true"><use href="#i-run"/></svg></span><span class="strong">Viết thẻ từng mã<span class="muted"> (gọi model AI)</span></span><span class="muted">Từ 09:20</span></li>
+      <li class="buoc"><span></span><span class="muted">Đọc lại phân tích cũ</span><span class="muted">Chờ</span></li>
+      <li class="buoc"><span></span><span class="muted">Hội đồng tranh luận (gọi model AI)</span><span class="muted">Chờ</span></li>
+      <li class="buoc"><span></span><span class="muted">Quyết định của CIO (gọi model AI)</span><span class="muted">Chờ</span></li>
+      <li class="buoc"><span></span><span class="muted">Viết báo cáo</span><span class="muted">Chờ</span></li>
+    </ol>
+  </div></div>
+</figure>
+
+<figure>
+  <figcaption>7. Màn chạy, lỗi, đang hỏi chạy lại</figcaption>
+  <div class="frame app"><div class="pad">
+    <div class="run-head"><div><h1>Xếp hạng lại đã dừng vì lỗi</h1><p class="second">Bắt đầu 09:12, dừng lúc 09:33.</p></div>
+      <button type="button" class="btn">Chạy lại từ đầu</button>
+      <div class="run-ask"><div role="group" aria-label="Xác nhận chạy lệnh" aria-describedby="q2"><p id="q2"><b>Chạy bây giờ?</b> Xếp hạng lại gọi model AI nên tốn tiền. Chạy lại là gọi lại từ đầu. Đã chạy thì không hủy được. Kế hoạch hiện tại sẽ được thay khi chạy xong.</p>
+        <div class="buttons"><button type="button" class="btn primary">Xác nhận chạy</button><button type="button" class="btn focused">Để sau</button></div></div></div></div>
+    <div class="loi-o"><code>Hết thời gian chờ model trả lời</code><p>Không có kế hoạch mới. Kế hoạch cũ, nếu có, vẫn đang được dùng.</p></div>
+    <h2>Các bước</h2>
+    <ol class="run-steps">
+      <li class="buoc"><span class="tt-p"><svg width="12" height="12" aria-hidden="true"><use href="#i-done"/></svg></span><span>Đọc lại phân tích cũ</span><span class="muted">Xong lúc 09:31</span></li>
+      <li class="buoc"><span class="tt-p error"><svg width="13" height="13" aria-hidden="true"><use href="#i-warn"/></svg></span><span>Hội đồng tranh luận<span class="muted"> (gọi model AI)</span></span><span class="muted">Lỗi lúc 09:33</span></li>
+      <li class="buoc"><span></span><span>Quyết định của CIO<span class="muted"> (gọi model AI)</span></span><span class="muted">Chưa chạy</span></li>
+    </ol>
+    <p class="muted">(Mockup rút gọn: trang thật liệt kê đủ chín bước.)</p>
+  </div></div>
+
+  <figcaption class="gap">8. Màn chạy, đã xong</figcaption>
+  <div class="frame app"><div class="pad">
+    <div class="run-head"><div><h1>Xếp hạng lại đã xong</h1><p class="second">Chạy từ 10:02 đến 10:31.</p></div><button type="button" class="btn primary">Đọc báo cáo</button></div>
+  </div></div>
+
+  <figcaption class="gap">9. Dải trạng thái ở các màn khác</figcaption>
+  <div class="frame app">
+    <div class="run-strip">Đang xếp hạng lại, bước 5/9: Viết thẻ từng mã<span aria-hidden="true">›</span></div>
+    <div class="run-strip done">Xếp hạng lại đã xong<span aria-hidden="true">›</span></div>
+    <div class="run-strip error">Xếp hạng lại đã dừng vì lỗi<span aria-hidden="true">›</span></div>
+  </div>
+</figure>
+
+<figure class="side">
+  <figcaption>10. Hôm nay, đã bấm Xem lý do <span>(#/)</span></figcaption>
+  <div class="frame app"><div class="pad">
+    <h2>Kế hoạch: trung lập</h2>
+    <p class="muted">Xếp hạng ngày 22/10</p>
+    <p class="warn-text">Có 2 tín hiệu nên xếp hạng lại</p>
+    <button type="button" class="btn" aria-expanded="true">Ẩn lý do</button>
+    <ul class="reasons"><li>Kế hoạch đã qua 11 phiên</li><li>Hai mã trong kế hoạch đã chạm cắt lỗ</li></ul>
+    <button type="button" class="btn">Mở Chạy lệnh để xếp hạng lại</button>
+  </div></div>
+</figure>
+
+<figure class="narrow">
+  <figcaption>11. Điện thoại 360 px, Chạy lệnh</figcaption>
+  <div class="frame app phone"><div class="pad">
+    <h2>Chạy lệnh</h2>
+    <div class="cl"><div class="cl-top"><div><h3>Thu thập dữ liệu</h3><p class="second">Tải dữ liệu thị trường mới nhất.</p><p class="muted">Không gọi model AI</p></div>
+      <div class="cl-do"><button type="button" class="btn">Chạy</button></div></div></div>
+    <div class="cl"><div class="cl-top"><div><h3>Xếp hạng lại</h3><p class="second">Lập lại kế hoạch của rổ.</p><p class="muted"><span class="cl-cost">Gọi model AI, tốn tiền, là lệnh tốn nhất, thường 20–40 phút.</span> Cần TCBS còn đăng nhập.</p></div>
+      <div class="cl-do"><button type="button" class="btn">Chạy</button></div></div>
+      <div role="group" aria-label="Xác nhận chạy lệnh"><p><b>Chạy bây giờ?</b> Xếp hạng lại gọi model AI nên tốn tiền. Đã chạy thì không hủy được. Kế hoạch hiện tại sẽ được thay khi chạy xong.</p>
+        <div class="buttons"><button type="button" class="btn primary">Xác nhận chạy</button><button type="button" class="btn">Để sau</button></div></div></div>
+    <h2 class="gap">Trạng thái tác vụ</h2>
+    <table><thead><tr><th scope="col">Tác vụ</th><th scope="col">Trạng thái</th><th scope="col">Ghi chú</th></tr></thead><tbody>
+      <tr><td>Phân tích mã</td><td>Sẵn sàng</td><td>Mỗi lần một mã</td></tr>
+      <tr><td>Xếp hạng</td><td>Sẵn sàng</td><td>Lần chạy gần nhất lỗi: Không đọc được tài khoản TCBS, chưa xếp hạng lại: 401</td></tr>
+    </tbody></table>
+  </div></div>
+</figure>
+
+<figure class="narrow">
+  <figcaption>12. Điện thoại 360 px, màn chạy bị lỗi</figcaption>
+  <div class="frame app phone"><div class="pad">
+    <div class="run-head"><div><h1>Xếp hạng lại đã dừng vì lỗi</h1><p class="second">Bắt đầu 09:12, dừng lúc 09:41.</p></div>
+      <button type="button" class="btn">Chạy lại từ đầu</button></div>
+    <div class="loi-o"><code>Không đọc được quyết định của CIO, không lưu kế hoạch mới; kế hoạch cũ vẫn đang được dùng. Báo cáo tranh luận: VN30-ranking_2026-11-06_09-41-00</code><p>Không có kế hoạch mới. Kế hoạch cũ, nếu có, vẫn đang được dùng.</p></div>
+    <h2>Các bước</h2>
+    <ol class="run-steps">
+      <li class="buoc"><span class="tt-p"><svg width="12" height="12" aria-hidden="true"><use href="#i-done"/></svg></span><span>Đọc tài khoản và tổng kết xếp hạng cũ<span class="muted"> (gọi model AI)</span></span><span class="muted">Xong lúc 09:14</span></li>
+      <li class="buoc"><span class="tt-p error"><svg width="13" height="13" aria-hidden="true"><use href="#i-warn"/></svg></span><span>Quyết định của CIO<span class="muted"> (gọi model AI)</span></span><span class="muted">Lỗi lúc 09:40</span></li>
+      <li class="buoc"><span class="tt-p"><svg width="12" height="12" aria-hidden="true"><use href="#i-done"/></svg></span><span>Viết báo cáo</span><span class="muted">Xong lúc 09:41</span></li>
+    </ol>
+    <p class="muted">(Mockup rút gọn: trang thật liệt kê đủ chín bước.)</p>
+  </div></div>
+</figure>
+
+</main>
+<script>
+  document.getElementById("theme").addEventListener("click", (e) => {
+    const root = document.documentElement, dark = root.dataset.theme === "light";
+    root.dataset.theme = dark ? "dark" : "light";
+    e.target.textContent = dark ? "Giao diện sáng" : "Giao diện tối";
+  });
+</script>
+</body>
+</html>

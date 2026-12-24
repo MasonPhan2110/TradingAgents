@@ -165,3 +165,31 @@ describe("heading and error", () => {
       .toEqual(["Xong lúc 06/11 10:35", "Lỗi lúc 06/11 10:35", "Từ 06/11 10:31"]);
   });
 });
+
+describe("ranking", () => {
+  const rank = (more: Partial<RunStatus>) => runOf({ command: "rank", ...more });
+
+  test("the nine steps in the server's order, named and marked where they call a model", () => {
+    const steps = stepViews(stepsProgress("rank", Array(9).fill("waiting")));
+    expect(steps.map((s) => [s.name, s.ai])).toEqual([
+      ["Đọc tài khoản và tổng kết xếp hạng cũ", true], ["Lọc cổ phiếu trong rổ", false],
+      ["Phân tích vĩ mô và ngành", true], ["Quan điểm thị trường", true], ["Viết thẻ từng mã", true],
+      ["Đọc lại phân tích cũ", false], ["Hội đồng tranh luận", true], ["Quyết định của CIO", true],
+      ["Viết báo cáo", false],
+    ]);
+  });
+
+  test("the other routines keep their names", () => {
+    const names = (c: "morning" | "evening") => stepViews(stepsProgress(c, Array(6).fill("waiting"))).map((s) => s.name);
+    expect(names("morning")).toEqual(["Đọc kế hoạch", "Đọc thị trường thế giới", "Đọc tin qua đêm", "Phân tích tin",
+      "Đánh giá danh mục", "Viết báo cáo"]);
+    expect(names("evening")).toEqual(["Lọc cổ phiếu trong rổ", "Tính độ rộng và điều kiện kích hoạt",
+      "Đọc chỉ số và kế hoạch", "Đánh giá danh mục", "Khớp tài khoản giả lập", "Viết báo cáo"]);
+  });
+
+  test.each([
+    ["running", "Đang xếp hạng lại"], ["done", "Xếp hạng lại đã xong"], ["error", "Xếp hạng lại đã dừng vì lỗi"],
+  ] as const)("the title of a %s ranking", (status, title) => {
+    expect(runHeading(rank({ status, ended: "2026-11-06T10:44:00" })).title).toBe(title);
+  });
+});

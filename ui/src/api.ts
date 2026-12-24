@@ -249,7 +249,7 @@ export function postResearch(ticker: string): Promise<RunStatus> {
   });
 }
 
-export type TaskId = "scan" | "morning" | "evening" | "collect" | "research" | "tcbs" | "docgraph";
+export type TaskId = "scan" | "morning" | "evening" | "collect" | "research" | "tcbs" | "docgraph" | "rank";
 export type Task = {
   id: TaskId; state: "ready" | "running" | "blocked" | "off" | "waiting"; at: string | null; error: string | null;
   phase?: Phase; last_ok?: string | null; failures?: number;   // scan

@@ -5,7 +5,7 @@ import OfficeFloor from "./OfficeFloor";
 import { agentViews, errorName, roomViews, runHeading, stepViews, symbolOf } from "./runModel";
 import StateIcon from "./StateIcon";
 import { useStatus } from "./status";
-import { commandRow, isRunning, type CommandId } from "./tasksModel";
+import { commandRow, confirmText, isRunning, type CommandId } from "./tasksModel";
 import { useTasks } from "./TasksScreen";
 import { runKey, useRun } from "./useRun";
 
@@ -191,7 +191,7 @@ function Rerun({ run, lost }: { run: RunStatus; lost: boolean }) {
         {row?.locked && <p className={row.warn ? "warn-text" : "muted"}>{row.note}</p>}
         {asking && !locked && (
           <Confirm
-            text={<><b>Chạy bây giờ?</b> {run.command === "research" ? "12 agent" : "Báo cáo"} gọi model AI nên tốn tiền. Chạy lại là gọi lại từ đầu. Đã chạy thì không hủy được.</>}
+            text={<><b>Chạy bây giờ?</b> {confirmText(run.command, true)}</>}
             onOk={send}
             onLater={() => { setAsking(false); button.current?.focus(); }} />
         )}
@@ -224,6 +224,8 @@ function Command({ run, log, lost }: { run: RunStatus; log: RunLog["lines"]; los
         <div className="loi-o">
           {name && <p className="warn-text strong">{name}</p>}
           <code>{run.error}</code>
+          {/* the ranking saves its plan last, so no failure of it leaves a new one */}
+          {run.command === "rank" && <p>Không có kế hoạch mới. Kế hoạch cũ, nếu có, vẫn đang được dùng.</p>}
         </div>
       )}
       {progress?.kind === "agents" ? <Rooms progress={progress} symbol={symbolOf(run)} ended={run.ended} day={day} lines={log} />

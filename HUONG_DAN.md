@@ -171,7 +171,7 @@ tradingagents rank VN30 --no-stance                      # bỏ tầng giải ng
 
 Chi phí: không có `--deep` khoảng 2–3 lượt phân tích một mã (tầng giải ngân thêm 1 lần gọi model deep); mỗi mã `--deep` thêm khoảng 60% một lượt.
 
-Máy chủ giao diện web (mục 3m) cũng chạy được `rank` qua `POST /api/run/rank`, với các tùy chọn mặc định trên rổ của giao diện; trang chưa có nút cho việc này.
+Trên giao diện web (mục 3m) cũng chạy được `rank`: màn Tác vụ và hệ thống, mục Chạy lệnh, dòng "Xếp hạng lại". Trang dùng các tùy chọn mặc định trên rổ của giao diện (`POST /api/run/rank`); cần tùy chọn khác thì chạy lệnh trong terminal như trên.
 
 Báo cáo mở đầu bằng quyết định của CIO (top 10), rồi tới tranh luận của hội đồng, thẻ từng mã và bối cảnh thị trường. Bản HTML để xem ở `~/.tradingagents/logs/reports/VN30_<thời gian>/complete_report.html` (lệnh in ra đường dẫn khi chạy xong); bản `.md` ở `~/.tradingagents/final_reports/VN30_<ngày>_<giờ>.md` cho DocGraph index; bản JSON ở `~/.tradingagents/logs/rankings/`. Sau khoảng 20 phiên, lần chạy `rank` kế tiếp tự chấm lần xếp hạng cũ (lợi nhuận top 10 so với cả rổ và ETF VN30, và lợi nhuận trên tổng vốn khi tính phần tiền mặt), rút bài học (kể cả việc giữ tiền mặt là đúng hay sai), và đưa vào hội đồng lẫn Market Strategist. Khi chấm, tiền mặt được tính lợi nhuận 0 và các đợt giải ngân sau không được mô phỏng lại.
 
@@ -603,7 +603,7 @@ Vài câu hay gặp:
 **Phần số**:
 
 - **Tài khoản**: kết quả ngày, tổng tài sản, cổ phiếu, tiền mặt, lãi/lỗ chưa chốt, "Nếu bán hết" (đã trừ phí và thuế). Số của ngày khác được ghi ngày. Không đọc được tài khoản thì báo ngay ở đây, kèm liên kết đăng nhập.
-- **Kế hoạch**: quan điểm (phòng thủ, trung lập, tích cực, giữ tiền mặt), ngày xếp hạng, tỷ trọng cổ phiếu (thực tế, kế hoạch lúc này, tối đa). Trong và trước phiên có thêm tín hiệu nên xếp hạng lại. Chưa có kế hoạch thì hiện lệnh để chép.
+- **Kế hoạch**: quan điểm (phòng thủ, trung lập, tích cực, giữ tiền mặt), ngày xếp hạng, tỷ trọng cổ phiếu (thực tế, kế hoạch lúc này, tối đa). Trong và trước phiên có thêm tín hiệu nên xếp hạng lại (sau phiên thì nằm ở mục Tổng kết). Ở cả hai mục, bấm "Xem lý do" thì hiện các lý do và liên kết "Mở Chạy lệnh để xếp hạng lại", dẫn tới mục Chạy lệnh của màn Tác vụ và hệ thống; bấm liên kết chưa chạy gì. Chưa có kế hoạch thì hiện lệnh để chép.
 - **Thị trường**: VNINDEX, VN30, số mã tăng/giảm, trên MA50, trên MA200, khối ngoại ròng, thế giới. Số trong nước không phải của hôm nay được ghi ngày.
 
 Nếu trang mới nhưng máy chủ còn là bản cũ (chưa khởi động lại sau khi cập nhật), mã hiện chung trong một nhóm "Danh mục và kế hoạch", không có câu vì sao.
@@ -630,10 +630,11 @@ Mọi số ở màn này lấy từ cùng một lần đọc tài khoản. Khi h
 ### Màn Tác vụ và hệ thống (`#/control`)
 
 - **Tiêu đề** nói điều quan trọng nhất lúc này: mất kết nối, quét giá lỗi, TCBS hết hạn hoặc sắp hết hạn, đang chạy lệnh gì, hoặc hệ thống sẵn sàng.
-- **Chạy lệnh**: Phân tích một mã, Báo cáo sáng, Báo cáo chiều, Thu thập dữ liệu. Ba lệnh đầu gọi model AI nên hỏi xác nhận ngay trong trang. Mỗi lúc chỉ chạy một lệnh, đã chạy thì không hủy được. Nút bị khóa thì có ghi lý do.
+- **Chạy lệnh**: Phân tích một mã, Báo cáo sáng, Báo cáo chiều, Thu thập dữ liệu, Xếp hạng lại. Mọi lệnh trừ Thu thập dữ liệu đều gọi model AI nên hỏi xác nhận ngay trong trang. Mỗi lúc chỉ chạy một lệnh, đã chạy thì không hủy được. Nút bị khóa thì có ghi lý do.
+  - Xếp hạng lại lập lại kế hoạch của rổ (mục 3b). Nó gọi model AI, tốn tiền, là lệnh tốn nhất, thường 20–40 phút, và cần TCBS còn đăng nhập. Chạy được cả trong phiên. Chạy xong thì kế hoạch hiện tại được thay.
   - Phân tích một mã nhận mã Việt Nam 3 ký tự (`HPG` hoặc `HPG.VN`). Mã nước ngoài và hợp đồng tương lai thì chạy từ terminal (mục 4).
   - Thu thập dữ liệu không chạy được từ 09:00 đến 15:00 ngày có phiên.
-- **Trạng thái tác vụ**: 7 tác vụ, mỗi tác vụ sẵn sàng, đang chạy, bị chặn, chờ hết phiên hoặc tắt.
+- **Trạng thái tác vụ**: 8 tác vụ (có Xếp hạng), mỗi tác vụ sẵn sàng, đang chạy, bị chặn, chờ hết phiên hoặc tắt.
 - **Hoạt động hôm nay**: lệnh đã chạy từ trang, báo cáo và lần thu thập trong ngày (kể cả chạy từ terminal), cảnh báo. Khởi động lại giao diện thì mất dòng "bắt đầu" và "lỗi" của lệnh đã chạy.
 - **Đăng nhập TCBS**: thời gian còn lại; bấm "Đăng nhập lại" rồi nhập Smart OTP. Chưa từng lưu API key thì trang hiện lệnh cần chạy trong terminal.
 - **Hệ thống**: KILL (chỉ xem), lần quét và lần thu thập gần nhất, nhà cung cấp AI, model, số lượt tranh luận.
@@ -645,6 +646,7 @@ Tự mở khi bạn chạy một lệnh từ trang. Rời màn thì lệnh vẫn
 
 - **Phân tích một mã**: hình 5 phòng với 12 agent (cửa sổ hẹp và điện thoại dùng danh sách phòng). Bấm một phòng để đọc từng agent viết gì; nội dung hiện ra khi agent viết xong một lượt. Xong thì tiêu đề là kết luận, ví dụ "HPG: kết luận Hold". Đây là ý kiến của AI, không phải lệnh. Không đọc được kết luận thì trang nói vậy, hãy mở báo cáo để xem.
 - **Báo cáo sáng, chiều**: sáu bước; bước lần này không cần, hoặc không đọc được tài khoản, thì ghi "Bỏ qua".
+- **Xếp hạng lại**: chín bước: Đọc tài khoản và tổng kết xếp hạng cũ; Lọc cổ phiếu trong rổ; Phân tích vĩ mô và ngành; Quan điểm thị trường; Viết thẻ từng mã; Đọc lại phân tích cũ; Hội đồng tranh luận; Quyết định của CIO; Viết báo cáo. Bước có gọi model ghi "(gọi model AI)". Xong mà có báo cáo thì có nút "Đọc báo cáo". Lỗi thì không có kế hoạch mới, kế hoạch cũ (nếu có) vẫn đang được dùng.
 - **Thu thập dữ liệu**: mã đang tải và số mã đã xong. Xong mà có mã chưa lưu được đủ (không có dữ liệu, hoặc lệch khối lượng) thì trang nêu tên các mã đó; chạy lại trong hôm nay để lấy bù. TCBS từ chối giữa chừng thì báo lỗi kèm tên mã; chạy lại để tải tiếp.
 - **Lỗi**: nói dừng ở agent hoặc bước nào, kèm nội dung lỗi và nút "Chạy lại từ đầu". Bốn agent phòng Phân tích chạy cùng lúc, nên khi phòng đó lỗi thì không biết chắc agent nào.
 - **Log chạy**: 8 dòng mới nhất; bấm "Xem cả log" để xem đủ (giữ 500 dòng cuối).

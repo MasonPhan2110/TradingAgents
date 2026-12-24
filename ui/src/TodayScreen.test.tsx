@@ -377,17 +377,46 @@ describe("the side column", () => {
     expect(section("plan")).toHaveTextContent("Xếp hạng ngày 03/11");
   });
 
-  test("re-rank signals in the session and before it, with their reasons and the command", () => {
-    const r = show(data({ rerank: ["Kế hoạch đã qua 11 phiên"] }));
+  const RERANK = "Mở Chạy lệnh để xếp hạng lại";
+  const noCommand = (block: HTMLElement) => {
+    expect(block).not.toHaveTextContent("Xếp hạng lại chạy trong terminal");
+    expect(block).not.toHaveTextContent("tradingagents rank");
+    expect(within(block).queryByRole("button", { name: "Chép" })).toBeNull();
+  };
+  /** The link follows the reasons, is not the primary button, and neither focus nor a press sends anything. */
+  const onlyNavigates = (block: HTMLElement) => {
+    const link = within(block).getByRole("link", { name: RERANK });
+    expect(link).toHaveAttribute("href", "#/control?section=run");
+    expect(link).toHaveClass("btn");
+    expect(link).not.toHaveClass("primary");
+    expect(link.previousElementSibling).toHaveClass("reasons");
+    link.focus();
+    expect(link).toHaveFocus();
+    fireEvent.click(link);
+    expect(posts()).toEqual([]);
+  };
+
+  test.each(["open", "before"] as const)("re-rank signals in the plan block (%s): reasons, then the link", (phase) => {
+    show(data({ phase, rerank: ["Kế hoạch đã qua 11 phiên"] }));
     expect(section("plan")).toHaveTextContent("Có một tín hiệu nên xếp hạng lại");
+    expect(screen.queryByRole("link", { name: RERANK })).toBeNull();
     fireEvent.click(button("Xem lý do"));
     expect(button("Ẩn lý do")).toHaveAttribute("aria-expanded", "true");
     expect(section("plan")).toHaveTextContent("Kế hoạch đã qua 11 phiên");
-    expect(section("plan")).toHaveTextContent("tradingagents rank VN30 --portfolio tcbs");
-    r.unmount();
+    noCommand(section("plan"));
+    onlyNavigates(section("plan"));
+    fireEvent.click(button("Ẩn lý do"));
+    expect(screen.queryByRole("link", { name: RERANK })).toBeNull();
+  });
+
+  test("re-rank signals after the session are in the summary, with the same link", () => {
     show(after({ rerank: ["a", "b"] }));
     expect(section("plan")).not.toHaveTextContent("tín hiệu");
     expect(screen.getByText("Có 2 tín hiệu nên xếp hạng lại")).toBeInTheDocument();
+    fireEvent.click(button("Xem lý do"));
+    const summary = screen.getByRole("heading", { name: "Tổng kết" }).closest("section")!;
+    noCommand(summary);
+    onlyNavigates(summary);
   });
 
   test("no plan: the command to copy", () => {

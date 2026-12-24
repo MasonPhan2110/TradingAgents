@@ -90,6 +90,8 @@ test.each<[string, RunStatus]>([
     run("running", { command: "morning", progress: stepsProgress("morning", ["done", "done", "running", "waiting", "waiting", "waiting"]) })],
   ["Đang thu thập dữ liệu, VNM (3/28)",
     run("running", { command: "collect", progress: { kind: "collect", symbol: "VNM", index: 3, done: 2, total: 28, stopped: null } })],
+  ["Đang xếp hạng lại, bước 5/9: Viết thẻ từng mã", run("running", { command: "rank",
+    progress: stepsProgress("rank", ["done", "done", "done", "done", "running", "waiting", "waiting", "waiting", "waiting"]) })],
 ])("says where the run is: %s", (text, running) => {
   open(running);
   expect(screen.getByRole("link", { name: text })).toHaveAttribute("href", "#/run");

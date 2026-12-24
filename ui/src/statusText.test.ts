@@ -106,6 +106,7 @@ test.each([
   ["morning", "Đang chạy báo cáo sáng", "Báo cáo sáng đã xong", "Báo cáo sáng đã dừng vì lỗi"],
   ["evening", "Đang chạy báo cáo chiều", "Báo cáo chiều đã xong", "Báo cáo chiều đã dừng vì lỗi"],
   ["collect", "Đang thu thập dữ liệu", "Thu thập dữ liệu đã xong", "Thu thập dữ liệu đã dừng vì lỗi"],
+  ["rank", "Đang xếp hạng lại", "Xếp hạng lại đã xong", "Xếp hạng lại đã dừng vì lỗi"],
 ])("run strip: %s", (command, running, done, error) => {
   const tasks = "#/run";
   expect(runStrip(run({ command }))).toEqual({ state: "running", text: running, href: tasks });
@@ -120,6 +121,6 @@ test("run strip: the run screen even with a report, an analysis without a ticker
     .toEqual(["Đang phân tích một mã", "Đã phân tích xong", "Phân tích mã đã dừng vì lỗi"]);
   expect(runStrip(run({ status: "idle" }))).toBeNull();
   expect(runStrip(run({ command: null }))).toBeNull();
-  expect(runStrip(run({ command: "rank" }))).toBeNull();
+  expect(runStrip(run({ command: "nosuch" }))).toBeNull();
   expect(runStrip(run({ command: "toString" }))).toBeNull();
 });

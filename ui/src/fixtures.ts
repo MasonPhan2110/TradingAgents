@@ -113,7 +113,7 @@ export const tasks: Tasks = {
   tasks: [
     task("scan", { state: "running", phase: "open", last_ok: "13:14", failures: 0 }),
     task("morning"), task("evening"), task("collect", { at: "2026-11-06T08:05:00+07:00" }),
-    task("research", { symbol: null }), task("tcbs", { at: "2026-11-07T09:00:00+07:00" }), task("docgraph", { state: "off" }),
+    task("research", { symbol: null }), task("rank"), task("tcbs", { at: "2026-11-07T09:00:00+07:00" }), task("docgraph", { state: "off" }),
   ],
   activity: [], analyses: { rows: [], buy: 0, hold: 0, sell: 0, unknown: 0 }, rounds: { debate: 1, risk: 1 },
   collect_allowed: false,

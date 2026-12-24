@@ -224,10 +224,15 @@ class StepProgress:
                 self._begin(i)
                 return
 
-    def finish(self) -> None:
+    def finish(self, failed: str | None = None) -> None:
+        """Close every step; ``failed`` names one that turned out to have gone wrong."""
         for i, step in enumerate(self._steps):
             if step["state"] in ("running", "waiting"):
                 self._close(i, "done" if step["state"] == "running" else "skipped")
+        for i, step in enumerate(self._steps):
+            if step["id"] == failed:
+                step["state"] = "error"
+                self._note(f"{self._labels[i]} lỗi, lệnh đã dừng")
 
     def fail(self) -> None:
         for step in self._steps:

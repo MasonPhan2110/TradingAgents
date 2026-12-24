@@ -569,6 +569,40 @@ describe("the re-ranking command", () => {
     expect(posts).toEqual([]);
   });
 
+  test.each(["another command runs", "the connection is lost"])(
+    "the question is dropped when %s, and stays dropped", async (why) => {
+      fakeClock();
+      await open();
+      await click(button(NAME));
+      const online = globalThis.fetch;
+      if (why === "another command runs") {
+        status = { ...STATUS, run: { ...IDLE, status: "running", command: "collect", id: 1 } };
+      } else {
+        vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new Error("offline"))));
+      }
+      for (let i = 0; i < 3; i++) await poll();
+      expect(button(NAME)).toBeDisabled();
+      expect(question()).toBeNull();
+      vi.stubGlobal("fetch", online);
+      status = STATUS;
+      for (let i = 0; i < 3; i++) await poll();
+      expect(button(NAME)).toBeEnabled();
+      expect(question()).toBeNull();
+      expect(posts).toEqual([]);
+    });
+
+  test("its row and question are laid out as its neighbours' are", async () => {
+    await open();
+    const shape = (el: Element): string => `${el.tagName}.${el.getAttribute("class") ?? ""}`
+      + `(${Array.from(el.children).filter((c) => !c.matches(".cl-cost")).map(shape).join(",")})`;
+    expect(shape(row(NAME))).toBe(shape(row("Báo cáo chiều")));
+    await click(button("Báo cáo chiều"));
+    const theirs = shape(row("Báo cáo chiều"));
+    await click(later());
+    await click(button(NAME));
+    expect(shape(row(NAME))).toBe(theirs);
+  });
+
   test("the keyboard reaches it last, opens the question, and dismisses or confirms it", async () => {
     const user = userEvent.setup();
     await open();

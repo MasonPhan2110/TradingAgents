@@ -392,6 +392,20 @@ def test_collect_without_symbols_is_an_error(tmp_path, monkeypatch):
     assert runner.status()["error"] == "Không đọc được danh sách mã của rổ."
 
 
+def test_collect_says_why_the_basket_could_not_be_read(tmp_path, monkeypatch):
+    from tradingagents.dataflows.errors import VendorUnavailableError
+    from tradingagents.ui.runner import CommandRunner
+
+    def down(basket):
+        raise VendorUnavailableError("TCBS request failed: ReadTimeout")
+
+    monkeypatch.setattr("tradingagents.dataflows.vendors.tcbs.list_symbols", down)
+    runner = CommandRunner()
+    runner.start("collect", {"results_dir": str(tmp_path)}, "VN30")
+    _wait(runner)
+    assert runner.status()["error"] == "Không đọc được danh sách mã của rổ: TCBS request failed: ReadTimeout"
+
+
 def test_log_since_after_the_buffer_wrapped(tmp_path, monkeypatch):
     def run(config, symbols, **kw):
         for i in range(600):

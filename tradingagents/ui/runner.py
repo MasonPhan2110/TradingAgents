@@ -215,8 +215,8 @@ class CommandRunner:
 
         try:
             symbols = [r["symbol"] for r in tcbs.list_symbols(basket)]
-        except Exception:
-            symbols = []
+        except Exception as exc:
+            raise RuntimeError(f"Không đọc được danh sách mã của rổ: {exc}") from exc
         symbols += [c for c in rank.held_codes(None) if c not in symbols]
         if not symbols:
             raise RuntimeError("Không đọc được danh sách mã của rổ.")

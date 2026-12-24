@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="vi" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>t355: Hôm nay dẫn tới Xếp hạng lại (mockup)</title>
+<style>
+  /* The product's own variables and rules, from ui/src/styles.css */
+  :root { font-family: "Source Sans 3", "Segoe UI", system-ui, sans-serif; font-size: 14px;
+    --fs-1: 12px; --fs-2: 13px; --fs-3: 15px; --fs-4: 17px; --fs-5: 22px; --fs-6: 28px; --fs-7: 32px;
+    --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px; --sp-6: 32px; --r-1: 2px; --r-2: 4px; }
+  [data-theme="dark"] { color-scheme: dark; --bg: #15181b; --panel: #1c2024; --panel-2: #272c32; --line: #30363c; --line-strong: #68737e;
+    --text: #e9ebed; --text-2: #b4bbc2; --muted: #9da6af; --up: #4cc38a; --down: #ff7587; --accent: #8fb3ff; --warn: #ff9f47; }
+  [data-theme="light"] { color-scheme: light; --bg: #f5f6f7; --panel: #ffffff; --panel-2: #e5e8eb; --line: #d6dbdf; --line-strong: #7f8992;
+    --text: #15181b; --text-2: #465058; --muted: #566069; --up: #0b7547; --down: #c01f3d; --accent: #2354c4; --warn: #a34700; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--panel-2); color: var(--text); }
+  .today { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-5); font-size: var(--fs-3); font-variant-numeric: tabular-nums; }
+  .today h1 { margin: 0; font-size: var(--fs-7); font-weight: 600; line-height: 1.2; text-wrap: balance; }
+  .today h2 { margin: 0; font-size: var(--fs-4); font-weight: 600; }
+  .today h3 { margin: 0; font-size: var(--fs-3); }
+  .today p { margin: var(--sp-1) 0; overflow-wrap: anywhere; }
+  .today ol { margin: 0; padding: 0; list-style: none; }
+  .today .muted { color: var(--muted); font-size: var(--fs-2); }
+  .today .second { color: var(--text-2); }
+  .today .figure { font-size: var(--fs-6); font-weight: 600; line-height: 1.25; }
+  .today .warn-text { color: var(--warn); }
+  .up { color: var(--up); }
+  .down { color: var(--down); }
+  .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 34px; padding: 0 var(--sp-3);
+    border: 1px solid var(--line-strong); border-radius: var(--r-2); background: none; color: var(--text); font: inherit;
+    text-decoration: none; cursor: pointer; }
+  .btn:hover, .btn.hovered { background: var(--panel-2); }
+  .btn.primary { border-color: var(--accent); background: var(--accent); color: var(--bg); font-weight: 600; }
+  .btn:focus-visible, .btn.focused { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .kv { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 var(--sp-3); padding: var(--sp-1) 0; }
+  .kv > span:first-child { color: var(--text-2); }
+  .kv > span:last-child { margin-left: auto; text-align: right; }
+  .reasons { margin: var(--sp-2) 0; padding-left: 18px; list-style: disc; }
+  .steps li { display: grid; justify-items: start; gap: var(--sp-1); padding: var(--sp-4) 0; border-top: 1px solid var(--line); }
+  .today-side, .today-side section { min-width: 0; }
+  .cl { padding: var(--sp-3) 0; border-top: 1px solid var(--line); }
+  .cl-top { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-2) var(--sp-5); align-items: center; }
+  .cl-cost { color: var(--text); font-weight: 600; }
+  .deep-target { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* NEW in this change: the only added rule */
+  .today-side .btn { padding-block: var(--sp-1); text-align: center; }
+
+  /* The product's breakpoints, forced per frame */
+  .wide { grid-template-columns: minmax(0, 1fr) 304px; }
+  .wide .today-side { display: flex; flex-direction: column; gap: var(--sp-6); padding-left: var(--sp-5); border-left: 1px solid var(--line); }
+  .wide .today-side section + section { padding-top: var(--sp-4); border-top: 1px solid var(--line); }
+  .three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-6); align-content: start;
+    padding-top: var(--sp-4); border-top: 1px solid var(--line); }
+  .column { display: grid; gap: var(--sp-5); }
+  .phone h1 { font-size: 25px; }
+  .phone .btn { min-height: 44px; }
+
+  /* The mockup's own sheet, not part of the product */
+  .sheet-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; padding: 20px 24px 0; }
+  .sheet-head h1 { margin: 0; font-size: 22px; }
+  .sheet-head p { margin: 0; max-width: 78ch; color: var(--text-2); }
+  .sheet { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 28px 24px; padding: 24px; }
+  figure { margin: 0; flex: 0 1 640px; min-width: 0; max-width: 100%; }
+  figure.big { flex-basis: 960px; }
+  figure.side { flex-basis: 314px; }
+  figure.narrow { flex: 0 0 360px; }
+  figure.tablet { flex: 0 0 594px; }
+  figcaption { margin-bottom: 8px; font-size: 14px; font-weight: 600; }
+  figcaption span { color: var(--text-2); font-weight: 400; }
+  .frame { padding: 20px 16px; border: 1px solid var(--line-strong); background: var(--bg); }
+  .frame.phone { padding: 12px 10px 24px; }
+  .row { display: flex; flex-wrap: wrap; gap: 16px; }
+</style>
+</head>
+<body>
+<header class="sheet-head">
+  <h1>Hôm nay dẫn tới Xếp hạng lại</h1>
+  <button type="button" class="btn" id="theme">Giao diện tối</button>
+  <p>Mỗi khung là một trạng thái. Liên kết trong khung chỉ để xem, không mở màn nào.</p>
+</header>
+
+<main class="sheet">
+
+<figure class="big">
+  <figcaption>1. Chưa có kế hoạch, màn rộng <span>(khối này giống nhau trước, trong, sau phiên và ngày nghỉ)</span></figcaption>
+  <div class="frame"><div class="today wide">
+    <div>
+      <h1>Chưa có gì cần xem ngay</h1>
+      <p class="muted">Chưa có cảnh báo hôm nay.</p>
+      <p class="muted">(Mockup rút gọn: danh sách mã đang giữ nằm ở đây, không đổi.)</p>
+    </div>
+    <aside class="today-side">
+      <section><h2>Tài khoản</h2><div>Hôm nay</div><div class="figure up">+265.000</div>
+        <div class="kv"><span>Tổng tài sản</span><span>102.450.000</span></div>
+        <div class="kv"><span>Tiền mặt</span><span>3.790.000</span></div></section>
+      <section><h2>Chưa có kế hoạch</h2>
+        <p>Xếp hạng rổ VN30 để có vùng mua, cắt lỗ và tỷ trọng.</p>
+        <a class="btn" href="#/control?section=run">Mở Chạy lệnh để xếp hạng</a></section>
+      <section><h2>Thị trường</h2>
+        <div class="kv"><span>VNINDEX</span><span>1.640,20 <span class="up">+0,4%</span></span></div>
+        <div class="kv"><span>VN30</span><span>1.880,50 <span class="down">-0,2%</span></span></div></section>
+    </aside>
+  </div></div>
+</figure>
+
+<figure>
+  <figcaption>2. Lần đầu dùng, chưa có dữ liệu <span>(chỉ bước 3 đổi)</span></figcaption>
+  <div class="frame"><div class="today"><div>
+    <h1>Chưa có dữ liệu</h1>
+    <p>Làm ba bước này một lần, theo thứ tự. Xong thì màn Hôm nay tự có số.</p>
+    <ol class="steps">
+      <li><h2>Đăng nhập TCBS</h2><p>Để lấy tài khoản, danh mục và giá.</p><a class="btn primary" href="#/control?section=login">Đăng nhập</a></li>
+      <li><h2>Thu thập dữ liệu</h2><p>Tải nến ngày của 30 mã. Chạy được sau 15:00.</p><a class="btn" href="#/control?section=run">Mở Tác vụ</a></li>
+      <li><h2>Xếp hạng rổ VN30</h2><p>Để có kế hoạch, vùng mua và cắt lỗ.</p><a class="btn" href="#/control?section=run">Mở Chạy lệnh để xếp hạng</a></li>
+    </ol>
+  </div></div></div>
+</figure>
+
+<figure>
+  <figcaption>3. Nơi liên kết mở tới <span>(#/control, không đổi; mục Chạy lệnh được đánh dấu)</span></figcaption>
+  <div class="frame"><div class="today"><section class="deep-target">
+    <h2>Chạy lệnh</h2>
+    <p class="muted">(Mockup rút gọn: bốn lệnh khác nằm ở trên.)</p>
+    <div class="cl"><div class="cl-top"><div><h3>Xếp hạng lại</h3><p class="second">Lập lại kế hoạch của rổ.</p>
+      <p class="muted"><span class="cl-cost">Gọi model AI, tốn tiền, là lệnh tốn nhất, thường 20–40 phút.</span> Cần TCBS còn đăng nhập.</p></div>
+      <button type="button" class="btn">Chạy</button></div></div>
+  </section></div></div>
+</figure>
+
+<figure class="side">
+  <figcaption>4. Có kế hoạch, đã bấm Xem lý do <span>(không đổi)</span></figcaption>
+  <div class="frame"><div class="today"><aside class="today-side"><section>
+    <h2>Kế hoạch: trung lập</h2>
+    <p class="muted">Xếp hạng ngày 22/10</p>
+    <p class="warn-text">Có 2 tín hiệu nên xếp hạng lại</p>
+    <button type="button" class="btn" aria-expanded="true">Ẩn lý do</button>
+    <ul class="reasons"><li>Kế hoạch đã qua 11 phiên</li><li>Hai mã trong kế hoạch đã chạm cắt lỗ</li></ul>
+    <a class="btn" href="#/control?section=run">Mở Chạy lệnh để xếp hạng lại</a>
+  </section></aside></div></div>
+</figure>
+
+<figure>
+  <figcaption>5. Liên kết: thường, rê chuột, focus bàn phím <span>(không có dạng bị khóa)</span></figcaption>
+  <div class="frame"><div class="today"><div class="row">
+    <a class="btn" href="#/control?section=run">Mở Chạy lệnh để xếp hạng</a>
+    <a class="btn hovered" href="#/control?section=run">Mở Chạy lệnh để xếp hạng</a>
+    <a class="btn focused" href="#/control?section=run">Mở Chạy lệnh để xếp hạng</a>
+  </div></div></div>
+</figure>
+
+<figure class="tablet">
+  <figcaption>6. Cửa sổ 800 px, ba cột <span>(tên xuống hai dòng, không chạm viền)</span></figcaption>
+  <div class="frame"><div class="today"><aside class="today-side three">
+    <section><h2>Tài khoản</h2><div>Hôm nay</div><div class="figure up">+265.000</div></section>
+    <section><h2>Chưa có kế hoạch</h2><p>Xếp hạng rổ VN30 để có vùng mua, cắt lỗ và tỷ trọng.</p>
+      <a class="btn" href="#/control?section=run">Mở Chạy lệnh để xếp hạng</a></section>
+    <section><h2>Thị trường</h2><div class="kv"><span>VNINDEX</span><span>1.640,20 <span class="up">+0,4%</span></span></div></section>
+  </aside></div></div>
+</figure>
+
+<figure class="narrow">
+  <figcaption>7. Điện thoại 360 px, chưa có kế hoạch</figcaption>
+  <div class="frame phone"><div class="today"><aside class="today-side column">
+    <section><h2>Tài khoản</h2><div class="kv"><span>Tổng tài sản</span><span>102.450.000</span></div></section>
+    <section><h2>Chưa có kế hoạch</h2><p>Xếp hạng rổ VN30 để có vùng mua, cắt lỗ và tỷ trọng.</p>
+      <a class="btn" href="#/control?section=run">Mở Chạy lệnh để xếp hạng</a></section>
+    <section><h2>Thị trường</h2><div class="kv"><span>VNINDEX</span><span>1.640,20 <span class="up">+0,4%</span></span></div></section>
+  </aside></div></div>
+</figure>
+
+<figure class="narrow">
+  <figcaption>8. Điện thoại 360 px, lần đầu dùng</figcaption>
+  <div class="frame phone"><div class="today"><div>
+    <h1>Chưa có dữ liệu</h1>
+    <p>Làm ba bước này một lần, theo thứ tự. Xong thì màn Hôm nay tự có số.</p>
+    <ol class="steps">
+      <li><h2>Đăng nhập TCBS</h2><p>Để lấy tài khoản, danh mục và giá.</p><a class="btn primary" href="#/control?section=login">Đăng nhập</a></li>
+      <li><h2>Thu thập dữ liệu</h2><p>Tải nến ngày của 30 mã. Chạy được sau 15:00.</p><a class="btn" href="#/control?section=run">Mở Tác vụ</a></li>
+      <li><h2>Xếp hạng rổ VN30</h2><p>Để có kế hoạch, vùng mua và cắt lỗ.</p><a class="btn" href="#/control?section=run">Mở Chạy lệnh để xếp hạng</a></li>
+    </ol>
+  </div></div></div>
+</figure>
+
+</main>
+<script>
+  document.getElementById("theme").addEventListener("click", (e) => {
+    const root = document.documentElement, dark = root.dataset.theme === "light";
+    root.dataset.theme = dark ? "dark" : "light";
+    e.target.textContent = dark ? "Giao diện sáng" : "Giao diện tối";
+  });
+  // the links are for looking at only
+  document.querySelector("main").addEventListener("click", (e) => { if (e.target.closest("a")) e.preventDefault(); });
+</script>
+</body>
+</html>

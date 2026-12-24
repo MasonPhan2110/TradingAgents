@@ -462,7 +462,7 @@ def test_run_morning_and_done(run_client):
 
 @pytest.mark.unit
 def test_run_invalid(run_client):
-    assert run_client.post("/api/run/rank").status_code == 400
+    assert run_client.post("/api/run/nope").status_code == 400
 
 
 @pytest.mark.unit
@@ -689,4 +689,5 @@ def test_login_no_otp(login_client):
 def test_tasks_route(run_client):
     data = run_client.get("/api/tasks").json()
     assert set(data) == {"tasks", "activity", "analyses", "rounds", "collect_allowed"}
-    assert len(data["tasks"]) == 7
+    assert [t["id"] for t in data["tasks"]] == [
+        "scan", "morning", "evening", "collect", "research", "rank", "tcbs", "docgraph"]

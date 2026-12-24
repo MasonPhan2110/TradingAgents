@@ -29,13 +29,18 @@ export function agentsProgress(states: AgentState[], over: Over = {}): Extract<P
 const STEPS = {
   morning: ["plan", "world", "news", "news_ai", "holdings", "report"],
   evening: ["screen", "breadth", "indices", "holdings", "paper", "report"],
+  rank: ["settle", "screen", "context", "stance", "cards", "recall", "debate", "cio", "report"],
+};
+const AI = {
+  morning: ["news_ai", "holdings"], evening: ["news_ai", "holdings"],
+  rank: ["settle", "context", "stance", "cards", "debate", "cio"],
 };
 
-export function stepsProgress(command: "morning" | "evening", states: StepState[]): Progress {
+export function stepsProgress(command: "morning" | "evening" | "rank", states: StepState[]): Progress {
   return {
     kind: "steps",
     steps: STEPS[command].map((id, i) => ({
-      id, ai: id === "news_ai" || id === "holdings", state: states[i],
+      id, ai: AI[command].includes(id), state: states[i],
       started: states[i] === "waiting" ? null : at("10:31"),
       ended: states[i] === "done" || states[i] === "error" ? at("10:35") : null,
     })),

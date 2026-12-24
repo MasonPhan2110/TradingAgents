@@ -2,6 +2,8 @@
 
 import json
 import re
+import threading
+from datetime import datetime
 from types import SimpleNamespace
 
 import pandas as pd
@@ -9,6 +11,7 @@ import pytest
 
 from tradingagents import rank
 from tradingagents.agents import structured
+from tradingagents.ui.progress import StepProgress
 
 
 class FakeLLM:
@@ -713,6 +716,54 @@ def test_a_holding_off_the_shortlist_reaches_the_committee_with_its_card(ranked)
     assert "- Price (VND): 21,400" in section and "TCB" in result.cards and result.failures == []
     assert "| TCB | Ngân hàng |" in "\n".join(
         p.read_text() for p in result.report_path.rglob("*.md"))       # its card is in the report too
+
+
+def _unreadable_cio(ranked):
+    ranked.deep.respond = lambda prompt, schema: None if schema is rank.RankingDecision else _respond(prompt, schema)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("readable", [True, False])
+def test_the_progress_messages_end_with_writing_the_report(ranked, readable):
+    if not readable:
+        _unreadable_cio(ranked)
+    messages, reports_at_the_last = [], []
+
+    def progress(msg):
+        messages.append(msg)
+        if msg == "Writing the report":
+            reports_at_the_last.extend(ranked.tmp.glob("final/*"))
+            reports_at_the_last.extend(ranked.tmp.glob("logs/reports/*"))
+
+    result = rank.run("VN30", as_of="2026-10-29", top=3, size=4, config=ranked.config, progress=progress)
+
+    assert messages[:4] == ["Settling earlier rankings", "Screening VN30", "Macro and sector analysts",
+                            "Market strategist"]
+    assert sorted(messages[4:9]) == sorted(f"Card {r['symbol']}" for r in ROWS)      # several threads
+    assert messages[9:] == ["Recalling earlier analyses", "Committee debate", "CIO decision", "Writing the report"]
+    assert reports_at_the_last == [] and result.report_path.is_dir()
+    assert (result.decision is not None) is readable and (result.json_path is not None) is readable
+
+
+@pytest.mark.unit
+def test_a_ranking_without_a_progress_callback_still_runs(ranked):
+    _unreadable_cio(ranked)
+    result = rank.run("VN30", as_of="2026-10-29", top=3, size=4, config=ranked.config)
+    assert result.decision is None and result.json_path is None and result.report_path.is_dir()
+
+
+@pytest.mark.unit
+def test_a_ranking_s_messages_reach_every_step_of_the_ui(ranked):
+    progress = StepProgress("rank", datetime.now, lambda _note: None)
+    lock = threading.Lock()                       # StepProgress is not thread-safe; the cards come from several threads
+
+    def say(msg):
+        with lock:
+            progress.say(msg)
+
+    rank.run("VN30", as_of="2026-10-29", top=3, size=4, config=ranked.config, progress=say)
+    progress.finish()
+    assert [s["state"] for s in progress.view()["steps"]] == ["done"] * 9
 
 
 @pytest.mark.unit

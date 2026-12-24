@@ -298,6 +298,8 @@ a.alert-row:hover { background: var(--line); border-radius: 4px; }
 .today-side { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-6); align-content: start; min-width: 0;
   padding-top: var(--sp-4); border-top: 1px solid var(--line); }
 .today-side section { min-width: 0; }
+/* a long name wraps in a narrow column: keep it off the border */
+.today-side .btn { padding-block: var(--sp-1); text-align: center; }
 .today .kv { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 var(--sp-3); padding: var(--sp-1) 0; }
 .today .kv > span:first-child { color: var(--text-2); }
 .today .kv > span:last-child { margin-left: auto; text-align: right; }
@@ -325,7 +327,6 @@ a.alert-row:hover { background: var(--line); border-radius: 4px; }
 
 .today-empty { max-width: 860px; }
 .steps li { display: grid; justify-items: start; gap: var(--sp-1); padding: var(--sp-4) 0; border-top: 1px solid var(--line); }
-.steps .command { justify-self: stretch; }
 .today-loading { gap: var(--sp-4); }
 .skeleton { display: block; height: 18px; background: var(--panel-2); border-radius: var(--r-1); }
 
@@ -804,6 +805,7 @@ p > .unchecked { margin: 0 2px 0 0; }
 .cl { padding: var(--sp-3) 0; border-top: 1px solid var(--line); }
 .cl-top { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-2) var(--sp-5); align-items: center; }
 .cl-do { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.cl-cost { color: var(--text); font-weight: 600; }
 .tasks .buttons { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-2); }
 .tasks input { height: 34px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--r-2);
   background: var(--panel); color: var(--text); font: inherit; font-weight: 600; }
@@ -842,6 +844,7 @@ p > .unchecked { margin: 0 2px 0 0; }
   font: inherit; cursor: pointer; }
 .run .link-btn:hover { text-decoration: underline; }
 .loi-o { padding: 14px var(--sp-4); background: var(--warn-bg); border-top: 1px solid var(--warn); border-bottom: 1px solid var(--warn); }
+.loi-o code + p { margin-top: var(--sp-2); }
 .loi-o code, .log-full { font-family: ui-monospace, "SFMono-Regular", Consolas, monospace; font-size: var(--fs-2);
   white-space: pre-wrap; overflow-wrap: anywhere; }
 /* the drawing; at 1120px of the container and below, the .doc room list takes its place */

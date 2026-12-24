@@ -1,4 +1,4 @@
-"""Run morning / evening / collect / research in a background thread from the web UI."""
+"""Run morning / evening / collect / research / rank in a background thread from the web UI."""
 from __future__ import annotations
 
 import collections
@@ -19,7 +19,7 @@ _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 logger = logging.getLogger(__name__)
 
-COMMANDS = {"morning", "evening", "collect", "research"}
+COMMANDS = {"morning", "evening", "collect", "research", "rank"}
 
 MAX_LOG_LINES = 500
 
@@ -165,14 +165,17 @@ class CommandRunner:
             dropped = self._log_total - len(self._log_lines)
             return {"lines": list(self._log_lines)[max(0, since - dropped):], "total": self._log_total}
 
-    def _load_book(self):
-        """The TCBS account, or None with a warning when it cannot be read (the routine goes on)."""
+    def _load_book(self, required: bool = False):
+        """The TCBS account. When it cannot be read: an error if ``required``, else None with a warning
+        (the routine goes on)."""
         if self._portfolio != "tcbs":
             return None
         from tradingagents.dataflows.vendors import tcbs
         try:
             return tcbs.portfolio()
         except Exception as exc:  # noqa: BLE001 — external calls degrade, they don't abort
+            if required:
+                raise RuntimeError(f"Không đọc được tài khoản TCBS, chưa xếp hạng lại: {exc}") from exc
             self._append(f"⚠ Không đọc được tài khoản TCBS, chạy tiếp không có tài khoản: {exc}", note=True)
             return None
 
@@ -270,6 +273,10 @@ class CommandRunner:
                     result = daily.evening(config, basket, self._load_book(), progress=self._say)
                     self._say("viết báo cáo…")
                     daily.write_report(config, "evening", basket, result.day, daily.evening_parts(result))
+                elif command == "rank":
+                    from tradingagents import rank
+                    ranking = rank.run(basket, book=self._load_book(required=True), config=config,
+                                       progress=self._say)
                 elif command == "collect":
                     self._collect(config, basket, no_session)
                 elif command == "research":
@@ -283,7 +290,16 @@ class CommandRunner:
                                "save": True, "show": False, "html": False, "pdf": False},
                         on_state=lambda state, run_config: self._tell("feed", state, run_config),
                     )
-            report = self._find_report(config, start_time)
+            if command == "rank":
+                # Only the folder this run wrote: the newest one in the listing may be another's.
+                report = ranking.report_path.name if ranking.report_path else None
+                if ranking.decision is None:
+                    self._tell("finish", "cio")
+                    where = f" Báo cáo tranh luận: {report}" if report else ""
+                    raise RuntimeError("Không đọc được quyết định của CIO, không lưu kế hoạch mới; "
+                                       f"kế hoạch cũ vẫn đang được dùng.{where}")
+            else:
+                report = self._find_report(config, start_time)
             if command == "research" and report is None:
                 raise RuntimeError("Đã có kết luận nhưng không lưu được báo cáo")
             if command != "collect":

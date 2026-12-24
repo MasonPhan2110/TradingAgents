@@ -1391,6 +1391,7 @@ def run(basket: str = "VN30", as_of: str | None = None, top: int = 10, size: int
 
     result = Ranking(basket.upper(), as_of, decision, cards, chosen, debate=debate, failures=failures,
                      stance=market_stance, regime=regime)
+    say("Writing the report")
     result.report_path, result.html_path = write_report(result, rows + extra_rows, macro, sectors, dossiers, config)
     if decision is not None:
         result.json_path = _write_json(result, rows, config)

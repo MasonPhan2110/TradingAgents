@@ -460,10 +460,10 @@ Every class (with its public methods) and top-level function: `L<line>` and its 
 - L1200 `def rebalance(w, book, price)` The orders that bring the account to the plan's holdings today: each pick to its share of the capital, a list…
 - L1267 `class Ranking`
 - L1283 `def run(basket, as_of, top, size, deep, context, book, config, max_sector_pct, progress, stance, index_bars)` Rank the basket as of ``as_of`` (today by default) and write the report.
-- L1400 `def _guard(fn, failures)`
-- L1412 `def report_parts(result, rows, macro, sectors, dossiers)` The report's sections in reading order, the decision first, as ``reporting`` lays them out: ``(heading, folde…
-- L1446 `def write_report(result, rows, macro, sectors, dossiers, config)` The ranking as a directory in ``final_reports_dir`` (<BASKET>_<date>_<time>/, with _index.md) and as an HTML…
-- L1474 `def _write_json(result, rows, config)`
+- L1401 `def _guard(fn, failures)`
+- L1413 `def report_parts(result, rows, macro, sectors, dossiers)` The report's sections in reading order, the decision first, as ``reporting`` lays them out: ``(heading, folde…
+- L1447 `def write_report(result, rows, macro, sectors, dossiers, config)` The ranking as a directory in ``final_reports_dir`` (<BASKET>_<date>_<time>/, with _index.md) and as an HTML…
+- L1475 `def _write_json(result, rows, config)`
 
 ## tradingagents/report_html.py
 
@@ -1459,16 +1459,16 @@ Every class (with its public methods) and top-level function: `L<line>` and its 
   - L127 `.finish()`
   - L130 `.fail()`
   - L151 `.view(texts)`
-- L182 `class StepProgress` The six steps of the morning or evening routine.
-  - L207 `.say(msg)`
-  - L216 `.finish()`
-  - L221 `.fail()`
-  - L229 `.view(texts)`
-- L233 `class CollectProgress` The listing being collected, from collect.run's "HPG (3/30)" messages.
-  - L241 `.say(msg)`
-  - L252 `.finish(result)`
-  - L264 `.fail()`
-  - L267 `.view(texts)`
+- L193 `class StepProgress` The steps of one routine: the morning or evening report, or a re-ranking.
+  - L218 `.say(msg)`
+  - L227 `.finish(failed)` Close every step; ``failed`` names one that turned out to have gone wrong.
+  - L237 `.fail()`
+  - L245 `.view(texts)`
+- L249 `class CollectProgress` The listing being collected, from collect.run's "HPG (3/30)" messages.
+  - L257 `.say(msg)`
+  - L268 `.finish(result)`
+  - L280 `.fail()`
+  - L283 `.view(texts)`
 
 ## tradingagents/ui/reports.py
 
@@ -1603,6 +1603,6 @@ Every class (with its public methods) and top-level function: `L<line>` and its 
 - L502 `def _analyses(config, reports_today)` Each listing's newest analysis of the day, and how many lean each way.
 - L511 `def _collected(config, day)` When each listing of the collections run on ``day`` was written, with the listing.
 - L530 `def _activity(config, history, reports_today, scans, day, phase)` What happened on ``day``, newest first.
-- L565 `def tasks(config, basket, loop, now, runner)` The tasks screen: the state of each of the seven tasks, the day's activity and its analyses.
-- L627 `def _candle(points, t)` One candle from ``[time, price]`` points (no volume is known for them).
-- L633 `def chart(config, basket, symbol, loop, now, tf, days)` Everything the chart of one listing draws: daily candles from ``market.db``, today's line (scan points, else…
+- L567 `def tasks(config, basket, loop, now, runner)` The tasks screen: the state of each of the eight tasks, the day's activity and its analyses.
+- L629 `def _candle(points, t)` One candle from ``[time, price]`` points (no volume is known for them).
+- L635 `def chart(config, basket, symbol, loop, now, tf, days)` Everything the chart of one listing draws: daily candles from ``market.db``, today's line (scan points, else…

@@ -8,7 +8,7 @@ import { CONTROL_SECTIONS, highlight, useHashParams } from "./hashParams";
 import { useStatus } from "./status";
 import { timeLeft } from "./statusText";
 import {
-  activityText, commandRow, heading, isRunning, leansText, signedOut, taskRow, when, type CommandId,
+  activityText, commandRow, confirmText, heading, isRunning, leansText, signedOut, taskRow, when, type CommandId,
 } from "./tasksModel";
 
 const TASKS_MS = 10_000;
@@ -19,10 +19,11 @@ const COMMANDS: { id: CommandId; name: string; about: string }[] = [
   { id: "morning", name: "Báo cáo sáng", about: "Kế hoạch trong ngày, chạy trước phiên." },
   { id: "evening", name: "Báo cáo chiều", about: "Tổng kết phiên và xem kế hoạch còn đúng không." },
   { id: "collect", name: "Thu thập dữ liệu", about: "Tải dữ liệu thị trường mới nhất." },
+  { id: "rank", name: "Xếp hạng lại", about: "Lập lại kế hoạch của rổ." },
 ];
 const NAMES: Record<TaskId, string> = {
   scan: "Quét giá", morning: "Báo cáo sáng", evening: "Báo cáo chiều", collect: "Thu thập dữ liệu",
-  research: "Phân tích mã", tcbs: "Đăng nhập TCBS", docgraph: "DocGraph",
+  research: "Phân tích mã", tcbs: "Đăng nhập TCBS", docgraph: "DocGraph", rank: "Xếp hạng",
 };
 
 /** The prototype's marks beside "Đang chạy" and "Bị chặn"; the words say the state. */
@@ -95,9 +96,11 @@ function Commands({ status, tasks, lost }: { status: Status; tasks: Tasks | null
           <div className="cl" key={id}>
             <div className="cl-top">
               <div>
-                <h3>{name}</h3>
+                <h3 id={`cl-${id}-name`}>{name}</h3>
                 <p className="second">{about}</p>
-                <p className={row.warn ? "warn-text" : "muted"}>{row.note}</p>
+                <p id={`cl-${id}-note`} className={row.warn ? "warn-text" : "muted"}>
+                  {row.cost ? <><span className="cl-cost">{row.cost}</span>{row.note.slice(row.cost.length)}</> : row.note}
+                </p>
               </div>
               <div className="cl-do">
                 {id === "research" && (
@@ -116,6 +119,7 @@ function Commands({ status, tasks, lost }: { status: Status; tasks: Tasks | null
                   </>
                 )}
                 <button type="button" className="btn" data-cl={id} disabled={row.locked}
+                  aria-describedby={`cl-${id}-name cl-${id}-note`}
                   onClick={() => { setFailed(null); if (id === "collect") send(id); else setAsking(id); }}>
                   {id === "research" ? "Phân tích" : "Chạy"}
                 </button>
@@ -123,7 +127,7 @@ function Commands({ status, tasks, lost }: { status: Status; tasks: Tasks | null
             </div>
             {asking === id && !row.locked && (
               <Confirm
-                text={<><b>Chạy bây giờ?</b> {id === "research" ? "12 agent" : "Báo cáo"} gọi model AI nên tốn tiền. Đã chạy thì không hủy được.</>}
+                text={<><b>Chạy bây giờ?</b> {confirmText(id)}</>}
                 onOk={() => send(id)}
                 onLater={() => { setAsking(null); list.current?.querySelector<HTMLElement>(`[data-cl="${id}"]`)?.focus(); }} />
             )}

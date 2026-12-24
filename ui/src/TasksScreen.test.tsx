@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import TasksScreen from "./TasksScreen";
 import { StatusProvider } from "./status";
@@ -59,7 +60,15 @@ test("opening the page reads and runs nothing", async () => {
   expect(posts).toEqual([]);
   expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Hệ thống sẵn sàng, không có lệnh đang chạy");
   expect(screen.getByRole("table")).toHaveTextContent("Đăng nhập TCBS");
-  expect(within(screen.getByRole("table")).getAllByRole("row")).toHaveLength(8);
+  expect(within(screen.getByRole("table")).getAllByRole("row")).toHaveLength(9);
+});
+
+test("the table has the ranking right after the analysis", async () => {
+  await open();
+  const names = within(screen.getByRole("table")).getAllByRole("row").slice(1)
+    .map((r) => r.querySelector("td")!.textContent);
+  expect(names).toEqual(["Quét giá", "Báo cáo sáng", "Báo cáo chiều", "Thu thập dữ liệu", "Phân tích mã", "Xếp hạng",
+    "Đăng nhập TCBS", "DocGraph"]);
 });
 
 test("the settings are reached from here, as the phone menu leaves them out", async () => {
@@ -160,7 +169,7 @@ test("a run started in another tab locks the buttons within 10 s and drops an op
   status = { ...STATUS, run: { ...IDLE, status: "running", command: "collect", id: 1 } };
   const reads = urls.filter((u) => u === "/api/tasks").length;
   await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
-  for (const name of ["Báo cáo sáng", "Báo cáo chiều", "Thu thập dữ liệu", "Phân tích một mã"]) expect(button(name)).toBeDisabled();
+  for (const name of ["Báo cáo sáng", "Báo cáo chiều", "Thu thập dữ liệu", "Phân tích một mã", "Xếp hạng lại"]) expect(button(name)).toBeDisabled();
   expect(screen.queryByRole("group", { name: "Xác nhận chạy lệnh" })).toBeNull();
   expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Đang chạy thu thập dữ liệu");
   // the ten seconds' read, and one more for the new run
@@ -184,6 +193,42 @@ test("the running and blocked states carry an icon beside the words", async () =
   expect(icon(1)).toBe("M3 1.5 10 6 3 10.5Z");
   expect(icon(2)).toBe("M8 2 15 14H1Z");
   expect(icon(3)).toBeUndefined();
+});
+
+test.each<[Tasks["tasks"][number]["state"], string, string, string | undefined]>([
+  ["ready", "Sẵn sàng", "Cần TCBS còn đăng nhập", undefined],
+  ["running", "Đang chạy", "Từ 09:12", "M3 1.5 10 6 3 10.5Z"],
+  ["blocked", "Bị chặn", "Cần đăng nhập TCBS", "M8 2 15 14H1Z"],
+  ["off", "Tắt", "—", undefined],
+])("the ranking's row when it is %s", async (state, word, note, icon) => {
+  tasks = { ...tasks, tasks: [{ id: "rank", state, at: "2026-11-06T09:12:00+07:00", error: null }] };
+  await open();
+  const cells = within(screen.getByRole("table")).getAllByRole("row")[1].querySelectorAll("td");
+  expect(Array.from(cells, (c) => c.textContent)).toEqual(["Xếp hạng", word, note]);
+  expect(cells[1]).toHaveClass(`task-${state}`);
+  expect(cells[1].querySelector('svg[aria-hidden="true"] path')?.getAttribute("d")).toBe(icon);
+});
+
+test("the day's activity tells the start and the end of a ranking, each with its time", async () => {
+  tasks = { ...tasks, activity: [
+    { at: "09:41", kind: "run_done", command: "rank" },
+    { at: "09:33", kind: "run_error", command: "rank" },
+    { at: "09:12", kind: "run_start", command: "rank" },
+  ] };
+  await open();
+  expect(Array.from(document.querySelectorAll(".nk"), (r) => Array.from(r.children, (c) => c.textContent))).toEqual([
+    ["09:41", "Xếp hạng lại xong"], ["09:33", "Xếp hạng lại dừng vì lỗi"], ["09:12", "Bắt đầu xếp hạng lại"],
+  ]);
+});
+
+test("the title names a ranking in progress, and the line under it what a missing sign-in blocks", async () => {
+  status = { ...STATUS, run: { ...IDLE, status: "running", command: "rank", id: 1 } };
+  const view = await open();
+  expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Đang chạy xếp hạng lại");
+  view.unmount();
+  status = SIGNED_OUT;
+  await open();
+  expect(screen.getByText("Quét giá, báo cáo sáng, báo cáo chiều và xếp hạng lại bị chặn tới khi đăng nhập.")).toBeInTheDocument();
 });
 
 test("a question dropped by a lock does not come back with the focus", async () => {
@@ -234,7 +279,7 @@ test("a lost connection keeps the screen, says so and locks the commands", async
   vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new Error("offline"))));
   await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
   expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Mất kết nối tới TradingAgents");
-  expect(screen.getAllByText("Mất kết nối, chưa chạy được lệnh")).toHaveLength(4);
+  expect(screen.getAllByText("Mất kết nối, chưa chạy được lệnh")).toHaveLength(5);
   expect(button("Thu thập dữ liệu")).toBeDisabled();
 });
 
@@ -322,6 +367,12 @@ describe("deep links", () => {
     expect(scroll).toHaveBeenCalledTimes(1);
   });
 
+  test("the link to the commands asks and starts nothing", async () => {
+    await open("#/control?section=run");
+    expect(screen.queryByRole("button", { name: "Xác nhận chạy" })).toBeNull();
+    expect(vi.mocked(fetch).mock.calls.filter((c) => c[1]?.method === "POST")).toEqual([]);
+  });
+
   test("the link to the sign-in opens the box when signed in", async () => {
     await open("#/control?section=login");
     expect(screen.getByLabelText("Smart OTP 6 số trong app TCBS")).toBeInTheDocument();
@@ -406,5 +457,177 @@ describe("the side column and the day", () => {
     expect(screen.getByText("Phân tích HPG xong, kết luận Hold")).toBeInTheDocument();
     await click(within(ai).getByRole("button", { name: "Xem lại quá trình" }));
     expect(window.location.hash).toBe("#/run");
+  });
+});
+
+describe("the re-ranking command", () => {
+  const NAME = "Xếp hạng lại";
+  const COST = "Gọi model AI, tốn tiền, là lệnh tốn nhất, thường 20–40 phút.";
+  const NOTE = `${COST} Cần TCBS còn đăng nhập.`;
+  const ASK = "Chạy bây giờ? Xếp hạng lại gọi model AI nên tốn tiền. Đã chạy thì không hủy được. "
+    + "Kế hoạch hiện tại sẽ được thay khi chạy xong.";
+  const note = () => row(NAME).querySelector<HTMLElement>(".cl-top h3 ~ p:last-of-type")!;
+  const question = () => screen.queryByRole("group", { name: "Xác nhận chạy lệnh" });
+  const ok = () => screen.getByRole("button", { name: "Xác nhận chạy" });
+  const later = () => screen.getByRole("button", { name: "Để sau" });
+  const poll = () => act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+  const fakeClock = () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  };
+
+  test("is the last of five commands, with its description and button", async () => {
+    await open();
+    const rows = Array.from(document.querySelectorAll('[data-section="run"] .cl'));
+    expect(rows.map((r) => r.querySelector("h3")!.textContent)).toEqual(
+      ["Phân tích một mã", "Báo cáo sáng", "Báo cáo chiều", "Thu thập dữ liệu", NAME]);
+    expect(within(row(NAME)).getByText("Lập lại kế hoạch của rổ.")).toBeInTheDocument();
+    expect(button(NAME)).toHaveTextContent("Chạy");
+    expect(button(NAME)).toHaveClass("btn");
+  });
+
+  test("says what it costs, stressing only the price", async () => {
+    await open();
+    expect(note()).toHaveTextContent(NOTE, { normalizeWhitespace: false });
+    expect(note()).toHaveClass("muted");
+    expect(note().querySelector(".cl-cost")!.textContent).toBe(COST);
+    expect(document.querySelectorAll(".cl-cost")).toHaveLength(1);
+  });
+
+  test("is not locked while the session is open", async () => {
+    tasks = { ...tasks, collect_allowed: false };
+    await open();
+    expect(button("Thu thập dữ liệu")).toBeDisabled();
+    expect(button(NAME)).toBeEnabled();
+  });
+
+  test("a locked row has only its lock line, in the warning colour for the sign-in", async () => {
+    status = SIGNED_OUT;
+    await open();
+    expect(button(NAME)).toBeDisabled();
+    expect(note().textContent).toBe("Bị chặn, cần đăng nhập TCBS");
+    expect(note()).toHaveClass("warn-text");
+    expect(document.querySelector(".cl-cost")).toBeNull();
+  });
+
+  test("asks in the page with its own words, and sends nothing yet", async () => {
+    await open();
+    await click(button(NAME));
+    const ask = within(row(NAME)).getByRole("group", { name: "Xác nhận chạy lệnh" });
+    expect(ask.querySelector("p")!.textContent).toBe(ASK);
+    expect(ask.querySelector("p b")!.textContent).toBe("Chạy bây giờ?");
+    expect(ask).toHaveAccessibleDescription(ASK);
+    expect(ok()).toHaveClass("primary");
+    expect(later()).toHaveFocus();
+    expect(posts).toEqual([]);
+  });
+
+  test("confirming twice sends one request and opens the run screen", async () => {
+    await open();
+    await click(button(NAME));
+    const go = ok();
+    await act(async () => { fireEvent.click(go); fireEvent.click(go); });
+    expect(posts).toEqual([{ url: "/api/run/rank", body: undefined }]);
+    expect(window.location.hash).toBe("#/run");
+  });
+
+  test("'later' sends nothing and gives the focus back to its button", async () => {
+    await open();
+    await click(button(NAME));
+    await click(later());
+    expect(posts).toEqual([]);
+    expect(question()).toBeNull();
+    expect(button(NAME)).toHaveFocus();
+  });
+
+  test.each<[number, unknown, string]>([
+    [400, { detail: "Chưa có rổ để xếp hạng." }, "Chưa có rổ để xếp hạng."],
+    [409, { detail: "Đang có lệnh khác chạy." }, "Đang có lệnh khác chạy."],
+    [500, {}, "Không chạy được: run/rank: 500"],
+  ])("a %i is said under its row, and the page stays", async (status_, body, text) => {
+    answer = { code: status_, body };
+    await open();
+    await click(button(NAME));
+    await click(ok());
+    const alert = within(row(NAME)).getByRole("alert");
+    expect(alert.textContent).toBe(text);
+    expect(alert).toHaveClass("warn-text");
+    expect(window.location.hash).toBe("#/control");
+  });
+
+  test("a question dropped by a lock does not come back", async () => {
+    fakeClock();
+    await open();
+    await click(button(NAME));
+    status = SIGNED_OUT;
+    await poll();
+    expect(question()).toBeNull();
+    status = STATUS;
+    await poll();
+    expect(button(NAME)).toBeEnabled();
+    expect(question()).toBeNull();
+    expect(posts).toEqual([]);
+  });
+
+  test.each(["another command runs", "the connection is lost"])(
+    "the question is dropped when %s, and stays dropped", async (why) => {
+      fakeClock();
+      await open();
+      await click(button(NAME));
+      const online = globalThis.fetch;
+      if (why === "another command runs") {
+        status = { ...STATUS, run: { ...IDLE, status: "running", command: "collect", id: 1 } };
+      } else {
+        vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new Error("offline"))));
+      }
+      for (let i = 0; i < 3; i++) await poll();
+      expect(button(NAME)).toBeDisabled();
+      expect(question()).toBeNull();
+      vi.stubGlobal("fetch", online);
+      status = STATUS;
+      for (let i = 0; i < 3; i++) await poll();
+      expect(button(NAME)).toBeEnabled();
+      expect(question()).toBeNull();
+      expect(posts).toEqual([]);
+    });
+
+  test("its row and question are laid out as its neighbours' are", async () => {
+    await open();
+    const shape = (el: Element): string => `${el.tagName}.${el.getAttribute("class") ?? ""}`
+      + `(${Array.from(el.children).filter((c) => !c.matches(".cl-cost")).map(shape).join(",")})`;
+    expect(shape(row(NAME))).toBe(shape(row("Báo cáo chiều")));
+    await click(button("Báo cáo chiều"));
+    const theirs = shape(row("Báo cáo chiều"));
+    await click(later());
+    await click(button(NAME));
+    expect(shape(row(NAME))).toBe(theirs);
+  });
+
+  test("the keyboard reaches it last, opens the question, and dismisses or confirms it", async () => {
+    const user = userEvent.setup();
+    await open();
+    button("Thu thập dữ liệu").focus();
+    await user.tab();
+    expect(button(NAME)).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(later()).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(question()).toBeNull();
+    expect(button(NAME)).toHaveFocus();
+    await user.keyboard("{Enter}");
+    await user.tab({ shift: true });
+    expect(ok()).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(posts.map((p) => p.url)).toEqual(["/api/run/rank"]);
+  });
+
+  test("every button of the list is described by its row's name and note", async () => {
+    await open();
+    expect(button(NAME)).toHaveAccessibleName("Chạy");
+    expect(button(NAME)).toHaveAccessibleDescription(`${NAME} ${NOTE}`);
+    expect(button("Báo cáo sáng")).toHaveAccessibleDescription(
+      "Báo cáo sáng Gọi model AI, tốn tiền. Cần TCBS còn đăng nhập.");
+    expect(button("Phân tích một mã")).toHaveAccessibleDescription("Phân tích một mã Nhập đủ 3 ký tự");
+    for (const name of ["Báo cáo chiều", "Thu thập dữ liệu"]) expect(button(name)).toHaveAccessibleDescription(new RegExp(`^${name} `));
   });
 });

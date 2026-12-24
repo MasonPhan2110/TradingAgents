@@ -1254,3 +1254,12 @@ def test_a_ranking_report_written_elsewhere_still_shows(tasks_config, command, s
         _run(command, _clock(10, 0), ended, status=status, error=None if ended is None else error)])
     out = views.tasks(tasks_config, "VN30", None, AFTER, runner)["activity"]
     assert [(a["type"], a["report"]) for a in out if a["kind"] == "report"] == [("ranking", name)]
+
+
+@pytest.mark.unit
+def test_a_ranking_report_written_elsewhere_shows_beside_a_successful_run(tasks_config):
+    elsewhere = _report(tasks_config, "VN30", _clock(10, 15))
+    own = _report(tasks_config, "VN30", _clock(10, 30))
+    runner = SimpleNamespace(history=[_run("rank", _clock(10, 0), _clock(10, 30), report=own)])
+    out = views.tasks(tasks_config, "VN30", None, AFTER, runner)["activity"]
+    assert [a["report"] for a in out if a["kind"] == "report"] == [elsewhere]

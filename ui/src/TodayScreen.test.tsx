@@ -459,6 +459,15 @@ describe("the side column", () => {
     linksToRanking(section("plan"));
   });
 
+  test.each([
+    ["signed out", { ...status, tcbs: { ...status.tcbs, signed_in: false, expired: true, seconds_left: 0 } }],
+    ["another command running", { ...status, run: run("collect") }],
+  ])("no plan, ranking cannot run now (%s): the same link, with no reason or cost beside it", (_, s) => {
+    show(data({ plan: null }), s as Status);
+    expect(section("plan").children).toHaveLength(3);
+    linksToRanking(section("plan"));
+  });
+
   test.each([[[]], [["Kế hoạch đã qua 11 phiên"]]])("with a plan there is no link to a first ranking (signals %j)", (rerank) => {
     show(data({ rerank }));
     expect(screen.queryByRole("link", { name: RANK })).toBeNull();

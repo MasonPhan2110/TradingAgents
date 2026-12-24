@@ -102,3 +102,17 @@ test("done with a conclusion names it", () => {
   next(run("done", { progress: agentsProgress([], { room: 4, rating: "Hold" }) }));
   expect(screen.getByRole("link", { name: "Đã phân tích xong HPG, kết luận Hold" })).toBeInTheDocument();
 });
+
+test.each<[RunStatus["status"], string]>([
+  ["done", "Xếp hạng lại đã xong"], ["error", "Xếp hạng lại đã dừng vì lỗi"],
+])("a watched ranking that ends %s says so and leads to the run", (end, text) => {
+  const next = open(run("running", { command: "rank" }));
+  expect(screen.getByRole("link", { name: "Đang xếp hạng lại" })).toBeInTheDocument();
+  next(run(end, { command: "rank" }));
+  expect(screen.getByRole("link", { name: text })).toHaveAttribute("href", "#/run");
+});
+
+test("no strip for a command the page does not know", () => {
+  open(run("running", { command: "nosuch" }));
+  expect(screen.queryByRole("link")).toBeNull();
+});

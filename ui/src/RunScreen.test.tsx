@@ -434,3 +434,53 @@ test("no ranking rerun while another command runs", async () => {
   expect(rerun()).toBeDisabled();
   expect(screen.getByText("Chờ lệnh đang chạy xong. Mỗi lúc chỉ chạy một lệnh.")).toHaveClass("muted");
 });
+
+test("each of the nine steps has its name and, where a model is called, the mark", async () => {
+  run = ranking(Array<StepState>(9).fill("waiting"));
+  await open();
+  const AI = " (gọi model AI)";
+  expect(stepRows().map((li) => li.children[1].textContent)).toEqual([
+    "Đọc tài khoản và tổng kết xếp hạng cũ" + AI, "Lọc cổ phiếu trong rổ", "Phân tích vĩ mô và ngành" + AI,
+    "Quan điểm thị trường" + AI, "Viết thẻ từng mã" + AI, "Đọc lại phân tích cũ", "Hội đồng tranh luận" + AI,
+    "Quyết định của CIO" + AI, "Viết báo cáo",
+  ]);
+});
+
+test.each<[string, Partial<Status>, string]>([
+  ["TCBS never signed in", { tcbs: { ...server.tcbs, signed_in: false } }, "Bị chặn, cần đăng nhập TCBS"],
+  ["a ranking is running", { run: runOf({ id: 2, command: "rank" }) }, "Chờ lệnh đang chạy xong. Mỗi lúc chỉ chạy một lệnh."],
+  ["TCBS expired while a command runs", { tcbs: { ...server.tcbs, expired: true }, run: runOf({ command: "collect" }) },
+    "Bị chặn, cần đăng nhập TCBS"],
+])("no ranking rerun when %s", async (_, over, line) => {
+  run = failedRanking();
+  // the run screen still holds the failed run while the status reader knows better
+  const answers: Record<string, () => unknown> = {
+    "/api/status": () => ({ ...status, run, ...over }), "/api/tasks": () => tasks, "/api/run": () => run,
+  };
+  vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve({ ok: true, status: 200,
+    json: () => Promise.resolve(answers[url]?.() ?? { lines: [], total: 0 }) } as Response)));
+  await open();
+  expect(rerun()).toBeDisabled();
+  expect(screen.getByText(line)).toBeInTheDocument();
+});
+
+test("the open session does not lock a ranking rerun", async () => {
+  run = failedRanking();
+  tasks = { ...TASKS, collect_allowed: false };
+  await open();
+  expect(rerun()).toBeEnabled();
+});
+
+test("a command the page does not know does not break the run screen", async () => {
+  run = runOf({ command: "nosuch", status: "error", error: "lỗi lạ", ended: "2026-11-06T10:44:00" });
+  await open();
+  expect(h1()).toHaveTextContent("Lệnh");
+  expect(screen.getByText("lỗi lạ")).toBeInTheDocument();
+  expect(screen.queryByText(KEPT)).toBeNull();
+});
+
+test("the failure line stands apart from the error text", () => {
+  const css: string = readFileSync("src/styles.css", "utf8");
+  expect(css).toMatch(/\.loi-o code \+ p \{ margin-top: var\(--sp-2\); \}/);
+  expect(css).toMatch(/\.loi-o code, \.log-full \{[^}]*overflow-wrap: anywhere/);
+});

@@ -95,6 +95,8 @@ export const STEP_NAMES: Record<string, string> = {
   plan: "Đọc kế hoạch", world: "Đọc thị trường thế giới", news: "Đọc tin qua đêm", news_ai: "Phân tích tin",
   holdings: "Đánh giá danh mục", report: "Viết báo cáo", screen: "Lọc cổ phiếu trong rổ",
   breadth: "Tính độ rộng và điều kiện kích hoạt", indices: "Đọc chỉ số và kế hoạch", paper: "Khớp tài khoản giả lập",
+  settle: "Đọc tài khoản và tổng kết xếp hạng cũ", context: "Phân tích vĩ mô và ngành", stance: "Quan điểm thị trường",
+  cards: "Viết thẻ từng mã", recall: "Đọc lại phân tích cũ", debate: "Hội đồng tranh luận", cio: "Quyết định của CIO",
 };
 
 /** The debate round under way as "1/2" (the bear speaks last in each); null once both sides have finished. */
@@ -123,6 +125,7 @@ const RUNS = new Map<string, (ticker?: string | null) => Record<Strip["state"], 
   ["morning", () => ({ running: "Đang chạy báo cáo sáng", done: "Báo cáo sáng đã xong", error: "Báo cáo sáng đã dừng vì lỗi" })],
   ["evening", () => ({ running: "Đang chạy báo cáo chiều", done: "Báo cáo chiều đã xong", error: "Báo cáo chiều đã dừng vì lỗi" })],
   ["collect", () => ({ running: "Đang thu thập dữ liệu", done: "Thu thập dữ liệu đã xong", error: "Thu thập dữ liệu đã dừng vì lỗi" })],
+  ["rank", () => ({ running: "Đang xếp hạng lại", done: "Xếp hạng lại đã xong", error: "Xếp hạng lại đã dừng vì lỗi" })],
 ]);
 
 /** What the run strip says; null when idle or the command is unknown. */

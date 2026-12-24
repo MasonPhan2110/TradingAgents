@@ -5,7 +5,7 @@ import RunScreen from "./RunScreen";
 import { StatusProvider } from "./status";
 import { status as server, tasks as TASKS } from "./fixtures";
 import { agentsProgress, runOf, stepsProgress } from "./runFixtures";
-import type { AgentState, RunStatus, Status, Tasks } from "./api";
+import type { AgentState, RunStatus, Status, StepState, Tasks } from "./api";
 
 type Line = { at: string; text: string; note: boolean };
 let run: RunStatus, lines: Line[], down: boolean, sinces: string[];
@@ -324,4 +324,163 @@ test("only the title is announced, not the minutes that pass", async () => {
   await open();
   const live = document.querySelector("[aria-live=polite]")!;
   expect(live).toHaveTextContent(/^HPG: 4 agent đang phân tích cùng lúc$/);
+});
+
+const KEPT = "Không có kế hoạch mới. Kế hoạch cũ, nếu có, vẫn đang được dùng.";
+const RANK_ERROR = "Không đọc được quyết định của CIO.";
+const NINE_DONE = Array<StepState>(9).fill("done");
+const ranking = (states: StepState[], more: Partial<RunStatus> = {}) =>
+  runOf({ command: "rank", progress: stepsProgress("rank", states), ...more });
+const failedRanking = (states: StepState[] = [...NINE_DONE.slice(0, 4), "error", ...Array<StepState>(4).fill("not_run")]) =>
+  ranking(states, { status: "error", error: RANK_ERROR, ended: "2026-11-06T10:44:00" });
+const stepRows = () =>
+  within(screen.getByRole("heading", { name: "Các bước" }).closest("section")!).getAllByRole("listitem");
+
+test("a running ranking lists its nine steps and says nothing of the plan", async () => {
+  run = ranking(["done", "done", "done", "done", "running", "waiting", "waiting", "waiting", "waiting"]);
+  await open();
+  expect(h1()).toHaveTextContent("Đang xếp hạng lại");
+  expect(stepRows()).toHaveLength(9);
+  expect(stepRows()[0]).toHaveTextContent("Đọc tài khoản và tổng kết xếp hạng cũ (gọi model AI)Xong lúc 10:35");
+  expect(stepRows()[1]).toHaveTextContent(/^Lọc cổ phiếu trong rổXong lúc 10:35$/);
+  expect(screen.queryByText(KEPT)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Chạy lại từ đầu" })).toBeNull();
+});
+
+test.each([["XH 1.md", true], [null, false]])("a finished ranking with report %s", async (report, linked) => {
+  run = ranking(NINE_DONE, { status: "done", report, ended: "2026-11-06T10:44:00" });
+  await open();
+  expect(h1()).toHaveTextContent("Xếp hạng lại đã xong");
+  const link = screen.queryByRole("link", { name: "Đọc báo cáo" });
+  if (linked) expect(link).toHaveAttribute("href", "#/reports?report=XH%201.md");
+  else expect(link).toBeNull();
+  expect(screen.queryByText(KEPT)).toBeNull();
+});
+
+test.each<[string, StepState[]]>([
+  ["a step", ["done", "done", "done", "done", "error", "not_run", "not_run", "not_run", "not_run"]],
+  ["the CIO, with the report written", [...NINE_DONE.slice(0, 7), "error", "done"]],
+])("a ranking failed at %s keeps the earlier plan", async (_, states) => {
+  run = failedRanking(states);
+  await open();
+  expect(h1()).toHaveTextContent("Xếp hạng lại đã dừng vì lỗi");
+  const code = screen.getByText(RANK_ERROR);
+  expect(code.tagName).toBe("CODE");
+  expect(code.nextElementSibling).toBe(screen.getByText(KEPT));
+  expect(code.parentElement).toHaveClass("loi-o");
+  expect(stepRows()[states.indexOf("error")]).toHaveTextContent("Lỗi lúc 10:35");
+});
+
+test.each(["research", "morning", "evening", "collect"])("a failed %s says nothing of the plan", async (command) => {
+  run = broken(command);
+  await open();
+  expect(screen.queryByText(KEPT)).toBeNull();
+});
+
+test("a ranking reruns only after its own question, once, and 'Để sau' gives the focus back", async () => {
+  run = failedRanking();
+  await open();
+  await click(rerun());
+  let ask = screen.getByRole("group", { name: "Xác nhận chạy lệnh" });
+  expect(ask.querySelector("p")!.textContent).toBe("Chạy bây giờ? Xếp hạng lại gọi model AI nên tốn tiền. "
+    + "Chạy lại là gọi lại từ đầu. Đã chạy thì không hủy được. Kế hoạch hiện tại sẽ được thay khi chạy xong.");
+  expect(ask.querySelector("b")).toHaveTextContent("Chạy bây giờ?");
+  expect(ask).not.toHaveTextContent("Báo cáo");
+  const later = within(ask).getByRole("button", { name: "Để sau" });
+  expect(later).toHaveFocus();
+  await click(later);
+  expect(rerun()).toHaveFocus();
+  expect(posts).toEqual([]);
+  await click(rerun());
+  ask = screen.getByRole("group", { name: "Xác nhận chạy lệnh" });
+  const ok = within(ask).getByRole("button", { name: "Xác nhận chạy" });
+  await act(async () => { fireEvent.click(ok); fireEvent.click(ok); });
+  await wait();
+  expect(posts.map((p) => p.url)).toEqual(["/api/run/rank"]);
+});
+
+test.each(["morning", "evening"])("the question of %s keeps its words", async (command) => {
+  run = broken(command);
+  await open();
+  await click(rerun());
+  expect(screen.getByRole("group", { name: "Xác nhận chạy lệnh" }).querySelector("p")!.textContent).toBe(
+    "Chạy bây giờ? Báo cáo gọi model AI nên tốn tiền. Chạy lại là gọi lại từ đầu. Đã chạy thì không hủy được.");
+});
+
+test("no ranking rerun without TCBS", async () => {
+  run = failedRanking();
+  status = { ...server, tcbs: { ...server.tcbs, expired: true } };
+  await open();
+  expect(rerun()).toBeDisabled();
+  expect(screen.getByText("Bị chặn, cần đăng nhập TCBS")).toHaveClass("warn-text");
+});
+
+test("no ranking rerun once the server is lost", async () => {
+  run = failedRanking();
+  await open();
+  statusDown = true;
+  await wait(20000);
+  expect(rerun()).toBeDisabled();
+  expect(screen.getByText("Mất kết nối, chưa chạy được lệnh")).toHaveClass("muted");
+});
+
+test("no ranking rerun while another command runs", async () => {
+  run = failedRanking();
+  // the run screen still shows the failed run; the status reader already knows of the next one
+  vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(
+    url === "/api/status" ? { ...status, run: runOf({ command: "collect" }) }
+      : url === "/api/tasks" ? tasks : url === "/api/run" ? run : { lines: [], total: 0 }) } as Response)));
+  await open();
+  expect(rerun()).toBeDisabled();
+  expect(screen.getByText("Chờ lệnh đang chạy xong. Mỗi lúc chỉ chạy một lệnh.")).toHaveClass("muted");
+});
+
+test("each of the nine steps has its name and, where a model is called, the mark", async () => {
+  run = ranking(Array<StepState>(9).fill("waiting"));
+  await open();
+  const AI = " (gọi model AI)";
+  expect(stepRows().map((li) => li.children[1].textContent)).toEqual([
+    "Đọc tài khoản và tổng kết xếp hạng cũ" + AI, "Lọc cổ phiếu trong rổ", "Phân tích vĩ mô và ngành" + AI,
+    "Quan điểm thị trường" + AI, "Viết thẻ từng mã" + AI, "Đọc lại phân tích cũ", "Hội đồng tranh luận" + AI,
+    "Quyết định của CIO" + AI, "Viết báo cáo",
+  ]);
+});
+
+test.each<[string, Partial<Status>, string]>([
+  ["TCBS never signed in", { tcbs: { ...server.tcbs, signed_in: false } }, "Bị chặn, cần đăng nhập TCBS"],
+  ["a ranking is running", { run: runOf({ id: 2, command: "rank" }) }, "Chờ lệnh đang chạy xong. Mỗi lúc chỉ chạy một lệnh."],
+  ["TCBS expired while a command runs", { tcbs: { ...server.tcbs, expired: true }, run: runOf({ command: "collect" }) },
+    "Bị chặn, cần đăng nhập TCBS"],
+])("no ranking rerun when %s", async (_, over, line) => {
+  run = failedRanking();
+  // the run screen still holds the failed run while the status reader knows better
+  const answers: Record<string, () => unknown> = {
+    "/api/status": () => ({ ...status, run, ...over }), "/api/tasks": () => tasks, "/api/run": () => run,
+  };
+  vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve({ ok: true, status: 200,
+    json: () => Promise.resolve(answers[url]?.() ?? { lines: [], total: 0 }) } as Response)));
+  await open();
+  expect(rerun()).toBeDisabled();
+  expect(screen.getByText(line)).toBeInTheDocument();
+});
+
+test("the open session does not lock a ranking rerun", async () => {
+  run = failedRanking();
+  tasks = { ...TASKS, collect_allowed: false };
+  await open();
+  expect(rerun()).toBeEnabled();
+});
+
+test("a command the page does not know does not break the run screen", async () => {
+  run = runOf({ command: "nosuch", status: "error", error: "lỗi lạ", ended: "2026-11-06T10:44:00" });
+  await open();
+  expect(h1()).toHaveTextContent("Lệnh");
+  expect(screen.getByText("lỗi lạ")).toBeInTheDocument();
+  expect(screen.queryByText(KEPT)).toBeNull();
+});
+
+test("the failure line stands apart from the error text", () => {
+  const css: string = readFileSync("src/styles.css", "utf8");
+  expect(css).toMatch(/\.loi-o code \+ p \{ margin-top: var\(--sp-2\); \}/);
+  expect(css).toMatch(/\.loi-o code, \.log-full \{[^}]*overflow-wrap: anywhere/);
 });

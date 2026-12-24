@@ -85,7 +85,7 @@ def test_run_invalid_command(tmp_path):
 
     runner = CommandRunner()
     with pytest.raises(ValueError, match="unknown"):
-        runner.start("rank", {"results_dir": str(tmp_path)}, "VN30")
+        runner.start("nope", {"results_dir": str(tmp_path)}, "VN30")
 
 
 def test_run_conflict(tmp_path, monkeypatch):

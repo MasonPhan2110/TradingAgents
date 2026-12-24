@@ -804,6 +804,7 @@ p > .unchecked { margin: 0 2px 0 0; }
 .cl { padding: var(--sp-3) 0; border-top: 1px solid var(--line); }
 .cl-top { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-2) var(--sp-5); align-items: center; }
 .cl-do { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.cl-cost { color: var(--text); font-weight: 600; }
 .tasks .buttons { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-2); }
 .tasks input { height: 34px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--r-2);
   background: var(--panel); color: var(--text); font: inherit; font-weight: 600; }
@@ -842,6 +843,7 @@ p > .unchecked { margin: 0 2px 0 0; }
   font: inherit; cursor: pointer; }
 .run .link-btn:hover { text-decoration: underline; }
 .loi-o { padding: 14px var(--sp-4); background: var(--warn-bg); border-top: 1px solid var(--warn); border-bottom: 1px solid var(--warn); }
+.loi-o code + p { margin-top: var(--sp-2); }
 .loi-o code, .log-full { font-family: ui-monospace, "SFMono-Regular", Consolas, monospace; font-size: var(--fs-2);
   white-space: pre-wrap; overflow-wrap: anywhere; }
 /* the drawing; at 1120px of the container and below, the .doc room list takes its place */

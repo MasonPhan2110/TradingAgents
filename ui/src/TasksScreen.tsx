@@ -22,7 +22,7 @@ const COMMANDS: { id: CommandId; name: string; about: string }[] = [
 ];
 const NAMES: Record<TaskId, string> = {
   scan: "Quét giá", morning: "Báo cáo sáng", evening: "Báo cáo chiều", collect: "Thu thập dữ liệu",
-  research: "Phân tích mã", tcbs: "Đăng nhập TCBS", docgraph: "DocGraph",
+  research: "Phân tích mã", tcbs: "Đăng nhập TCBS", docgraph: "DocGraph", rank: "Xếp hạng",
 };
 
 /** The prototype's marks beside "Đang chạy" and "Bị chặn"; the words say the state. */

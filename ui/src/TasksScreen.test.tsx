@@ -59,7 +59,15 @@ test("opening the page reads and runs nothing", async () => {
   expect(posts).toEqual([]);
   expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Hệ thống sẵn sàng, không có lệnh đang chạy");
   expect(screen.getByRole("table")).toHaveTextContent("Đăng nhập TCBS");
-  expect(within(screen.getByRole("table")).getAllByRole("row")).toHaveLength(8);
+  expect(within(screen.getByRole("table")).getAllByRole("row")).toHaveLength(9);
+});
+
+test("the table has the ranking right after the analysis", async () => {
+  await open();
+  const names = within(screen.getByRole("table")).getAllByRole("row").slice(1)
+    .map((r) => r.querySelector("td")!.textContent);
+  expect(names).toEqual(["Quét giá", "Báo cáo sáng", "Báo cáo chiều", "Thu thập dữ liệu", "Phân tích mã", "Xếp hạng",
+    "Đăng nhập TCBS", "DocGraph"]);
 });
 
 test("the settings are reached from here, as the phone menu leaves them out", async () => {

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import logging
 import os
+import sys
 import threading
 from datetime import datetime
 from types import SimpleNamespace
@@ -214,8 +215,30 @@ def test_identifiers_are_hidden_in_the_log_and_the_error(config, monkeypatch, se
     assert state["error"] == "refused ***" == runner.history[0]["error"]
 
 
-def test_the_tasks_list_is_the_same_with_a_ranking_in_the_history(tmp_path, config, monkeypatch):
-    _returns(monkeypatch)
+def test_a_secret_key_is_masked_in_the_log_and_the_error(config, monkeypatch):
+    secret = "sk-test-abcdefghijklmnop"
+    monkeypatch.setenv("OPENAI_API_KEY", secret)
+
+    def run(basket, progress, **kwargs):
+        progress(f"message {secret}")
+        print(f"printed {secret}")
+        print(f"to stderr {secret}", file=sys.stderr)
+        logging.getLogger("tradingagents.rank").warning("logged %s", secret)
+        raise RuntimeError(f"refused {secret}")
+
+    _ranking(monkeypatch, run)
+    runner, state = _run(config)
+
+    text = "\n".join(_texts(runner))
+    for line in ("message ••••mnop", "printed ••••mnop", "to stderr ••••mnop", "logged ••••mnop"):
+        assert line in text
+    assert secret not in text
+    assert state["error"] == "refused ••••mnop" == runner.history[0]["error"]
+
+
+@pytest.mark.parametrize("decision", [True, False])
+def test_the_tasks_list_is_the_same_with_a_ranking_in_the_history(tmp_path, config, monkeypatch, decision):
+    _returns(monkeypatch, decision=decision)
     runner = CommandRunner()
     client = _client(tmp_path, config, runner)
     before = [task["id"] for task in client.get("/api/tasks").json()["tasks"]]

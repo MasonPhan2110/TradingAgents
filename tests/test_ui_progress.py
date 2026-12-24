@@ -268,6 +268,37 @@ def test_card_messages_keep_one_step_and_late_or_unknown_ones_change_nothing():
 
 
 @pytest.mark.unit
+def test_a_held_card_starts_the_cards_step():
+    p = StepProgress("rank", _now, lambda _note: None)
+    for msg in RANK_MESSAGES[:4]:
+        p.say(msg)
+    p.say("Card TCB (held)")
+    assert _steps(p)["stance"] == "done" and _steps(p)["cards"] == "running"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("command,title,steps", [
+    ("morning", "báo cáo sáng", [
+        ("plan", "Đọc kế hoạch", False), ("world", "Đọc thị trường thế giới", False),
+        ("news", "Đọc tin qua đêm", False), ("news_ai", "Phân tích tin", True),
+        ("holdings", "Đánh giá danh mục", True), ("report", "Viết báo cáo", False)]),
+    ("evening", "báo cáo chiều", [
+        ("screen", "Lọc cổ phiếu trong rổ", False), ("breadth", "Tính độ rộng và điều kiện kích hoạt", False),
+        ("indices", "Đọc chỉ số và kế hoạch", False), ("holdings", "Đánh giá danh mục", True),
+        ("paper", "Khớp tài khoản giả lập", False), ("report", "Viết báo cáo", False)]),
+])
+def test_the_morning_and_evening_steps_are_unchanged(command, title, steps):
+    notes = []
+    p = StepProgress(command, _now, notes.append)
+    assert [(s["id"], s["ai"]) for s in p.view()["steps"]] == [(i, ai) for i, _, ai in steps]
+    p.say("Writing the report")                   # a ranking's message moves neither
+    assert list(_steps(p).values()) == ["running"] + ["waiting"] * 5
+    p.finish()
+    assert notes == [f"Bắt đầu {title}", f"{steps[0][1]} đang chạy", f"{steps[0][1]}: xong",
+                     *(f"{label}: bỏ qua" for _, label, _ in steps[1:])]
+
+
+@pytest.mark.unit
 def test_collect_counts():
     notes = []
     p = CollectProgress(_now, notes.append)

@@ -419,6 +419,13 @@ describe("the side column", () => {
     onlyNavigates(summary);
   });
 
+  test.each(["open", "before"] as const)("without signals (%s) the plan block says and links nothing of it", (phase) => {
+    show(data({ phase, rerank: [] }));
+    expect(section("plan")).not.toHaveTextContent("tín hiệu");
+    expect(screen.queryByRole("button", { name: "Xem lý do" })).toBeNull();
+    expect(screen.queryByRole("link", { name: RERANK })).toBeNull();
+  });
+
   test("no plan: the command to copy", () => {
     show(data({ plan: null }));
     expect(within(section("plan")).getByRole("heading", { name: "Chưa có kế hoạch" })).toBeInTheDocument();
@@ -539,6 +546,7 @@ describe("loading and empty", () => {
     expect(screen.getByRole("link", { name: "Đăng nhập" })).toHaveAttribute("href", "#/control?section=login");
     expect(screen.getByRole("link", { name: "Mở Tác vụ" })).toHaveAttribute("href", "#/control?section=run");
     expect(screen.getByText("tradingagents rank VN30 --portfolio tcbs")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Chép" })).toBeInTheDocument();
   });
 });
 

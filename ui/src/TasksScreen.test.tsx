@@ -366,6 +366,12 @@ describe("deep links", () => {
     expect(scroll).toHaveBeenCalledTimes(1);
   });
 
+  test("the link to the commands asks and starts nothing", async () => {
+    await open("#/control?section=run");
+    expect(screen.queryByRole("button", { name: "Xác nhận chạy" })).toBeNull();
+    expect(vi.mocked(fetch).mock.calls.filter((c) => c[1]?.method === "POST")).toEqual([]);
+  });
+
   test("the link to the sign-in opens the box when signed in", async () => {
     await open("#/control?section=login");
     expect(screen.getByLabelText("Smart OTP 6 số trong app TCBS")).toBeInTheDocument();

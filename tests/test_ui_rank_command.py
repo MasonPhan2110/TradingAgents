@@ -12,6 +12,7 @@ pytest.importorskip("fastapi")
 
 from fastapi.testclient import TestClient  # noqa: E402
 
+from tests.test_ui_views import AFTER  # noqa: E402
 from tradingagents import rank  # noqa: E402
 from tradingagents.ui import app as ui_app  # noqa: E402
 from tradingagents.ui.runner import CommandRunner  # noqa: E402
@@ -148,6 +149,43 @@ def test_a_ranking_is_refused_while_another_command_runs(tmp_path, config, fake,
     runner = CommandRunner()
     client = _client(tmp_path, config, runner)
     client.post("/api/run/morning")
+    try:
+        response = client.post("/api/run/rank")
+        assert (response.status_code, response.json()["detail"]) == (409, ui_app.BUSY)
+        assert fake.calls == []
+    finally:
+        gate.set()
+        _wait(runner)
+
+
+def test_the_route_refuses_a_collection_the_time_gate_allows_while_a_ranking_runs(tmp_path, config, held):
+    runner = CommandRunner()
+    app = ui_app.create_app(config, "VN100", loop=None, now=lambda: AFTER, dist=tmp_path / "no-build",
+                            runner=runner)
+    client = TestClient(app, base_url="http://127.0.0.1")
+    client.post("/api/run/rank")
+    response = client.post("/api/run/collect")
+    assert (response.status_code, response.json()["detail"]) == (409, ui_app.BUSY)
+    held.gate.set()
+    _wait(runner)
+
+
+@pytest.mark.parametrize(("first", "blocks"), [
+    ("evening", "tradingagents.daily.evening"),
+    ("research", "cli.run.run_analysis"),
+    ("collect", "tradingagents.dataflows.vendors.tcbs.list_symbols"),
+])
+def test_a_ranking_is_refused_while_any_command_runs(tmp_path, config, fake, monkeypatch, first, blocks):
+    gate = threading.Event()
+
+    def stuck(*args, **kwargs):
+        gate.wait(10)
+        raise RuntimeError("stopped")
+
+    monkeypatch.setattr(blocks, stuck)
+    runner = CommandRunner()
+    client = _client(tmp_path, config, runner)
+    runner.start(first, config, "VN30", ticker="HPG.VN" if first == "research" else None)
     try:
         response = client.post("/api/run/rank")
         assert (response.status_code, response.json()["detail"]) == (409, ui_app.BUSY)

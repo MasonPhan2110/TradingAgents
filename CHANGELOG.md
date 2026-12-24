@@ -15,6 +15,10 @@ Changes that need action when upgrading are listed under "Upgrading from" in the
 - The prompt for a missing API key offers to save it in the encrypted store instead of `.env`.
 - The web UI can run a re-ranking: "Xếp hạng lại" in the commands of the tasks and system screen (`POST /api/run/rank`), with its cost and a confirmation, its steps on the run screen, and its state in the task table. The re-rank signals of the home screen, its block without a plan and its first steps link to it instead of showing the terminal command.
 
+### Fixed
+
+- Structured output works with Claude models newer than the installed `langchain-anthropic`, such as Opus 5.6 and Sonnet 5.6. They were sent a forced tool call, which they reject with a 400, and were capped at 4,096 output tokens.
+
 ## [0.7.1] — 2026-10-27
 
 Decisions are scored only on final closes and settle across long market holidays, a model's unpadded date no longer reads filings made after the run date, and fixes to portfolios, prices, SEC statements, reports, Azure and Claude settings.

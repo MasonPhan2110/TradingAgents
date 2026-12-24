@@ -8,7 +8,6 @@ from langchain_anthropic._client_utils import (
     _get_default_async_httpx_client,
     _get_default_httpx_client,
 )
-from langchain_anthropic.chat_models import _supports_forced_tool_choice
 
 from .base_client import BaseLLMClient, normalize_content
 from .validators import validate_model
@@ -28,24 +27,29 @@ _PASSTHROUGH_KWARGS = (
 # not a minor version; the per-family minimum below is forward-compatible.
 _EFFORT_EXACT = {
     "claude-mythos-preview",  # non-standard preview name; effort-capable
-    "claude-mythos-5",        # Fable 5 twin (Project Glasswing); effort-capable
 }
-_EFFORT_MODEL = re.compile(r"^claude-(opus|sonnet|fable)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$")
-_EFFORT_MIN_VERSION = {"opus": (4, 5), "sonnet": (4, 6), "fable": (5, 0)}
+_VERSIONED_MODEL = re.compile(r"^claude-(opus|sonnet|fable|mythos)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$")
+_EFFORT_MIN_VERSION = {"opus": (4, 5), "sonnet": (4, 6), "fable": (5, 0), "mythos": (5, 0)}
+
+# langchain-anthropic lists by name the models that 400 on a forced ``tool_choice``
+# and each model's output cap, so a model newer than the installed release gets a
+# forced call and 4,096 output tokens. Both are decided by version here instead.
+_NO_FORCED_TOOL_MIN_VERSION = {"opus": (5, 5), "sonnet": (5, 5), "fable": (5, 1), "mythos": (5, 1)}
+_CLAUDE_5 = dict.fromkeys(("opus", "sonnet", "fable", "mythos"), (5, 0))
+_CLAUDE_5_MAX_TOKENS = 128_000
+
+
+def _at_least(model: str, minimum: dict[str, tuple[int, int]]) -> bool:
+    """Whether the model's version reaches its family's minimum; False for an unknown name."""
+    match = _VERSIONED_MODEL.match(model.lower())
+    if not match:
+        return False
+    return (int(match.group(2)), int(match.group(3) or 0)) >= minimum[match.group(1)]
 
 
 def _supports_effort(model: str) -> bool:
     """Whether Anthropic accepts the ``effort`` parameter for this model."""
-    model_lc = model.lower()
-    if model_lc in _EFFORT_EXACT:
-        return True
-    match = _EFFORT_MODEL.match(model_lc)
-    if not match:
-        return False
-    family = match.group(1)
-    major = int(match.group(2))
-    minor = int(match.group(3)) if match.group(3) else 0
-    return (major, minor) >= _EFFORT_MIN_VERSION[family]
+    return model.lower() in _EFFORT_EXACT or _at_least(model, _EFFORT_MIN_VERSION)
 
 
 class NormalizedChatAnthropic(ChatAnthropic):
@@ -60,13 +64,13 @@ class NormalizedChatAnthropic(ChatAnthropic):
         return normalize_content(super().invoke(input, config, **kwargs))
 
     def with_structured_output(self, schema, *, method=None, **kwargs):
-        # langchain defaults to forced tool calling, which Opus 5.5, Sonnet 5.5
-        # and Fable 5.1 reject (as does extended thinking): the tool call then
+        # langchain defaults to forced tool calling, which Opus 5.5, Sonnet 5.5,
+        # Fable 5.1 and later reject (as does extended thinking): the tool call then
         # goes unforced and a plain-text answer fails the parse. Claude's
         # native structured output constrains the answer to the schema instead.
         if method is None:
             thinking = self.thinking is not None and self.thinking.get("type") in ("enabled", "adaptive")
-            method = "json_schema" if thinking or not _supports_forced_tool_choice(self.model) else "function_calling"
+            method = "json_schema" if thinking or _at_least(self.model, _NO_FORCED_TOOL_MIN_VERSION) else "function_calling"
         return super().with_structured_output(schema, method=method, **kwargs)
 
 
@@ -137,6 +141,8 @@ class AnthropicClient(BaseLLMClient):
         # disables it: a connection dropped mid-request (a network switch) then
         # waits forever. Keep the SDK's own 10-minute default so it is retried.
         llm_kwargs.setdefault("timeout", _DEFAULT_TIMEOUT)
+        if _at_least(self.model, _CLAUDE_5):
+            llm_kwargs.setdefault("max_tokens", _CLAUDE_5_MAX_TOKENS)
 
         if not self.signed_in:
             return NormalizedChatAnthropic(**llm_kwargs)

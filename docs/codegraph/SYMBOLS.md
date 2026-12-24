@@ -1215,14 +1215,15 @@ Every class (with its public methods) and top-level function: `L<line>` and its 
 
 ## tradingagents/llm_clients/anthropic_client.py
 
-- L37 `def _supports_effort(model)` Whether Anthropic accepts the ``effort`` parameter for this model.
-- L51 `class NormalizedChatAnthropic(ChatAnthropic)` ChatAnthropic with normalized content output.
-  - L59 `.invoke(input, config, **kwargs)`
-  - L62 `.with_structured_output(schema, *, method, **kwargs)`
-- L73 `class SignedInChatAnthropic(NormalizedChatAnthropic)` ChatAnthropic that sends the person's Anthropic sign-in, never an API key.
-- L111 `class AnthropicClient(BaseLLMClient)` Client for Anthropic Claude models.
-  - L122 `.get_llm()` Return configured ChatAnthropic instance.
-  - L154 `.validate_model()` Validate model for Anthropic.
+- L42 `def _at_least(model, minimum)` Whether the model's version reaches its family's minimum; False for an unknown name.
+- L50 `def _supports_effort(model)` Whether Anthropic accepts the ``effort`` parameter for this model.
+- L55 `class NormalizedChatAnthropic(ChatAnthropic)` ChatAnthropic with normalized content output.
+  - L63 `.invoke(input, config, **kwargs)`
+  - L66 `.with_structured_output(schema, *, method, **kwargs)`
+- L77 `class SignedInChatAnthropic(NormalizedChatAnthropic)` ChatAnthropic that sends the person's Anthropic sign-in, never an API key.
+- L115 `class AnthropicClient(BaseLLMClient)` Client for Anthropic Claude models.
+  - L126 `.get_llm()` Return configured ChatAnthropic instance.
+  - L160 `.validate_model()` Validate model for Anthropic.
 
 ## tradingagents/llm_clients/api_key_env.py
 

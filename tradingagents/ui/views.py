@@ -530,7 +530,8 @@ def _collected(config: dict, day: str) -> list[tuple[datetime, str]]:
 def _activity(config: dict, history: list[dict], reports_today: list[tuple[datetime, dict]], scans: dict,
               day: str, phase: str) -> list[dict]:
     """What happened on ``day``, newest first. A run from the page shows once: not again as the report
-    it wrote or the collection it made."""
+    it wrote or the collection it made. A failed ranking writes its debate report without naming it as its
+    report, only in its error: that one is not shown either."""
     events: list[tuple[str, dict]] = []     # (HH:MM:SS to sort by, item)
 
     def add(at: datetime, kind: str, **more) -> None:
@@ -549,8 +550,9 @@ def _activity(config: dict, history: list[dict], reports_today: list[tuple[datet
             add(ended, "run_done", **what, rating=run["rating"], report=run["report"])
         add(began, "run_start", **what)
     own = {run["report"] for run in history}
+    failed_rankings = [run["error"] or "" for run in history if run["command"] == "rank" and run["status"] == "error"]
     for at, r in reports_today:
-        if r["name"] not in own:
+        if r["name"] not in own and not any(r["name"] in error for error in failed_rankings):
             add(at, "report", type=r["type"], symbol=_symbol(r["ticker"]), report=r["name"])
     # one line for the collections run elsewhere, at the last of them
     elsewhere = [(at, s) for at, s in _collected(config, day)
@@ -563,7 +565,7 @@ def _activity(config: dict, history: list[dict], reports_today: list[tuple[datet
 
 
 def tasks(config: dict, basket: str, loop, now: datetime, runner=None) -> dict:
-    """The tasks screen: the state of each of the seven tasks, the day's activity and its analyses."""
+    """The tasks screen: the state of each of the eight tasks, the day's activity and its analyses."""
     day = now.date().isoformat()
     state = loop.state if loop is not None else None
     scan = scan_status(loop, now, state)
@@ -585,7 +587,7 @@ def tasks(config: dict, basket: str, loop, now: datetime, runner=None) -> dict:
             state_ = "off"
         elif running:
             state_ = "running"
-        elif task_id in ("morning", "evening") and not tcbs["signed_in"]:
+        elif task_id in ("morning", "evening", "rank") and not tcbs["signed_in"]:
             state_ = "blocked"
         else:
             state_ = "waiting" if task_id == "collect" and not allowed else "ready"
@@ -613,7 +615,7 @@ def tasks(config: dict, basket: str, loop, now: datetime, runner=None) -> dict:
         "tasks": [
             task("scan", scan_state, state.last_ok if state else None, scan.get("error"), phase=phase,
                  last_ok=scan.get("last_ok"), failures=scan.get("failures", 0)),
-            *(command(c) for c in ("morning", "evening", "collect", "research")),
+            *(command(c) for c in ("morning", "evening", "collect", "research", "rank")),
             task("tcbs", "ready" if tcbs["signed_in"] else "blocked", expires, expired=tcbs["expired"]),
             task("docgraph", "ready" if docgraph["configured"] else "off"),
         ],

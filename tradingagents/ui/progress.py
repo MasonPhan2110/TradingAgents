@@ -158,7 +158,7 @@ class AgentProgress:
                 "agents": agents}
 
 
-# id, label, calls a model, the starts of the messages daily.py and the runner send on reaching it
+# id, label, calls a model, the starts of the messages daily.py, rank.py and the runner send on reaching it
 _STEPS = {
     "morning": ("báo cáo sáng", (
         ("plan", "Đọc kế hoạch", False, ("đọc kế hoạch",)),
@@ -176,11 +176,22 @@ _STEPS = {
         ("paper", "Khớp tài khoản giả lập", False, ("filling the paper account",)),
         ("report", "Viết báo cáo", False, ("viết báo cáo",)),
     )),
+    "rank": ("xếp hạng lại", (
+        ("settle", "Đọc tài khoản và tổng kết xếp hạng cũ", True, ("Settling earlier rankings",)),
+        ("screen", "Lọc cổ phiếu trong rổ", False, ("Screening ",)),
+        ("context", "Phân tích vĩ mô và ngành", True, ("Macro and sector analysts",)),
+        ("stance", "Quan điểm thị trường", True, ("Market strategist",)),
+        ("cards", "Viết thẻ từng mã", True, ("Card ",)),
+        ("recall", "Đọc lại phân tích cũ", False, ("Recalling earlier analyses",)),
+        ("debate", "Hội đồng tranh luận", True, ("Committee debate",)),
+        ("cio", "Quyết định của CIO", True, ("CIO decision",)),
+        ("report", "Viết báo cáo", False, ("Writing the report",)),
+    )),
 }
 
 
 class StepProgress:
-    """The six steps of the morning or evening routine."""
+    """The steps of one routine: the morning or evening report, or a re-ranking."""
 
     def __init__(self, command: str, now: Callable, note: Callable[[str], None]) -> None:
         self._now, self._note = now, note

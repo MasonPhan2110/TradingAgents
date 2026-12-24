@@ -13,6 +13,7 @@ Changes that need action when upgrading are listed under "Upgrading from" in the
 - `tradingagents settings list`, `set NAME` and `unset NAME` manage the encrypted settings store from the terminal. `set` prompts for the value with hidden input.
 - `tradingagents settings migrate` moves the settings in `.env` into the encrypted store, after a confirmation and a backup to `.env.bak`.
 - The prompt for a missing API key offers to save it in the encrypted store instead of `.env`.
+- The web UI's server can run a re-ranking with `POST /api/run/rank`; the page has no button for it yet.
 
 ## [0.7.1] — 2026-10-27
 

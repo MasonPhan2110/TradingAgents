@@ -171,6 +171,8 @@ tradingagents rank VN30 --no-stance                      # bỏ tầng giải ng
 
 Chi phí: không có `--deep` khoảng 2–3 lượt phân tích một mã (tầng giải ngân thêm 1 lần gọi model deep); mỗi mã `--deep` thêm khoảng 60% một lượt.
 
+Máy chủ giao diện web (mục 3m) cũng chạy được `rank` qua `POST /api/run/rank`, với các tùy chọn mặc định trên rổ của giao diện; trang chưa có nút cho việc này.
+
 Báo cáo mở đầu bằng quyết định của CIO (top 10), rồi tới tranh luận của hội đồng, thẻ từng mã và bối cảnh thị trường. Bản HTML để xem ở `~/.tradingagents/logs/reports/VN30_<thời gian>/complete_report.html` (lệnh in ra đường dẫn khi chạy xong); bản `.md` ở `~/.tradingagents/final_reports/VN30_<ngày>_<giờ>.md` cho DocGraph index; bản JSON ở `~/.tradingagents/logs/rankings/`. Sau khoảng 20 phiên, lần chạy `rank` kế tiếp tự chấm lần xếp hạng cũ (lợi nhuận top 10 so với cả rổ và ETF VN30, và lợi nhuận trên tổng vốn khi tính phần tiền mặt), rút bài học (kể cả việc giữ tiền mặt là đúng hay sai), và đưa vào hội đồng lẫn Market Strategist. Khi chấm, tiền mặt được tính lợi nhuận 0 và các đợt giải ngân sau không được mô phỏng lại.
 
 ### Trí nhớ: memory log và DocGraph

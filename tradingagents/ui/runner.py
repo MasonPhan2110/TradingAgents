@@ -275,7 +275,8 @@ class CommandRunner:
                     daily.write_report(config, "evening", basket, result.day, daily.evening_parts(result))
                 elif command == "rank":
                     from tradingagents import rank
-                    rank.run(basket, book=self._load_book(required=True), config=config, progress=self._say)
+                    ranking = rank.run(basket, book=self._load_book(required=True), config=config,
+                                       progress=self._say)
                 elif command == "collect":
                     self._collect(config, basket, no_session)
                 elif command == "research":
@@ -289,7 +290,16 @@ class CommandRunner:
                                "save": True, "show": False, "html": False, "pdf": False},
                         on_state=lambda state, run_config: self._tell("feed", state, run_config),
                     )
-            report = self._find_report(config, start_time)
+            if command == "rank":
+                # Only the folder this run wrote: the newest one in the listing may be another's.
+                report = ranking.report_path.name if ranking.report_path else None
+                if ranking.decision is None:
+                    self._tell("finish", "cio")
+                    where = f" Báo cáo tranh luận: {report}" if report else ""
+                    raise RuntimeError("Không đọc được quyết định của CIO, không lưu kế hoạch mới; "
+                                       f"kế hoạch cũ vẫn đang được dùng.{where}")
+            else:
+                report = self._find_report(config, start_time)
             if command == "research" and report is None:
                 raise RuntimeError("Đã có kết luận nhưng không lưu được báo cáo")
             if command != "collect":

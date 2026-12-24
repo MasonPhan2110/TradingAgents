@@ -27,7 +27,7 @@ function commonDay(dates: string[]): string | undefined {
   return [...dates].sort((a, b) => count(b) - count(a))[0];
 }
 
-/** Why the ranking should be run again, with the command that does it. */
+/** Why the ranking should be run again, with a link to the commands that can run it. It starts nothing itself. */
 export function RerankSignals({ signals }: { signals: string[] }) {
   const [open, setOpen] = useState(false);
   return (
@@ -39,8 +39,7 @@ export function RerankSignals({ signals }: { signals: string[] }) {
       {open && (
         <>
           <ul className="reasons">{signals.map((s) => <li key={s}>{s}</li>)}</ul>
-          <p>Xếp hạng lại chạy trong terminal:</p>
-          <CopyCommand command={RANK_COMMAND} />
+          <a className="btn" href="#/control?section=run">Mở Chạy lệnh để xếp hạng lại</a>
         </>
       )}
     </>

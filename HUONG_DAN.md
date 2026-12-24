@@ -552,7 +552,7 @@ Màn rộng từ 1200px: việc ở bên trái, số ở bên phải. Hẹp hơn
 
 | Lúc | Tiêu đề, ví dụ |
 |---|---|
-| Chưa có tài khoản, kế hoạch lẫn lần quét | "Chưa có dữ liệu", kèm ba bước: **Đăng nhập** TCBS (để lấy tài khoản, danh mục, giá), thu thập dữ liệu, xếp hạng rổ VN30 |
+| Chưa có tài khoản, kế hoạch lẫn lần quét | "Chưa có dữ liệu", kèm ba bước: **Đăng nhập** TCBS (để lấy tài khoản, danh mục, giá), thu thập dữ liệu, xếp hạng rổ VN30 (liên kết "Mở Chạy lệnh để xếp hạng" dẫn tới mục Chạy lệnh) |
 | Trước phiên | "Kế hoạch hôm nay có 2 việc: ACB mua, MWG giảm bớt", hoặc "Kế hoạch hôm nay không có việc mới" |
 | Trong phiên, có mã dưới cắt lỗ từ 14:15 | "MSN dưới cắt lỗ: quyết định trước phiên ATC" |
 | Trong phiên, chỉ số vượt ngưỡng giảm tỷ trọng hoặc giảm mạnh | "VNINDEX đang vượt ngưỡng giảm tỷ trọng, chỉ tính khi đóng cửa" |
@@ -603,7 +603,7 @@ Vài câu hay gặp:
 **Phần số**:
 
 - **Tài khoản**: kết quả ngày, tổng tài sản, cổ phiếu, tiền mặt, lãi/lỗ chưa chốt, "Nếu bán hết" (đã trừ phí và thuế). Số của ngày khác được ghi ngày. Không đọc được tài khoản thì báo ngay ở đây, kèm liên kết đăng nhập.
-- **Kế hoạch**: quan điểm (phòng thủ, trung lập, tích cực, giữ tiền mặt), ngày xếp hạng, tỷ trọng cổ phiếu (thực tế, kế hoạch lúc này, tối đa). Trong và trước phiên có thêm tín hiệu nên xếp hạng lại (sau phiên thì nằm ở mục Tổng kết). Ở cả hai mục, bấm "Xem lý do" thì hiện các lý do và liên kết "Mở Chạy lệnh để xếp hạng lại", dẫn tới mục Chạy lệnh của màn Tác vụ và hệ thống; bấm liên kết chưa chạy gì. Chưa có kế hoạch thì hiện lệnh để chép.
+- **Kế hoạch**: quan điểm (phòng thủ, trung lập, tích cực, giữ tiền mặt), ngày xếp hạng, tỷ trọng cổ phiếu (thực tế, kế hoạch lúc này, tối đa). Trong và trước phiên có thêm tín hiệu nên xếp hạng lại (sau phiên thì nằm ở mục Tổng kết). Ở cả hai mục, bấm "Xem lý do" thì hiện các lý do và liên kết "Mở Chạy lệnh để xếp hạng lại", dẫn tới mục Chạy lệnh của màn Tác vụ và hệ thống; bấm liên kết chưa chạy gì. Chưa có kế hoạch thì có liên kết "Mở Chạy lệnh để xếp hạng", cũng dẫn tới mục Chạy lệnh của màn Tác vụ và hệ thống; bấm liên kết chưa chạy gì.
 - **Thị trường**: VNINDEX, VN30, số mã tăng/giảm, trên MA50, trên MA200, khối ngoại ròng, thế giới. Số trong nước không phải của hôm nay được ghi ngày.
 
 Nếu trang mới nhưng máy chủ còn là bản cũ (chưa khởi động lại sau khi cập nhật), mã hiện chung trong một nhóm "Danh mục và kế hoạch", không có câu vì sao.

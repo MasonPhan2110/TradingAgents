@@ -1,13 +1,12 @@
 import { useEffect, useState } from "react";
 import AfterSession from "./AfterSession";
 import { CONNECTION_LOST, useOverview, type Alert, type Overview, type Status, type Tile } from "./api";
-import CopyCommand from "./CopyCommand";
 import { pct, pctTone, share, signed, stamp, tone, vnd } from "./format";
 import { DASHBOARD_SECTIONS, hashParams, highlight, useHashParams } from "./hashParams";
 import Ruler from "./Ruler";
 import { useStatus } from "./status";
 import { dayLabel, groups, headline, isEmpty, reason, rowAlert, type Group } from "./today";
-import TodaySide, { RANK_COMMAND } from "./TodaySide";
+import TodaySide from "./TodaySide";
 
 const LEVELS: [Alert["level"], string][] = [["action", "Hành động"], ["watch", "Theo dõi"], ["info", "Thông tin"]];
 const LEVEL_NAME = Object.fromEntries(LEVELS) as Record<Alert["level"], string>;
@@ -128,8 +127,8 @@ function FirstSteps() {
         </li>
         <li>
           <h2>Xếp hạng rổ VN30</h2>
-          <p>Để có kế hoạch, vùng mua và cắt lỗ. Chạy trong terminal:</p>
-          <CopyCommand command={RANK_COMMAND} />
+          <p>Để có kế hoạch, vùng mua và cắt lỗ.</p>
+          <a className="btn" href="#/control?section=run">Mở Chạy lệnh để xếp hạng</a>
         </li>
       </ol>
     </>

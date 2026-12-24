@@ -194,6 +194,42 @@ test("the running and blocked states carry an icon beside the words", async () =
   expect(icon(3)).toBeUndefined();
 });
 
+test.each<[Tasks["tasks"][number]["state"], string, string, string | undefined]>([
+  ["ready", "Sẵn sàng", "Cần TCBS còn đăng nhập", undefined],
+  ["running", "Đang chạy", "Từ 09:12", "M3 1.5 10 6 3 10.5Z"],
+  ["blocked", "Bị chặn", "Cần đăng nhập TCBS", "M8 2 15 14H1Z"],
+  ["off", "Tắt", "—", undefined],
+])("the ranking's row when it is %s", async (state, word, note, icon) => {
+  tasks = { ...tasks, tasks: [{ id: "rank", state, at: "2026-11-06T09:12:00+07:00", error: null }] };
+  await open();
+  const cells = within(screen.getByRole("table")).getAllByRole("row")[1].querySelectorAll("td");
+  expect(Array.from(cells, (c) => c.textContent)).toEqual(["Xếp hạng", word, note]);
+  expect(cells[1]).toHaveClass(`task-${state}`);
+  expect(cells[1].querySelector('svg[aria-hidden="true"] path')?.getAttribute("d")).toBe(icon);
+});
+
+test("the day's activity tells the start and the end of a ranking, each with its time", async () => {
+  tasks = { ...tasks, activity: [
+    { at: "09:41", kind: "run_done", command: "rank" },
+    { at: "09:33", kind: "run_error", command: "rank" },
+    { at: "09:12", kind: "run_start", command: "rank" },
+  ] };
+  await open();
+  expect(Array.from(document.querySelectorAll(".nk"), (r) => Array.from(r.children, (c) => c.textContent))).toEqual([
+    ["09:41", "Xếp hạng lại xong"], ["09:33", "Xếp hạng lại dừng vì lỗi"], ["09:12", "Bắt đầu xếp hạng lại"],
+  ]);
+});
+
+test("the title names a ranking in progress, and the line under it what a missing sign-in blocks", async () => {
+  status = { ...STATUS, run: { ...IDLE, status: "running", command: "rank", id: 1 } };
+  const view = await open();
+  expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Đang chạy xếp hạng lại");
+  view.unmount();
+  status = SIGNED_OUT;
+  await open();
+  expect(screen.getByText("Quét giá, báo cáo sáng, báo cáo chiều và xếp hạng lại bị chặn tới khi đăng nhập.")).toBeInTheDocument();
+});
+
 test("a question dropped by a lock does not come back with the focus", async () => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");

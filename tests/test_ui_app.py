@@ -462,7 +462,7 @@ def test_run_morning_and_done(run_client):
 
 @pytest.mark.unit
 def test_run_invalid(run_client):
-    assert run_client.post("/api/run/rank").status_code == 400
+    assert run_client.post("/api/run/nope").status_code == 400
 
 
 @pytest.mark.unit

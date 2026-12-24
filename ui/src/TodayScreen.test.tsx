@@ -61,6 +61,28 @@ const section = (name: string) => document.querySelector<HTMLElement>(`[data-sec
 const row = (symbol: string) => document.querySelector<HTMLElement>(`[data-symbol="${symbol}"]`)!;
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 
+/** The exact string: it is also the start of the re-rank signals' link name. */
+const RANK = "Mở Chạy lệnh để xếp hạng";
+/** A plain link to the commands: not the primary button, no terminal command, and focus or a press sends nothing. */
+const linksToRanking = (block: HTMLElement) => {
+  const link = within(block).getByRole("link", { name: RANK });
+  expect(link.tagName).toBe("A");
+  expect(link).toHaveAttribute("href", "#/control?section=run");
+  expect(link).toHaveClass("btn");
+  expect(link).not.toHaveClass("primary");
+  for (const name of ["role", "aria-label", "aria-disabled", "title"]) expect(link).not.toHaveAttribute(name);
+  expect(block).not.toHaveTextContent("terminal");
+  expect(block).not.toHaveTextContent("tradingagents rank");
+  expect(block.querySelector(".command")).toBeNull();
+  expect(within(block).queryByRole("button", { name: "Chép" })).toBeNull();
+  link.focus();
+  expect(link).toHaveFocus();
+  fireEvent.click(link);
+  expect(posts()).toEqual([]);
+  expect(screen.queryByRole("button", { name: "Để sau" })).toBeNull();
+  return link;
+};
+
 describe("layout", () => {
   test("the headline is the h1, the groups are h2s, and the sections are named", () => {
     show(data({ tiles: [...TILES, tile({ symbol: "GAS", todo: "buy" })] }));
@@ -426,11 +448,31 @@ describe("the side column", () => {
     expect(screen.queryByRole("link", { name: RERANK })).toBeNull();
   });
 
-  test("no plan: the command to copy", () => {
-    show(data({ plan: null }));
-    expect(within(section("plan")).getByRole("heading", { name: "Chưa có kế hoạch" })).toBeInTheDocument();
-    expect(section("plan")).toHaveTextContent("tradingagents rank VN30 --portfolio tcbs");
-    button("Chép");
+  test.each(["before", "open", "after", "none"] as const)("no plan (%s): the sentence, then the link to the ranking", (phase) => {
+    show(data({ plan: null, phase }));
+    const [heading, sentence, link, ...rest] = Array.from(section("plan").children);
+    expect(rest).toEqual([]);
+    expect(heading).toBe(within(section("plan")).getByRole("heading", { level: 2, name: "Chưa có kế hoạch" }));
+    expect(sentence.tagName).toBe("P");
+    expect(sentence.textContent).toBe("Xếp hạng rổ VN30 để có vùng mua, cắt lỗ và tỷ trọng.");
+    expect(screen.getAllByRole("link", { name: RANK })).toEqual([link]);
+    linksToRanking(section("plan"));
+  });
+
+  test.each([
+    ["signed out", { ...status, tcbs: { ...status.tcbs, signed_in: false, expired: true, seconds_left: 0 } }],
+    ["another command running", { ...status, run: run("collect") }],
+  ])("no plan, ranking cannot run now (%s): the same link, with no reason or cost beside it", (_, s) => {
+    show(data({ plan: null }), s as Status);
+    expect(section("plan").children).toHaveLength(3);
+    linksToRanking(section("plan"));
+  });
+
+  test.each([[[]], [["Kế hoạch đã qua 11 phiên"]]])("with a plan there is no link to a first ranking (signals %j)", (rerank) => {
+    show(data({ rerank }));
+    expect(screen.queryByRole("link", { name: RANK })).toBeNull();
+    if (rerank.length) fireEvent.click(button("Xem lý do"));
+    expect(screen.queryByRole("link", { name: RANK })).toBeNull();
   });
 
   const WIDTH = { ...overview.width!, listings: 28 };
@@ -542,11 +584,21 @@ describe("loading and empty", () => {
     show(data({ account: { source: null, as_of: null }, plan: null, indices: {}, price: null,
       scan: { running: false }, tiles: [] }));
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Chưa có dữ liệu");
-    expect(screen.getAllByRole("listitem")).toHaveLength(3);
-    expect(screen.getByRole("link", { name: "Đăng nhập" })).toHaveAttribute("href", "#/control?section=login");
-    expect(screen.getByRole("link", { name: "Mở Tác vụ" })).toHaveAttribute("href", "#/control?section=run");
-    expect(screen.getByText("tradingagents rank VN30 --portfolio tcbs")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Chép" })).toBeInTheDocument();
+    const steps = screen.getAllByRole("listitem");
+    expect(steps.map((li) => within(li).getByRole("heading", { level: 2 }).textContent))
+      .toEqual(["Đăng nhập TCBS", "Thu thập dữ liệu", "Xếp hạng rổ VN30"]);
+    const login = screen.getByRole("link", { name: "Đăng nhập" });
+    const tasks = screen.getByRole("link", { name: "Mở Tác vụ" });
+    expect(login).toHaveAttribute("href", "#/control?section=login");
+    expect(tasks).toHaveAttribute("href", "#/control?section=run");
+    expect(Array.from(document.querySelectorAll(".primary"))).toEqual([login]);
+    expect(within(steps[2]).getByText("Để có kế hoạch, vùng mua và cắt lỗ.").tagName).toBe("P");
+    expect(steps[2].children).toHaveLength(3);
+    const list = steps[0].parentElement!;
+    const rank = linksToRanking(list);
+    expect(rank.parentElement).toBe(steps[2]);
+    // page order is the keyboard order
+    expect(screen.getAllByRole("link")).toEqual([login, tasks, rank]);
   });
 });
 

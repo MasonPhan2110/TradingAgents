@@ -1,10 +1,8 @@
 import { useState } from "react";
 import type { Overview } from "./api";
-import CopyCommand from "./CopyCommand";
 import { idx, pct, pctTone, share, signed, stamp, tone, vnd, worldChange } from "./format";
 import { dayLabel } from "./today";
 
-export const RANK_COMMAND = "tradingagents rank VN30 --portfolio tcbs";
 const LOGIN = "#/control?section=login";
 const STANCES: Record<string, string> = {
   defensive: "phòng thủ", neutral: "trung lập", aggressive: "tích cực", cash: "giữ tiền mặt",
@@ -82,8 +80,8 @@ function PlanBlock({ o }: { o: Overview }) {
     return (
       <section data-section="plan">
         <h2>Chưa có kế hoạch</h2>
-        <p>Xếp hạng rổ VN30 để có vùng mua, cắt lỗ và tỷ trọng. Lệnh chạy trong terminal:</p>
-        <CopyCommand command={RANK_COMMAND} />
+        <p>Xếp hạng rổ VN30 để có vùng mua, cắt lỗ và tỷ trọng.</p>
+        <a className="btn" href="#/control?section=run">Mở Chạy lệnh để xếp hạng</a>
       </section>
     );
   }

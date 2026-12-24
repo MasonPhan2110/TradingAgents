@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { Activity, RunStatus, Status, Task } from "./api";
 import { status, tasks } from "./fixtures";
-import { activityText, commandRow, heading, leansText, taskRow } from "./tasksModel";
+import { activityText, commandRow, confirmText, heading, leansText, taskRow } from "./tasksModel";
 
 const run = (command: string, more: Partial<RunStatus> = {}): RunStatus =>
   ({ status: "running", command, started_at: "10:31", finished_at: null, error: null, report: null, ...more });
@@ -10,7 +10,7 @@ const tcbs = (more: Partial<Status["tcbs"]>): Status => ({ ...base, tcbs: { ...b
 const failing: Status = { ...base, scan: { running: true, in_session: true, red: true, failures: 3 } };
 
 describe("heading", () => {
-  const blocked = "Quét giá, báo cáo sáng và báo cáo chiều bị chặn tới khi đăng nhập.";
+  const blocked = "Quét giá, báo cáo sáng, báo cáo chiều và xếp hạng lại bị chặn tới khi đăng nhập.";
   const idle = "Mỗi lúc chỉ chạy một lệnh. Lệnh đã chạy thì không hủy được.";
   test.each<[string, Status, boolean, string, string]>([
     ["lost", base, true, "Mất kết nối tới TradingAgents", idle],
@@ -19,6 +19,7 @@ describe("heading", () => {
     ["signed out", tcbs({ signed_in: false }), false, "Chưa đăng nhập TCBS", blocked],
     ["a morning run", { ...base, run: run("morning") }, false, "Đang chạy báo cáo sáng", "Các lệnh khác chờ tới khi lệnh này xong."],
     ["an analysis", { ...base, run: run("research", { ticker: "HPG.VN" }) }, false, "Đang chạy phân tích HPG", "Các lệnh khác chờ tới khi lệnh này xong."],
+    ["a ranking", { ...base, run: run("rank") }, false, "Đang chạy xếp hạng lại", "Các lệnh khác chờ tới khi lệnh này xong."],
     ["running out", tcbs({ seconds_left: 3540 }), false, "TCBS sắp hết hạn, còn 59 phút", idle],
     ["ready", base, false, "Hệ thống sẵn sàng, không có lệnh đang chạy", idle],
   ])("%s", (_, s, lost, title, sub) => {
@@ -61,6 +62,59 @@ describe("commandRow", () => {
   });
 });
 
+describe("commandRow of the ranking", () => {
+  const out = tcbs({ signed_in: false });
+  const busy = { ...base, run: run("rank") };
+  const cost = "Gọi model AI, tốn tiền, là lệnh tốn nhất, thường 20–40 phút.";
+  const lost = { locked: true, note: "Mất kết nối, chưa chạy được lệnh", warn: false };
+  const blocked = { locked: true, note: "Bị chặn, cần đăng nhập TCBS", warn: true };
+  const waiting = { locked: true, note: "Chờ lệnh đang chạy xong. Mỗi lúc chỉ chạy một lệnh.", warn: false };
+
+  test("says what it costs, also while the session is open", () => {
+    expect(tasks.collect_allowed).toBe(false);
+    expect(commandRow("rank", base, tasks, "", false))
+      .toEqual({ locked: false, note: `${cost} Cần TCBS còn đăng nhập.`, warn: false, cost });
+  });
+  test.each<[string, Status, boolean, object]>([
+    ["a lost connection comes first", { ...out, run: run("rank") }, true, lost],
+    ["then the sign-in", { ...out, run: run("rank") }, false, blocked],
+    ["an expired sign-in", tcbs({ expired: true }), false, blocked],
+    ["then the run in progress", busy, false, waiting],
+    ["a run of another command", { ...base, run: run("collect") }, false, waiting],
+  ])("is locked, without a cost: %s", (_, s, isLost, row) => {
+    expect(commandRow("rank", s, tasks, "", isLost)).toEqual(row);
+  });
+  test.each(["research", "morning", "evening", "collect"] as const)("%s waits while a ranking runs", (id) => {
+    expect(commandRow(id, busy, { ...tasks, collect_allowed: true }, "HPG", false)).toEqual(waiting);
+  });
+  test("an earlier lock keeps its own line while a ranking runs", () => {
+    expect(commandRow("collect", busy, tasks, "", false).note).toBe("Chạy được sau 15:00");
+    expect(commandRow("morning", { ...out, run: run("rank") }, tasks, "", false)).toEqual(blocked);
+  });
+  test.each(["research", "morning", "evening", "collect"] as const)("%s has no emphasised cost", (id) => {
+    expect(commandRow(id, base, { ...tasks, collect_allowed: true }, "HPG", false)).not.toHaveProperty("cost");
+  });
+});
+
+describe("confirmText", () => {
+  const paid = "gọi model AI nên tốn tiền.";
+  const again = "Chạy lại là gọi lại từ đầu.";
+  const final = "Đã chạy thì không hủy được.";
+  const plan = "Kế hoạch hiện tại sẽ được thay khi chạy xong.";
+  test.each<[string | null | undefined, string, string]>([
+    ["research", `12 agent ${paid} ${final}`, `12 agent ${paid} ${again} ${final}`],
+    ["morning", `Báo cáo ${paid} ${final}`, `Báo cáo ${paid} ${again} ${final}`],
+    ["evening", `Báo cáo ${paid} ${final}`, `Báo cáo ${paid} ${again} ${final}`],
+    ["collect", `Báo cáo ${paid} ${final}`, `Báo cáo ${paid} ${again} ${final}`],
+    [null, `Báo cáo ${paid} ${final}`, `Báo cáo ${paid} ${again} ${final}`],
+    [undefined, `Báo cáo ${paid} ${final}`, `Báo cáo ${paid} ${again} ${final}`],
+    ["rank", `Xếp hạng lại ${paid} ${final} ${plan}`, `Xếp hạng lại ${paid} ${again} ${final} ${plan}`],
+  ])("of %s", (command, first, rerun) => {
+    expect(confirmText(command)).toBe(first);
+    expect(confirmText(command, true)).toBe(rerun);
+  });
+});
+
 describe("taskRow", () => {
   const t = (id: Task["id"], more: Partial<Task> = {}): Task => ({ id, state: "ready", at: null, error: null, ...more });
   test.each<[string, Task, string, string]>([
@@ -83,6 +137,11 @@ describe("taskRow", () => {
     ["a failed analysis", t("research", { symbol: "HPG", at: "2026-11-06T10:40:00+07:00", error: "x" }), "Sẵn sàng", "HPG lỗi lúc 10:40"],
     ["a sign-in", t("tcbs", { at: "2026-11-07T09:00:00+07:00" }), "Sẵn sàng", "Hết hạn lúc 07/11 09:00"],
     ["an expired sign-in", t("tcbs", { state: "blocked", expired: true }), "Bị chặn", "Cần Smart OTP"],
+    ["a ranking", t("rank"), "Sẵn sàng", "Cần TCBS còn đăng nhập"],
+    ["a failed ranking", t("rank", { at: "2026-11-06T10:40:00+07:00", error: "boom" }), "Sẵn sàng", "Lần chạy gần nhất lỗi: boom"],
+    ["a running ranking", t("rank", { state: "running", at: "2026-11-06T09:12:00+07:00" }), "Đang chạy", "Từ 09:12"],
+    ["a ranking without TCBS", t("rank", { state: "blocked" }), "Bị chặn", "Cần đăng nhập TCBS"],
+    ["no runner for the ranking", t("rank", { state: "off" }), "Tắt", "—"],
     ["DocGraph off", t("docgraph", { state: "off" }), "Tắt", "—"],
   ])("%s", (_, task, state, note) => {
     expect(taskRow(task, base)).toEqual({ state, note });
@@ -103,6 +162,9 @@ test.each<[Partial<Activity>, string]>([
   [{ kind: "run_done", command: "research", symbol: "HPG", rating: null }, "Phân tích HPG xong, chưa đọc được kết luận"],
   [{ kind: "run_done", command: "collect" }, "Thu thập dữ liệu xong"],
   [{ kind: "run_error", command: "evening" }, "Báo cáo chiều dừng vì lỗi"],
+  [{ kind: "run_start", command: "rank" }, "Bắt đầu xếp hạng lại"],
+  [{ kind: "run_done", command: "rank" }, "Xếp hạng lại xong"],
+  [{ kind: "run_error", command: "rank" }, "Xếp hạng lại dừng vì lỗi"],
   [{ kind: "report", type: "research", symbol: "HPG" }, "Đã lưu báo cáo phân tích HPG"],
   [{ kind: "report", type: "morning" }, "Đã lưu báo cáo sáng"],
   [{ kind: "report", type: "ranking" }, "Đã lưu bản xếp hạng"],

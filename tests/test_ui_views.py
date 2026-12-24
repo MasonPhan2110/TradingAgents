@@ -1062,8 +1062,8 @@ def test_tasks_ready(tasks_config):
     _collected(tasks_config, _clock(8, 5))
     out = views.tasks(tasks_config, "VN30", _live(tasks_config), AFTER, IDLE)
     t = _by_id(out)
-    assert list(t) == ["scan", "morning", "evening", "collect", "research", "tcbs", "docgraph"]
-    assert [t[i]["state"] for i in ("morning", "evening", "collect", "research", "tcbs")] == ["ready"] * 5
+    assert list(t) == ["scan", "morning", "evening", "collect", "research", "rank", "tcbs", "docgraph"]
+    assert [t[i]["state"] for i in ("morning", "evening", "collect", "research", "rank", "tcbs")] == ["ready"] * 6
     assert t["docgraph"]["state"] == "off"
     assert (t["scan"]["phase"], t["scan"]["last_ok"], t["scan"]["failures"]) == ("after", "10:00", 0)
     assert t["scan"]["at"] == IN_SESSION.isoformat(timespec="seconds")
@@ -1075,7 +1075,7 @@ def test_tasks_ready(tasks_config):
 @pytest.mark.unit
 def test_tasks_without_a_loop_or_a_runner_are_off(tasks_config):
     out = views.tasks(tasks_config, "VN30", None, AFTER, None)
-    assert [t["state"] for t in out["tasks"][:5]] == ["off"] * 5 and out["activity"] == []
+    assert [t["state"] for t in out["tasks"][:6]] == ["off"] * 6 and out["activity"] == []
 
 
 @pytest.mark.unit
@@ -1193,3 +1193,64 @@ def test_the_collect_gate_reads_the_snapshot_it_is_given(tasks_config):
     loop = _live(tasks_config)
     assert views.collect_gate(loop, IN_SESSION, LoopState(no_session=DAY)) == (True, True)
     assert views.collect_gate(loop, IN_SESSION) == (False, False)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("now", [IN_SESSION, AFTER])
+def test_a_ranking_never_waits_for_the_session_to_end(tasks_config, now):
+    t = _by_id(views.tasks(tasks_config, "VN30", None, now, IDLE))["rank"]
+    assert t == {"id": "rank", "state": "ready", "at": None, "error": None}
+
+
+@pytest.mark.unit
+def test_a_ranking_is_blocked_without_tcbs_unless_it_runs(tasks_config, monkeypatch):
+    from tradingagents.dataflows.vendors import tcbs
+
+    monkeypatch.setattr(tcbs, "signed_in", lambda: False)
+    assert _by_id(views.tasks(tasks_config, "VN30", None, IN_SESSION, IDLE))["rank"]["state"] == "blocked"
+    runner = SimpleNamespace(history=[_run("rank", _clock(9, 0))])
+    assert _by_id(views.tasks(tasks_config, "VN30", None, IN_SESSION, runner))["rank"]["state"] == "running"
+
+
+@pytest.mark.unit
+def test_the_ranking_task_tells_its_latest_run(tasks_config):
+    failed = _run("rank", _clock(9, 0), _clock(9, 30), status="error", error="model is down")
+    done = _run("rank", _clock(10, 0), _clock(10, 30))
+    going = _run("rank", _clock(11, 0))
+
+    def rank_task(*history):
+        t = _by_id(views.tasks(tasks_config, "VN30", None, AFTER, SimpleNamespace(history=list(history))))["rank"]
+        return t["state"], t["at"], t["error"]
+
+    assert rank_task(failed) == ("ready", "2026-11-09T09:30:00+07:00", "model is down")
+    assert rank_task(failed, done) == ("ready", "2026-11-09T10:30:00+07:00", None)
+    assert rank_task(failed, going) == ("running", "2026-11-09T11:00:00+07:00", None)
+
+
+@pytest.mark.unit
+def test_another_commands_failure_is_not_the_rankings(tasks_config):
+    runner = SimpleNamespace(history=[
+        _run("morning", _clock(8, 0), _clock(8, 4), status="error", error="hết hạn mức")])
+    t = _by_id(views.tasks(tasks_config, "VN30", None, AFTER, runner))["rank"]
+    assert (t["at"], t["error"]) == (None, None)
+
+
+@pytest.mark.unit
+def test_a_ranking_from_the_page_is_not_shown_again_as_its_report(tasks_config):
+    name = _report(tasks_config, "VN30", _clock(10, 30))
+    runner = SimpleNamespace(history=[_run("rank", _clock(10, 0), _clock(10, 30), report=name)])
+    out = views.tasks(tasks_config, "VN30", None, AFTER, runner)["activity"]
+    assert [a["kind"] for a in out] == ["run_done", "run_start"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("command,status", [("rank", "error"), ("rank", "running"), ("morning", "error")])
+def test_a_ranking_report_written_elsewhere_still_shows(tasks_config, command, status):
+    name = _report(tasks_config, "VN30", _clock(10, 15))        # while the page's run was going
+    ended = None if status == "running" else _clock(10, 30)
+    # only a failed ranking that names the report hides it
+    error = f"lỗi {name}" if command != "rank" else "Báo cáo tranh luận: VN30_2026-11-09_10-29-00.md"
+    runner = SimpleNamespace(history=[
+        _run(command, _clock(10, 0), ended, status=status, error=None if ended is None else error)])
+    out = views.tasks(tasks_config, "VN30", None, AFTER, runner)["activity"]
+    assert [(a["type"], a["report"]) for a in out if a["kind"] == "report"] == [("ranking", name)]

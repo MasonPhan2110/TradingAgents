@@ -1,5 +1,7 @@
 """What the CLI and the Telegram bot say about the day's other data, and ``collect --status``."""
 
+import sqlite3
+
 import pytest
 from typer.testing import CliRunner
 
@@ -96,6 +98,18 @@ def _status(monkeypatch):
 def test_status_without_new_data_says_so(config, monkeypatch):
     out = _status(monkeypatch)
     assert "Dữ liệu đã thu thập" in out
+    assert "Chưa có dữ liệu cung cầu, khối ngoại hay thỏa thuận." in out
+
+
+@pytest.mark.unit
+def test_status_reads_a_database_made_before_the_new_tables(config, monkeypatch):
+    conn = sqlite3.connect(collect.db_path(config))
+    conn.executescript(collect.SCHEMA.split("CREATE TABLE IF NOT EXISTS flow_15m")[0])
+    with conn:
+        conn.execute("INSERT INTO bars_1m VALUES ('HDB', '2026-11-04 09:15', '2026-11-04', 1, 1, 1, 1, 100)")
+    conn.close()
+    out = _status(monkeypatch)
+    assert "2026-11-04" in out
     assert "Chưa có dữ liệu cung cầu, khối ngoại hay thỏa thuận." in out
 
 

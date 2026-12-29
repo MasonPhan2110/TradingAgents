@@ -193,7 +193,8 @@ def test_live_intraday_uses_board_when_stream_row_is_stale(monkeypatch, tmp_path
     from tradingagents import market_stream
     from tradingagents.dataflows.vendors import tcbs_market
 
-    monkeypatch.setattr(market_stream, "latest", lambda *args, **kwargs: {})
+    stream_calls = []
+    monkeypatch.setattr(market_stream, "latest", lambda *args, **kwargs: (stream_calls.append(kwargs) or {}))
     board_calls = []
     monkeypatch.setattr(tcbs_market, "board", lambda **kwargs: (
         board_calls.append(kwargs["tickers"]) or {
@@ -207,6 +208,7 @@ def test_live_intraday_uses_board_when_stream_row_is_stale(monkeypatch, tmp_path
                             get=lambda *args: {}, fetch=True)
 
     assert board_calls == [["FPT"]]
+    assert stream_calls[0]["max_age"] == 60
     assert flow["foreign"]["source"] == "board"
     assert flow["foreign"]["buy_volume"] == 7
 
@@ -248,6 +250,9 @@ def test_live_preopen_and_weekend_text_identifies_latest_session(monkeypatch, tm
     assert (f"{day} had not yet had a session" if day == "2026-11-06"
             else f"{day} had no session") in text
     assert f"{day};" not in text
+    for part in ("active", "intraday", "groups", "foreign", "large_trades", "price_levels",
+                 "average_price", "order_book", "put_through"):
+        assert day not in repr(flow[part])
 
 
 def test_preopen_bare_code_probe_does_not_accept_board_date_today(monkeypatch, tmp_path):
@@ -464,6 +469,7 @@ def test_unknown_bare_share_stays_no_market_data_after_bars_and_board(monkeypatc
                          now=datetime.fromisoformat("2026-11-06T10:30:00+07:00"),
                          get=lambda path, params: {"data": []}, fetch=True)
     assert calls == ["board"]
+    assert not (tmp_path / "absent.db").exists()
 
 
 def test_unknown_bare_share_with_other_listing_session_still_probes_board(monkeypatch, tmp_path):

@@ -729,8 +729,7 @@ def test_other_control_frames_are_ignored(signed_in, caplog):
 
 
 def test_a_failed_subscription_warns_and_reading_goes_on(signed_in, caplog):
-    reply = {"success": False, "error_code": "123", "message": f"no {FAKE_TOKEN}"}
-    failed = "d|34|" + json.dumps(reply)
+    failed = "d|34|" + json.dumps({"success": False, "error_code": "123", "message": f"no {FAKE_TOKEN}"})
     stream, _, _ = fake_stream(ts.BoardStream, failed, BID)
     assert next(stream.records()).channel == "1"
     assert [r.levelname for r in caplog.records] == ["WARNING"]
@@ -1433,8 +1432,7 @@ def _library_over_socketpair(monkeypatch, answer=None, *, gone=False):
 @pytest.mark.parametrize("cls", [ts.BoardStream, ts.HistoryStream])
 @pytest.mark.parametrize("answer", [
     REFUSED,
-    "d|0|" + json.dumps(
-        {"success": False, "error_code": AUTH[6:], "message": f"bad {FAKE_TOKEN} {AUTH}"}),
+    "d|0|" + json.dumps({"success": False, "error_code": AUTH[6:], "message": f"bad {FAKE_TOKEN} {AUTH}"}),
 ], ids=["refused", "refusal-repeats-the-token"])
 def test_a_refusal_on_the_librarys_connection_leaks_no_token(signed_in, monkeypatch, caplog, cls, answer):
     _log_everything(caplog)

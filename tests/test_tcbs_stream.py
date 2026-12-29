@@ -1,11 +1,27 @@
-"""The TCBS websocket client, on fake connections."""
+"""The TCBS websocket client, on fake connections.
+
+No sample data frame here was captured live: the live check's token was refused
+(docs/office/t414/live-check.md). Where each sample comes from, as TCBS's
+documentation (sections 5.2 and 5.10) read on 2026-12-29:
+
+* ids 3, 4, 5, 17, 22: the documentation's example frame, copied.
+* ids 1, 2, 6, 8, 16 and C001, C002S60, C002S900: the documentation's example
+  frame, rebuilt from its field names and values (the lines are too long to copy).
+* id 38: NOT from any source. The documentation gives no example and no field
+  table, so that frame is a placeholder made up for these tests.
+"""
 
 import base64
 import importlib.util
+import inspect
+import json
 import re
 import sys
 import threading
 import time
+import tomllib
+from dataclasses import FrozenInstanceError
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -13,6 +29,7 @@ import pytest
 
 from tradingagents.dataflows.vendors import tcbs, tcbs_stream
 
+ts = tcbs_stream
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs" / "office" / "t414"
 FAKE_TOKEN = "fake.tcbs.token-for-tests"
@@ -129,3 +146,226 @@ def test_probe_only_reads_market_data_and_writes_no_token(scenario, monkeypatch,
     assert "<redacted>" in written
     assert FAKE_TOKEN not in written
     assert base64.b64encode(FAKE_TOKEN.encode()).decode() not in written
+
+
+# --- decoding frames (AC-22 to AC-25, AC-27) --------------------------------------
+
+
+NOW = datetime(2026, 12, 29, 10, 0, tzinfo=timezone(timedelta(hours=7)))
+
+BID = (
+    's|1|{"symbol":"TCB","bidPrice01":"24550","bidPrice02":"24500","bidPrice03":"24450",'
+    '"bidQtty01":"137200","bidQtty02":"354000","bidQtty03":"292900"}'
+)
+ASK = (
+    's|2|{"symbol":"TCB","offerPrice01":"24600","offerPrice02":"24650","offerPrice03":"24700",'
+    '"offerQtty01":"294000","offerQtty02":"163400","offerQtty03":"743600"}'
+)
+FOREIGN = 's|3|{"symbol":"HPG","buyForeignQtty":"112400","sellForeignQtty":"17380","room":"1773708397"}'
+BAND = 's|4|{"symbol":"VPD","ceilPrice":25000,"floorPrice":24100,"refPrice":24300}'
+SESSION = 's|5|{"symbol":"VPD","high":25000,"low":24100,"avg":24300.0,"open":24600}'
+MATCH = (
+    's|6|{"symbol":"TCB","matchPrice":"24550","matchQtty":"5000","change":200.0,'
+    '"changePercent":0.8213552361396304,"totalVolume":"9745500","totalValue":"240774655000"}'
+)
+INDEX = (
+    's|8|{"indexNumber":5,"index":91.43,"change":1.75,"changePercent":1.96,"volume":5.5936E7,'
+    '"value":7.287094199E11,"increase":246,"decrease":58,"notChange":63,"session":"5",'
+    '"ceilIncrease":19,"floorDecrease":8}'
+)
+PT_AD = (
+    's|16|{"symbol":"VIC124003","price":1.00528E8,"vol":1000.0,"time":"20250808-04:10:33.917",'
+    '"status":1,"color":5,"orderId":"92025080800181048","side":"B"}'
+)
+PT_MATCH = 's|17|{"symbol":"VND","price":23500.0,"vol":200000.0,"val":4.7E9,"time":"10:56:50","color":4,"accumulatedValue":4.7E9}'
+HISTORY_MATCH = 's|22|{"symbol":"TCB","time":"14:29:30","matchPrice":"24550","matchQtty":"5000","change":200.0}'
+SNAPSHOT = 's|38|[{"symbol":"TCB","made":"up"},{"symbol":"VCB","made":"up"}]'  # placeholder
+C001 = (
+    'C001|TCB|{"symbol":"TCB","closePrice":38600.0,"closeVol":1000.0,"change":1100.0,'
+    '"reference":37500.0,"totalTrading":2.42776E7,"totalTradingValue":9.3340061E11,'
+    '"timeSec":"1755144180","action":"SD","unitTimeFrame":"60","tradingValue":3.86E7,'
+    '"buyUpAcc":1.51419E7,"sellDownAcc":8481600.0,"bidPrice":38600.0,"bidVol":34100.0,'
+    '"askPrice":38650.0,"askVol":89600.0,"prevChange":1100.0}'
+)
+_DEMAND = (
+    '{"symbol":"TCB","timeSec":"1755144120","totalBUVol":200.0,"totalBUVolAcc":1.51419E7,'
+    '"totalSDVol":49700.0,"totalSDVolAcc":8480600.0,"bsAccRatio":0.6409948,"unitTimeFrame":"%s"}'
+)
+C002S60 = "C002S60|TCB|" + _DEMAND % "60"
+C002S900 = "C002S900|TCB|" + _DEMAND % "900"
+
+
+def board(frame):
+    (record,) = ts.decode_board(frame, NOW)
+    return record
+
+
+def history(frame):
+    (record,) = ts.decode_history(frame, NOW)
+    return record
+
+
+def check(record, kind, stream, channel, symbol, **fields):
+    assert type(record) is kind
+    assert (record.stream, record.channel, record.symbol) == (stream, channel, symbol)
+    assert record.received_at == NOW
+    assert {name: getattr(record, name) for name in fields} == fields
+
+
+def test_bid_levels():
+    check(board(BID), ts.BidLevels, "board", "1", "TCB",
+          prices=(24550, 24500, 24450), volumes=(137200, 354000, 292900))
+
+
+def test_ask_levels():
+    check(board(ASK), ts.AskLevels, "board", "2", "TCB",
+          prices=(24600, 24650, 24700), volumes=(294000, 163400, 743600))
+
+
+def test_foreign_flow():
+    check(board(FOREIGN), ts.ForeignFlow, "board", "3", "HPG",
+          buy_volume=112400, sell_volume=17380, room=1773708397)
+
+
+def test_price_band():
+    check(board(BAND), ts.PriceBand, "board", "4", "VPD",
+          ceiling=25000, floor=24100, reference=24300)
+
+
+def test_session_prices():
+    check(board(SESSION), ts.SessionPrices, "board", "5", "VPD",
+          high=25000, low=24100, average=24300, open=24600)
+
+
+def test_match():
+    check(board(MATCH), ts.Match, "board", "6", "TCB",
+          price=24550, volume=5000, change=200, change_percent=0.8213552361396304,
+          total_volume=9745500, total_value=240774655000)
+
+
+def test_history_match():
+    check(board(HISTORY_MATCH), ts.HistoryMatch, "board", "22", "TCB",
+          time="14:29:30", price=24550, volume=5000, change=200)
+
+
+def test_history_match_without_a_symbol_has_none():
+    assert board('s|22|{"time":"09:15:00","matchPrice":"24550"}').symbol is None
+
+
+def test_index_quote():
+    check(board(INDEX), ts.IndexQuote, "board", "8", None,
+          index_number=5, index=91.43, change=1.75, change_percent=1.96, volume=55936000,
+          value=728709419900, advances=246, declines=58, unchanged=63, session="5",
+          ceiling_count=19, floor_count=8)
+
+
+def test_put_through_advertisement():
+    check(board(PT_AD), ts.PutThroughAd, "board", "16", "VIC124003",
+          price=100528000, volume=1000, time="20250808-04:10:33.917", status=1, color=5,
+          order_id="92025080800181048", side="B")
+
+
+def test_put_through_match():
+    check(board(PT_MATCH), ts.PutThroughMatch, "board", "17", "VND",
+          price=23500, volume=200000, value=4700000000, time="10:56:50", color=4,
+          accumulated_value=4700000000)
+
+
+def test_snapshot_list_gives_one_record_per_element():
+    first, second = ts.decode_board(SNAPSHOT, NOW)
+    check(first, ts.Snapshot, "board", "38", "TCB", raw={"symbol": "TCB", "made": "up"})
+    check(second, ts.Snapshot, "board", "38", "VCB")
+
+
+def test_snapshot_object_keeps_the_json():
+    check(board('s|38|{"made":"up"}'), ts.Snapshot, "board", "38", None, raw={"made": "up"})
+
+
+def test_price_tick():
+    check(history(C001), ts.PriceTick, "history", "C001", "TCB",
+          price=38600, volume=1000, change=1100, reference=37500, total_volume=24277600,
+          total_value=933400610000, time_sec=1755144180, action="SD", unit_time_frame=60,
+          value=38600000, buy_up_acc=15141900, sell_down_acc=8481600, bid_price=38600,
+          bid_volume=34100, ask_price=38650, ask_volume=89600, prev_change=1100)
+
+
+@pytest.mark.parametrize(
+    "frame, channel, frame_seconds, clear",
+    [(C002S60, "C002S60", 60, True), (C002S900, "C002S900", 900, False)],
+)
+def test_supply_and_demand(frame, channel, frame_seconds, clear):
+    check(history(frame), ts.SupplyDemand, "history", channel, "TCB",
+          time_sec=1755144120, buy_volume=200, buy_volume_acc=15141900, sell_volume=49700,
+          sell_volume_acc=8480600, ratio=0.6409948, unit_time_frame=frame_seconds,
+          meaning_clear=clear)
+
+
+def test_history_symbol_comes_from_the_frame():
+    assert history('C001|VCB|{"symbol":"TCB"}').symbol == "VCB"
+
+
+def test_raw_is_the_json_as_sent_and_records_are_frozen():
+    record = board('s|4|{"symbol":"VPD","ceilPrice":"25000","new":[1]}')
+    assert record.raw == {"symbol": "VPD", "ceilPrice": "25000", "new": [1]}
+    with pytest.raises(FrozenInstanceError):
+        record.ceiling = 1
+
+
+@pytest.mark.parametrize("value", [25.5, "25.5"])
+def test_numbers_may_be_sent_as_text(value):
+    assert board("s|4|" + json.dumps({"refPrice": value})).reference == 25.5
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["null", '""', '"abc"', '"NaN"', '"Infinity"', '"-inf"', "NaN", "Infinity", "1e999",
+     "1" + "0" * 400, "true", "[1]", "{}"],
+)
+def test_unusable_numbers_are_none_and_the_rest_is_kept(value):
+    record = board(f's|4|{{"symbol":"VPD","refPrice":{value},"ceilPrice":25000}}')
+    assert (record.reference, record.floor, record.ceiling) == (None, None, 25000)
+
+
+def test_an_unknown_action_is_kept():
+    assert history('C001|TCB|{"action":"XX"}').action == "XX"
+
+
+def test_a_pipe_inside_the_json_and_utf8_bytes():
+    frame = 's|38|{"symbol":"TCB","note":"a|b Đ"}'
+    assert board(frame).raw["note"] == "a|b Đ"
+    assert board(frame.encode()).raw["note"] == "a|b Đ"
+    assert history('C001|TCB|{"action":"a|b"}'.encode()).action == "a|b"
+
+
+@pytest.mark.parametrize(
+    "decode, frame",
+    [(ts.decode_board, f) for f in (
+        "", "hello", "s|1", "x|1|{}", "s|1|", "s|1|{bad", 's|1|{"symbol":"TC', "s|1|[]",
+        "s|1|5", 's|38|"a"', "s|38|[1]", b"\xff\xfe", "s|1|" + "[" * 100_000,
+    )]
+    + [(ts.decode_history, f) for f in (
+        "", "hello", "C001|TCB", "C001||{}", "C001|TCB|", "C001|TCB|{bad", "C001|TCB|[{}]",
+        "C001|TCB|null", b"\xff",
+    )],
+)
+def test_malformed_frames(decode, frame):
+    with pytest.raises(ts.MalformedFrame):
+        decode(frame, NOW)
+
+
+@pytest.mark.parametrize(
+    "decode, frame",
+    [(ts.decode_board, "s|99|{}"), (ts.decode_board, "s|C001|{}"),
+     (ts.decode_history, "C999|TCB|{}"), (ts.decode_history, "1|TCB|{}")],
+)
+def test_unknown_frames(decode, frame):
+    with pytest.raises(ts.UnknownFrame):
+        decode(frame, NOW)
+
+
+def test_websockets_is_a_dependency_new_enough_to_turn_pings_off():
+    from websockets.sync.client import connect
+
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text("utf-8"))
+    assert "websockets>=15.0,<18" in project["project"]["dependencies"]
+    assert "ping_interval" in inspect.signature(connect).parameters

@@ -573,7 +573,9 @@ def _fetch_missing(data: _Data, code: str, day: str, client: _Client, config: di
         else:
             data.missing["flow_15m"] = item.detail or item.status
 
-    recent = {row[0] for row in data.ratios if row.get("investor_group") == "all"}
+    recent = {row.get("day") if isinstance(row, dict) else row[0]
+              for row in data.ratios
+              if (row.get("investor_group") if isinstance(row, dict) else row[2]) == "all"}
     weekdays = []
     cursor = date.fromisoformat(day) - timedelta(days=1)
     while len(weekdays) < 20:

@@ -1,4 +1,4 @@
-"""TCBS's supply and demand and matched trades, read from sample answers."""
+"""TCBS's supply and demand, trades, board and put-through deals, read from sample answers."""
 
 import logging
 from datetime import date, datetime, timezone
@@ -327,3 +327,240 @@ def test_the_docstrings_state_what_is_not_published_or_covered():
     doc = " ".join(tcbs_market.trades.__doc__.split())
     for said in ("current day only", "undated", "repeat or be missed", "paced"):
         assert said in doc
+
+
+# --- the board and put-through deals ------------------------------------------------
+
+BOARD_ROW = {
+    "symbol": "FPT", "matchPrice": 98500, "matchQtty": 200, "change": -500, "changePercent": -0.51,
+    "refPrice": 99000, "ceilPrice": 105900, "floorPrice": 92100, "open": 99000, "high": 99500,
+    "low": 98000, "avg": 98700, "totalVol": 1200000, "totalVal": 118440000000,
+    "buyForeignQtty": 30000, "sellForeignQtty": 40000, "room": "84",
+    **{f"bidPrice0{i}": 98500 - 100 * i for i in (1, 2, 3)},
+    **{f"bidQtty0{i}": 1000 * i for i in (1, 2, 3)},
+    **{f"offerPrice0{i}": 98500 + 100 * i for i in (1, 2, 3)},
+    **{f"offerQtty0{i}": 2000 * i for i in (1, 2, 3)},
+}
+BOARD = {"tradingDate": "29/10/2024", "data": [BOARD_ROW]}
+ADVERT_ROW = {"symbol": "FPT", "price": 98500, "vol": 20000, "time": "20:00:03", "status": "A"}
+MATCH_ROW = {"symbol": "VNM", "price": 68000, "vol": 10000, "val": 680000000,
+             "time": "20231220-02:16:13.588", "accumulatedValue": 1360000000}
+PUT_THROUGH = {"buyAdv": [ADVERT_ROW], "sellAdv": [ADVERT_ROW], "match": [MATCH_ROW]}
+
+MARKET_FUNCTIONS = pytest.mark.parametrize(
+    "function,answer", [(tcbs_market.board, BOARD), (tcbs_market.put_through, PUT_THROUGH)],
+    ids=["board", "put_through"])
+
+
+def board_row(**changes):
+    return tcbs_market.board(get=Get({"data": [{**BOARD_ROW, **changes}]}))["rows"][0]
+
+
+@MARKET_FUNCTIONS
+def test_market_requests_go_through_tcbs_get_looked_up_at_call_time(function, answer, monkeypatch):
+    fake = Get(answer)
+    monkeypatch.setattr(tcbs, "_get", fake)
+    assert function()
+    assert len(fake.calls) == 1
+
+
+@MARKET_FUNCTIONS
+def test_market_functions_with_get_do_not_call_tcbs_get(function, answer, monkeypatch):
+    other, fake = Get({}), Get(answer)
+    monkeypatch.setattr(tcbs, "_get", other)
+    assert function(get=fake)
+    assert (len(fake.calls), other.calls) == (1, [])
+
+
+@MARKET_FUNCTIONS
+def test_a_paced_client_s_call_works_for_market_functions(function, answer):
+    client = collect.Client(rate=5, get=Get(answer), sleep=lambda s: None, clock=lambda: 0.0)
+    assert function(get=client.call)
+    assert client.requests == 1
+
+
+@MARKET_FUNCTIONS
+@pytest.mark.parametrize(
+    "error",
+    [VendorNotConfiguredError("sign in"), VendorUnavailableError("busy"), collect.Refused("gone")],
+    ids=["config", "unavailable", "refused"])
+def test_errors_from_get_reach_the_market_caller(function, answer, error):
+    with pytest.raises(type(error)) as caught:
+        function(get=Get(error))
+    assert caught.value is error
+
+
+def test_board_sends_one_request_with_only_the_index():
+    fake = Get(BOARD)
+    tcbs_market.board("VN30", get=fake)
+    assert fake.calls == [("/tartarus/v1/tickerCommons", {"index": 2})]
+
+
+@pytest.mark.parametrize("name,key,index", [
+    ("vn30", "VN30", 2), ("vn-all_share", "VNALLSHARE", 12),
+    ("hnx", "HNX", 3), (" Hose ", "HOSE", 1),
+])
+def test_basket_names_are_those_of_list_symbols(name, key, index):
+    fake = Get(BOARD)
+    assert tcbs_market.board(name, get=fake)["basket"] == key
+    assert fake.calls[0][1] == {"index": index}
+
+
+def test_an_unknown_basket_is_refused_before_any_request():
+    fake = Get({})
+    with pytest.raises(ValueError, match="HOSE, VN30, HNX, HNX30"):
+        tcbs_market.board("SP500", get=fake)
+    assert fake.calls == []
+
+
+def test_a_board_row_is_read_into_named_fields():
+    def levels(*pairs):
+        return [{"price": p, "volume": v} for p, v in pairs]
+
+    board = tcbs_market.board(get=Get(BOARD))
+    assert board == {"basket": "VN30", "trading_date": "2024-10-29", "rows": [{
+        "symbol": "FPT", "price": 98500.0, "match_volume": 200.0, "change": -500.0,
+        "change_percent": -0.51, "reference": 99000.0, "ceiling": 105900.0, "floor": 92100.0,
+        "open": 99000.0, "high": 99500.0, "low": 98000.0, "average": 98700.0,
+        "volume": 1200000.0, "value": 118440000000.0, "foreign_buy": 30000.0,
+        "foreign_sell": 40000.0, "foreign_room": 84.0,
+        "bids": levels((98400.0, 1000.0), (98300.0, 2000.0), (98200.0, 3000.0)),
+        "asks": levels((98600.0, 2000.0), (98700.0, 4000.0), (98800.0, 6000.0)),
+    }]}
+
+
+def test_board_rows_are_sorted_by_symbol():
+    data = [{**BOARD_ROW, "symbol": s} for s in ("VNM", "acb", "FPT")]
+    rows = tcbs_market.board(get=Get({"data": data}))["rows"]
+    assert [r["symbol"] for r in rows] == ["ACB", "FPT", "VNM"]
+
+
+@pytest.mark.parametrize("price,volume,level", [
+    (0, 500, {"price": None, "volume": 500.0}),
+    ("ATO", 500, {"price": None, "volume": 500.0}),
+    ("ATC", "700", {"price": None, "volume": 700.0}),
+    (0, 0, {"price": None, "volume": None}),
+    (None, None, {"price": None, "volume": None}),
+    ("", "", {"price": None, "volume": None}),
+])
+def test_a_level_without_a_price_or_missing(price, volume, level):
+    row = board_row(bidPrice02=price, bidQtty02=volume, offerPrice02=price, offerQtty02=volume)
+    for side in ("bids", "asks"):
+        assert len(row[side]) == 3
+        assert row[side][1] == level
+
+
+def test_levels_that_tcbs_leaves_out_are_still_three():
+    rows = tcbs_market.board(get=Get({"data": [{"symbol": "FPT"}]}))["rows"]
+    assert rows[0]["bids"] == rows[0]["asks"] == [{"price": None, "volume": None}] * 3
+
+
+@pytest.mark.parametrize("room,expected", [
+    ("84", 84.0), ("0", 0.0), (0, 0.0), ("", None), (None, None), ("x", None),
+])
+def test_foreign_room_is_a_number(room, expected):
+    value = board_row(room=room)["foreign_room"]
+    assert value == expected and type(value) is type(expected)
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("29/10/2024", "2024-10-29"), (None, None), ("", None),
+    ("2024-10-29", None), ("32/01/2024", None),
+])
+def test_the_trading_date_is_iso_or_none(text, expected):
+    board = tcbs_market.board(get=Get({"tradingDate": text, "data": [BOARD_ROW]}))
+    assert board["trading_date"] == expected
+
+
+def test_prices_of_zero_are_none_but_volumes_and_values_stay_zero():
+    zeros = dict.fromkeys(("matchPrice", "open", "high", "low", "avg", "matchQtty", "totalVol",
+                           "totalVal", "buyForeignQtty", "sellForeignQtty", "change"), 0)
+    row = board_row(**zeros)
+    assert [row[k] for k in ("price", "open", "high", "low", "average")] == [None] * 5
+    assert [row[k] for k in ("match_volume", "volume", "value", "foreign_buy", "foreign_sell",
+                             "change")] == [0.0] * 6
+
+
+def test_an_unreadable_board_number_is_none():
+    row = board_row(matchPrice="x", totalVol="", totalVal=float("nan"), refPrice=[1], change=None)
+    assert [row[k] for k in ("price", "volume", "value", "reference", "change")] == [None] * 5
+
+
+def test_board_rows_that_are_no_object_or_have_no_symbol_are_skipped():
+    data = [None, "x", {"matchPrice": 1}, {"symbol": ""}, BOARD_ROW]
+    rows = tcbs_market.board(get=Get({"data": data}))["rows"]
+    assert [r["symbol"] for r in rows] == ["FPT"]
+
+
+@pytest.mark.parametrize("body", [
+    {}, {"data": []}, {"data": None}, {"data": "x"}, {"data": {"a": 1}},
+    {"data": [1, None, {"matchPrice": 1}]},
+])
+def test_a_board_without_a_usable_row_is_no_data_naming_the_basket(body):
+    with pytest.raises(NoMarketDataError) as caught:
+        tcbs_market.board("vn-30", get=Get(body))
+    assert caught.value.symbol == "vn-30"
+
+
+@pytest.mark.parametrize("name,floor,number", [
+    ("HOSE", "HOSE", 1), ("hnx", "HNX", 2), ("UpCom", "UPCOM", 3),
+])
+def test_put_through_sends_the_floor_number(name, floor, number):
+    fake = Get(PUT_THROUGH)
+    assert tcbs_market.put_through(name, get=fake)["floor"] == floor
+    assert fake.calls == [("/tartarus/v1/putThroughSnaps", {"floor": number})]
+
+
+@pytest.mark.parametrize("name", ["VN30", "", "1"])
+def test_an_unknown_floor_is_refused_before_any_request(name):
+    fake = Get({})
+    with pytest.raises(ValueError, match="HOSE, HNX, UPCOM"):
+        tcbs_market.put_through(name, get=fake)
+    assert fake.calls == []
+
+
+def test_put_through_rows_are_read_into_named_fields():
+    advert = {"symbol": "FPT", "price": 98500.0, "volume": 20000.0, "time": "20:00:03",
+              "status": "A"}
+    assert tcbs_market.put_through(get=Get(PUT_THROUGH)) == {
+        "floor": "HOSE", "buy_adverts": [advert], "sell_adverts": [advert],
+        "matches": [{"symbol": "VNM", "price": 68000.0, "volume": 10000.0, "value": 680000000.0,
+                     "time": "20231220-02:16:13.588", "accumulated_value": 1360000000.0}],
+    }
+
+
+def test_put_through_keeps_tcbs_s_order():
+    data = [{**ADVERT_ROW, "symbol": s} for s in ("VNM", "ACB", "FPT")]
+    rows = tcbs_market.put_through(get=Get({"buyAdv": data}))["buy_adverts"]
+    assert [r["symbol"] for r in rows] == ["VNM", "ACB", "FPT"]
+
+
+def test_put_through_missing_fields_are_none():
+    deals = tcbs_market.put_through(get=Get({"buyAdv": [{"symbol": "FPT", "price": "x"}],
+                                             "match": [{"symbol": "FPT", "vol": ""}]}))
+    assert deals["buy_adverts"] == [
+        {"symbol": "FPT", "price": None, "volume": None, "time": None, "status": None}]
+    assert deals["matches"] == [{"symbol": "FPT", "price": None, "volume": None, "value": None,
+                                 "time": None, "accumulated_value": None}]
+
+
+def test_put_through_skips_rows_that_are_no_object_or_have_no_symbol():
+    data = [None, "x", {"price": 1}, ADVERT_ROW]
+    deals = tcbs_market.put_through(get=Get({"sellAdv": data}))
+    assert [r["symbol"] for r in deals["sell_adverts"]] == ["FPT"]
+
+
+@pytest.mark.parametrize("body", [
+    {"buyAdv": [], "sellAdv": [], "match": []}, {"match": []},
+    {"buyAdv": [None], "sellAdv": None},
+])
+def test_no_deals_yet_is_three_empty_lists(body):
+    assert tcbs_market.put_through(get=Get(body)) == {
+        "floor": "HOSE", "buy_adverts": [], "sell_adverts": [], "matches": []}
+
+
+@pytest.mark.parametrize("body", [{}, {"data": []}, {"buyAdv": None, "sellAdv": "x", "match": {}}])
+def test_put_through_without_any_list_is_no_data_naming_the_floor(body):
+    with pytest.raises(NoMarketDataError) as caught:
+        tcbs_market.put_through("hnx", get=Get(body))
+    assert caught.value.symbol == "hnx"

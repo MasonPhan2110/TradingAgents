@@ -544,6 +544,9 @@ class _Stream:
     a sign-in is accepted, before anything is subscribed and before any record of
     that connection; ``on_connection(False, at)`` once when a signed-in
     connection ends, on the thread that ended it. What it raises is only logged.
+
+    ``sent_token`` is the token the latest connection took to sign in, so that a
+    caller can tell which one a refusal is about; a secret, never to be logged.
     """
 
     _NAME: str
@@ -591,6 +594,7 @@ class _Stream:
         self.unknown_frames = 0
         self.malformed_frames = 0
         self.reconnects = 0
+        self.sent_token: str | None = None
         self._has_signed_in = False
         self._retries = 0  # reconnects tried since the last data frame
 
@@ -669,7 +673,7 @@ class _Stream:
     def _open(self) -> None:
         """Connect and sign in."""
         self._drop()
-        jwt = tcbs.token()
+        jwt = self.sent_token = tcbs.token()
         if not jwt:
             raise VendorNotConfiguredError(tcbs.LOGIN_HINT)
         socket = _lossy(self._connect, self._url)

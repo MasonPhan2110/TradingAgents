@@ -677,7 +677,6 @@ class MarketStream:
         self._warned: set[str] = set()
         self._known_basket: list[str] = []  # the last one read by this process
         # The sign-in. Tokens are kept in memory only.
-        self._current: str | None = None  # the one the streams were last seen with
         self._refused_tokens: set[str] = set()  # not sent again in this session
         self._waiting = False  # for a sign-in
         self._resume_at: datetime | None = None  # after an unexpected error
@@ -791,7 +790,7 @@ class MarketStream:
             for record in link.client.records():
                 self._events.put((link, "record", record))
         except VendorNotConfiguredError:
-            self._events.put((link, "refused", None))
+            self._events.put((link, "refused", link.client.sent_token))
         except VendorUnavailableError:
             self._events.put((link, "gave_up", None))
         except Exception as exc:  # noqa: BLE001 — the loop starts the stream again
@@ -816,7 +815,7 @@ class MarketStream:
                 self._close_links([link.kind])
                 self._restart_at[link.kind] = now + timedelta(seconds=_RESTART_AFTER)
             else:
-                self._refused()
+                self._refused(value)
 
     def _signed_in(self, link: _Link, at: datetime) -> None:
         link.signed_in = True
@@ -833,10 +832,21 @@ class MarketStream:
             self._lost.add(kind)
             self._say(f"Mất kết nối {_KINDS[kind]} lúc {at.astimezone(rank.HANOI):%H:%M:%S}, đang nối lại.")
 
-    def _refused(self) -> None:
-        """A refused token is not sent again in this session."""
-        self._refused_tokens.add(self._current)
-        self._await_sign_in(self._now(), f"TCBS không nhận phiên đăng nhập: {_LOGIN}")
+    def _refused(self, refused: str | None) -> None:
+        """A refused token is not sent again in this session. After a sign-in made since the
+        connection took it, both streams are just opened again with the new one."""
+        if refused:
+            self._refused_tokens.add(refused)
+        now = self._now()
+        token = self._token()
+        if not token or token in self._refused_tokens:
+            self._await_sign_in(now, f"TCBS không nhận phiên đăng nhập: {_LOGIN}")
+            return
+        self._collect_latest()  # what arrived since the last write
+        for kind in list(self._links):
+            self._loss(kind, now)
+        self._close_links(list(self._links))
+        self._restart_at.clear()
 
     def _await_sign_in(self, now: datetime, why: str) -> None:
         """Close both streams and send nothing until ``token()`` gives one not refused."""
@@ -853,7 +863,6 @@ class MarketStream:
         """Whether there is a token to use; asked before any request."""
         token = self._token()
         if token and token not in self._refused_tokens:
-            self._current = token
             if self._waiting:
                 self._waiting = False
                 self._due = dict.fromkeys(self._due, now)
@@ -870,7 +879,8 @@ class MarketStream:
         except Exception:  # noqa: BLE001 — masking must not fail
             token = None
         text = str(exc)
-        for secret in (token, self._current, *tuple(self._refused_tokens)):
+        sent = (link.client.sent_token for link in tuple(self._links.values()))
+        for secret in (token, *sent, *tuple(self._refused_tokens)):
             if secret:
                 text = text.replace(secret, "***")
         return f"{type(exc).__name__}: {redact_ids(_JWT.sub('***', text))}"

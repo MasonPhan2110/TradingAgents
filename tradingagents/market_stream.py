@@ -22,7 +22,9 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import queue
+import re
 import sqlite3
 import threading
 import time
@@ -608,6 +610,10 @@ _HOLIDAY_FROM = (9, 20)
 _HOLIDAY_ALIVE = 300  # seconds both streams have been alive
 _ASLEEP_WAIT = 30  # seconds, the longest wait with nothing to do
 _CLOSE_WAIT = 2.0  # seconds given to connections and readers to end
+_READ_WAIT = 0.2  # seconds the pass that starts a listing read waits, so a quick answer is used at once
+_RETRY = {"basket": 60, "account": 600}  # seconds until a listing that could not be read is read again
+_JWT = re.compile(r"eyJ[\w-]*(?:\.[\w-]*){1,2}")
+_LOGIN = "chạy `tradingagents login tcbs`."
 
 
 def _close_time(day: str) -> datetime:
@@ -615,9 +621,9 @@ def _close_time(day: str) -> datetime:
     return datetime.fromisoformat(f"{day}T15:00").replace(tzinfo=rank.HANOI) + timedelta(seconds=_MINUTE_DELAY)
 
 
-def _within(threads: list[threading.Thread]) -> None:
-    """Join them all, within ``_CLOSE_WAIT`` seconds together."""
-    deadline = time.monotonic() + _CLOSE_WAIT
+def _within(threads: list[threading.Thread], seconds: float = _CLOSE_WAIT) -> None:
+    """Join them all, within ``seconds`` together."""
+    deadline = time.monotonic() + seconds
     for thread in threads:
         thread.join(max(0.0, deadline - time.monotonic()))
 
@@ -642,7 +648,9 @@ class MarketStream:
 
     ``board`` and ``history`` make a client from the keywords of ``tcbs_stream``'s two classes;
     ``list_symbols(basket)`` names the listings, ``say(text)`` takes one Vietnamese line per event
-    and ``wait(seconds)`` is what ``run`` sleeps with."""
+    and ``wait(seconds)`` is what ``run`` sleeps with. ``read_book()``, when given, returns the
+    account whose stocks are followed too and raises when it cannot be read. ``token()`` is the
+    sign-in in use; it sends nothing."""
 
     def __init__(self, config: dict, basket: str = "VN30", read_book: Callable | None = None, *,
                  now: Callable[[], datetime] | None = None, wait: Callable[[float], object] | None = None,
@@ -662,6 +670,17 @@ class MarketStream:
         self._links: dict[str, _Link] = {}
         self._state: SessionState | None = None  # of the session being followed
         self._symbols: list[str] = []
+        # Listings are read on helper threads, which answer through their own queue.
+        self._listed: queue.SimpleQueue = queue.SimpleQueue()
+        self._reading: set[str] = set()  # "basket", "account": no second read of one under way
+        self._due: dict[str, datetime] = {}  # when each is to be read
+        self._warned: set[str] = set()
+        self._known_basket: list[str] = []  # the last one read by this process
+        # The sign-in. Tokens are kept in memory only.
+        self._current: str | None = None  # the one the streams were last seen with
+        self._refused_tokens: set[str] = set()  # not sent again in this session
+        self._waiting = False  # for a sign-in
+        self._resume_at: datetime | None = None  # after an unexpected error
         self._previous: datetime | None = None  # when the last pass ended
         self._done_day: str | None = None  # a day not to be followed any further
         self._holiday: str | None = None
@@ -691,10 +710,36 @@ class MarketStream:
             link.closed.set()
 
     def step(self) -> None:
-        """One pass: take in what arrived, follow the clock, finish minutes, store."""
+        """One pass: take in what arrived, follow the clock, finish minutes, store. An unexpected
+        error is logged, the streams are closed and the passes go on a minute later."""
         if self._closed:
             return
         now = self._now()
+        if self._resume_at is not None:
+            if now < self._resume_at:
+                return
+            self._resume_at = None
+        try:
+            self._pass(now)
+        except Exception as exc:  # noqa: BLE001 — nothing may end the loop
+            self._recover(exc)
+
+    def _recover(self, exc: Exception) -> None:
+        # No traceback: its text may hold what the message is masked for.
+        logger.error("The stream's loop failed, going on in a minute: %s", self._safe(exc))
+        now = self._now()
+        self._resume_at = now + timedelta(seconds=_RESTART_AFTER)
+        self._drop_streams(now)
+
+    def _drop_streams(self, now: datetime) -> None:
+        """Close both streams; what they sent no longer counts as current."""
+        self._alive_since = None
+        for kind in self._links:
+            self._state.lost(kind, now)
+            self._lost.add(kind)
+        self._close_links(list(self._links))
+
+    def _pass(self, now: datetime) -> None:
         # Read before draining: a loss queued meanwhile then outranks the sign of life.
         heard = self._heard()
         self._drain()
@@ -718,13 +763,16 @@ class MarketStream:
             return
         self._closed = True
         now = self._now()
-        heard = self._heard()
-        self._drain()
-        self._alive(heard, now)
-        if self._state is not None:
-            self._end_minutes(now, 0)
-            self._collect_minutes()
-        self._collect_latest()
+        try:
+            heard = self._heard()
+            self._drain()
+            self._alive(heard, now)
+            if self._state is not None:
+                self._end_minutes(now, 0)
+                self._collect_minutes()
+            self._collect_latest()
+        except Exception as exc:  # noqa: BLE001 — what is pending is still stored
+            logger.error("Finishing the stream failed: %s", self._safe(exc))
         self._close_links(list(self._links))
         self._write(now)
         self._store.close()
@@ -747,8 +795,7 @@ class MarketStream:
         except VendorUnavailableError:
             self._events.put((link, "gave_up", None))
         except Exception as exc:  # noqa: BLE001 — the loop starts the stream again
-            logger.error("The %s stream's reader failed: %s: %s", link.kind, type(exc).__name__,
-                         redact_ids(str(exc)))
+            logger.error("The %s stream's reader failed: %s", link.kind, self._safe(exc))
             self._events.put((link, "gave_up", None))
 
     def _drain(self) -> None:
@@ -787,13 +834,112 @@ class MarketStream:
             self._say(f"Mất kết nối {_KINDS[kind]} lúc {at.astimezone(rank.HANOI):%H:%M:%S}, đang nối lại.")
 
     def _refused(self) -> None:
-        """A refused token is not sent again: no stream for the rest of the day."""
-        now = self._now()
-        self._say("TCBS không nhận phiên đăng nhập: chạy `tradingagents login tcbs`.")
+        """A refused token is not sent again in this session."""
+        self._refused_tokens.add(self._current)
+        self._await_sign_in(self._now(), f"TCBS không nhận phiên đăng nhập: {_LOGIN}")
+
+    def _await_sign_in(self, now: datetime, why: str) -> None:
+        """Close both streams and send nothing until ``token()`` gives one not refused."""
+        self._waiting = True
         self._collect_latest()  # what arrived since the last write
-        for kind in list(self._links):
-            self._state.lost(kind, now)
-        self._end_session(now)
+        self._drop_streams(now)
+        self._restart_at.clear()
+        if os.environ.get("TCBS_TOKEN"):  # it wins over a new sign-in
+            why += " Biến môi trường TCBS_TOKEN đang được ưu tiên: bỏ hoặc thay nó rồi khởi động lại."
+        self._say(why)
+        self._write(now)
+
+    def _signed_in_to_tcbs(self, now: datetime) -> bool:
+        """Whether there is a token to use; asked before any request."""
+        token = self._token()
+        if token and token not in self._refused_tokens:
+            self._current = token
+            if self._waiting:
+                self._waiting = False
+                self._due = dict.fromkeys(self._due, now)
+            return True
+        if not self._waiting:
+            why = "TCBS không nhận phiên đăng nhập" if token else "Chưa đăng nhập TCBS"
+            self._await_sign_in(now, f"{why}: {_LOGIN}")
+        return False
+
+    def _safe(self, exc: Exception) -> str:
+        """The only form in which an exception is told or logged: without identifiers or tokens."""
+        try:
+            token = self._token()
+        except Exception:  # noqa: BLE001 — masking must not fail
+            token = None
+        text = str(exc)
+        for secret in (token, self._current, *tuple(self._refused_tokens)):
+            if secret:
+                text = text.replace(secret, "***")
+        return f"{type(exc).__name__}: {redact_ids(_JWT.sub('***', text))}"
+
+    # The listings.
+
+    def _read_listings(self, now: datetime) -> None:
+        """Start the reads that are due, each on a thread of its own."""
+        threads = []
+        for kind in [kind for kind, at in self._due.items() if at <= now and kind not in self._reading]:
+            del self._due[kind]
+            self._reading.add(kind)
+            threads.append(threading.Thread(target=self._fetch, args=(kind,), name=f"market-stream-{kind}",
+                                            daemon=True))
+            threads[-1].start()
+        _within(threads, _READ_WAIT)
+
+    def _fetch(self, kind: str) -> None:
+        """A helper thread's whole work."""
+        try:
+            if kind == "basket":
+                codes = [row["symbol"].upper() for row in self._list_symbols(self.basket)]
+            else:
+                codes = rank.held_codes(self._read_book())
+        except Exception as exc:  # noqa: BLE001 — tried again later
+            self._listed.put((kind, None, self._safe(exc)))
+        else:
+            self._listed.put((kind, codes, None))
+
+    def _take_listings(self, now: datetime) -> None:
+        answers = [self._listed.get() for _ in range(self._listed.qsize())]
+        for kind, codes, error in sorted(answers, key=lambda answer: answer[0] != "basket"):
+            self._reading.discard(kind)
+            if kind == "basket" and codes is not None:
+                self._known_basket = codes
+            if self._state is None:
+                continue
+            if codes is None:
+                self._due[kind] = now + timedelta(seconds=_RETRY[kind])
+                self._warn_unread(kind, error)
+                codes = self._known_basket if kind == "basket" else []
+            else:
+                self._due.pop(kind, None)
+                self._warned.discard(kind)
+            self._follow(kind, codes, now)
+
+    def _warn_unread(self, kind: str, error: str) -> None:
+        if kind in self._warned:
+            return
+        self._warned.add(kind)
+        if kind == "basket":
+            logger.warning("Basket %s unreadable: %s", self.basket, error)
+            self._say(f"Không đọc được rổ {self.basket}, mỗi phút thử lại một lần.")
+        else:
+            logger.warning("Account unreadable: %s", error)
+            self._say("Không đọc được tài khoản nên chưa theo dõi mã đang giữ, 10 phút nữa thử lại.")
+
+    def _follow(self, kind: str, codes: list[str], now: datetime) -> None:
+        """Add the listings not followed yet, on the open streams too."""
+        new = [code for code in dict.fromkeys(codes) if code not in self._symbols]
+        if not new:
+            return
+        self._symbols += new
+        self._state.follow(new, now)
+        for link in self._links.values():
+            self._add_listings(link, new)
+        what = f"mã rổ {self.basket}" if kind == "basket" else "mã đang giữ"
+        more = "" if kind == "basket" else "thêm "
+        self._say(f"Theo dõi {more}{len(new)} {what}: {', '.join(new)}.")
 
     def _heard(self) -> dict[_Link, datetime]:
         """When each signed-in client last had a frame."""
@@ -820,12 +966,16 @@ class MarketStream:
         in_hours = now.weekday() < 5 and rank.session_open(day, now)
         if self._state is None and in_hours and day != self._done_day:
             self._start_session(day, now)
+        if self._state is not None and in_hours and self._signed_in_to_tcbs(now):
+            self._read_listings(now)
+        self._take_listings(now)
         if self._state is not None and self._is_holiday(now):
             self._holiday = day
             self._say("Hôm nay không có giao dịch (ngày nghỉ).")
             self._end_session(now)
         if self._state is not None:
-            if in_hours:
+            # With any listing, or none to be had for now: the indices are still followed.
+            if in_hours and not self._waiting and (self._symbols or not self._reading):
                 for kind in _KINDS:
                     if kind not in self._links and now >= self._restart_at.get(kind, now):
                         self._open(kind)
@@ -855,14 +1005,11 @@ class MarketStream:
         self._lost.clear()
         self._restart_at.clear()
         self._alive_since = None
-        try:
-            self._symbols = [row["symbol"].upper() for row in self._list_symbols(self.basket)]
-        except Exception as exc:  # noqa: BLE001 — the indices are still followed
-            logger.warning("Basket %s unreadable: %s", self.basket, redact_ids(str(exc)))
-            self._symbols = []
-        self._state.follow(self._symbols, now)
-        if self._symbols:
-            self._say(f"Theo dõi {len(self._symbols)} mã rổ {self.basket}: {', '.join(self._symbols)}.")
+        self._symbols = []
+        self._due = dict.fromkeys(("basket", "account") if self._read_book else ("basket",), now)
+        self._warned.clear()
+        self._refused_tokens.clear()  # a new session may try once
+        self._waiting = False
 
     def _end_session(self, now: datetime) -> None:
         """Store what the session still holds, close the streams and follow this day no more."""
@@ -890,6 +1037,19 @@ class MarketStream:
         link.thread = threading.Thread(target=self._read, args=(link,), name=f"market-stream-{kind}", daemon=True)
         link.thread.start()
 
+    @staticmethod
+    def _add_listings(link: _Link, symbols: list[str]) -> None:
+        """Ask an open stream for listings found after it was opened."""
+        link.client.subscribe(symbols, _BOARD_CHANNELS if link.kind == "board" else _HISTORY_CHANNELS)
+        if link.kind == "board":
+            link.client.request_snapshot(symbols, every_sign_in=True)
+
+    def _close_client(self, client) -> None:
+        try:
+            client.close()
+        except Exception as exc:  # noqa: BLE001 — it is being thrown away
+            logger.warning("Closing a stream failed: %s", self._safe(exc))
+
     def _close_links(self, kinds: list[str]) -> None:
         """Retire the streams. Closing a socket can wait for the server, so it is not waited for
         beyond a short limit."""
@@ -897,7 +1057,8 @@ class MarketStream:
         closers = []
         for link in links:
             link.closed.set()
-            closers.append(threading.Thread(target=link.client.close, name="market-stream-close", daemon=True))
+            closers.append(threading.Thread(target=self._close_client, args=(link.client,),
+                                            name="market-stream-close", daemon=True))
             closers[-1].start()
         _within(closers + [link.thread for link in links])
 
@@ -932,9 +1093,11 @@ class MarketStream:
             self._store.write(*(rows.values() for rows in pending))
         except sqlite3.Error as exc:
             if not self._write_failed:
-                logger.warning("Storing the stream failed, will retry: %s", redact_ids(str(exc)))
+                logger.warning("Storing the stream failed, will retry: %s", self._safe(exc))
             self._write_failed = True
             return
+        if self._write_failed:
+            self._say("Đã ghi lại được vào market.db.")
         self._write_failed = False
         for rows in pending:
             rows.clear()

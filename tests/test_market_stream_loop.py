@@ -576,6 +576,21 @@ def test_events_of_a_closed_stream_are_ignored(world):
     assert w.said == said
 
 
+def test_records_are_never_told_one_by_one(world):
+    w = world()
+    w.step()
+    w.dated()
+    w.step()
+    said = list(w.said)
+
+    for total in range(100, 2100, 100):
+        w.tick(total)
+    w.until("13:31:30")
+
+    assert w.minutes()["13:30"]["volume_total"] == 2000
+    assert w.said == said
+
+
 def test_a_sleeping_computer_loses_both_streams_and_opens_them_again(world):
     w = world()
     w.step()

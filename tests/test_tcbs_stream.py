@@ -1,14 +1,15 @@
 """The TCBS websocket client, on fake connections.
 
-No sample data frame here was captured live: the live check's token was refused
-(docs/office/t414/live-check.md). Where each sample comes from, as TCBS's
-documentation (sections 5.2 and 5.10) read on 2026-12-29:
+Where each sample frame comes from, TCBS's documentation being sections 5.2 and
+5.10 as read on 2026-12-29:
 
+* id 38: the shape of the real snapshot the live probe received on 2026-12-29
+  (docs/office/t417/requirements.md, "Seen live"). TCB's first level and day
+  totals are that frame's; its second and third levels and all of VCB, which the
+  record of the frame leaves out, are made up.
 * ids 3, 4, 5, 17, 22: the documentation's example frame, copied.
 * ids 1, 2, 6, 8, 16 and C001, C002S60, C002S900: the documentation's example
   frame, rebuilt from its field names and values (the lines are too long to copy).
-* id 38: NOT from any source. The documentation gives no example and no field
-  table, so that frame is a placeholder made up for these tests.
 """
 
 import base64
@@ -193,7 +194,19 @@ PT_AD = (
 )
 PT_MATCH = 's|17|{"symbol":"VND","price":23500.0,"vol":200000.0,"val":4.7E9,"time":"10:56:50","color":4,"accumulatedValue":4.7E9}'
 HISTORY_MATCH = 's|22|{"symbol":"TCB","time":"14:29:30","matchPrice":"24550","matchQtty":"5000","change":200.0}'
-SNAPSHOT = 's|38|[{"symbol":"TCB","made":"up"},{"symbol":"VCB","made":"up"}]'  # placeholder
+SNAPSHOT = (
+    's|38|{"data": [{"symbol": "TCB", "ceilPrice": "18800", "floorPrice": "16400", "refPrice": "17600", '
+    '"bidPrice01": "17800", "bidPrice02": "17750", "bidPrice03": "17700", '
+    '"bidQtty01": "221600", "bidQtty02": "180500", "bidQtty03": "302100", '
+    '"offerPrice01": "17850", "offerPrice02": "17900", "offerPrice03": "17950", '
+    '"offerQtty01": "257300", "offerQtty02": "410200", "offerQtty03": "198700", '
+    '"matchPrice": "17800", "matchQtty": "200", "change": 200.0, "changePercent": 1.136, '
+    '"avg": 17600.0, "high": "17850", "low": "17200", "totalValue": "327544735000", '
+    '"totalVolume": "18615600", "buyForeignQtty": "8745100", "sellForeignQtty": "3621275", '
+    '"room": "174112875", "open": "17200"}, '
+    '{"symbol": "VCB", "ceilPrice": "64200", "floorPrice": "55800", "refPrice": "60000"}], '
+    '"tradingDate": "29/12/2026"}'
+)
 C001 = (
     'C001|TCB|{"symbol":"TCB","closePrice":38600.0,"closeVol":1000.0,"change":1100.0,'
     '"reference":37500.0,"totalTrading":2.42776E7,"totalTradingValue":9.3340061E11,'
@@ -286,7 +299,7 @@ def test_put_through_match():
 
 
 def test_snapshot_list_gives_one_record_per_element():
-    first, second = ts.decode_board(SNAPSHOT, NOW)
+    first, second = ts.decode_board('s|38|[{"symbol":"TCB","made":"up"},{"symbol":"VCB"}]', NOW)
     check(first, ts.Snapshot, "board", "38", "TCB", raw={"symbol": "TCB", "made": "up"})
     check(second, ts.Snapshot, "board", "38", "VCB")
 

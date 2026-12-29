@@ -1,8 +1,8 @@
 # t414 — Báo cáo: client websocket TCBS (bảng giá, khớp lệnh, lịch sử giá, cung cầu)
 
-**Tóm tắt:** client đã viết xong và test bằng kết nối giả. Phần chạy thật **chưa xác minh được câu nào** vì token TCBS đã
-hết hạn, nên chưa có khung dữ liệu thật nào đi qua client. Đừng dựa vào giả định nào về server khi thiết kế
-`stream-recorder` trước khi chạy lại phần này.
+**Tóm tắt:** client đã viết xong và test bằng kết nối giả. Lúc làm t414 chưa xác minh được câu nào vì token TCBS đã hết
+hạn; phần lớn đã được xác minh bằng lần chạy thật 13:31 đến 13:35 ngày 2026-12-29 trong task t417 (mục Live check). Còn
+chưa rõ nghĩa của `C002S900`, việc `tmh` có ghi mã hay không, và những gì chưa gặp: phiên ATO/ATC, nghỉ trưa, ngày lễ.
 
 ## Đã làm gì
 
@@ -37,8 +37,8 @@ nào dùng nó.
 - Kết quả gần nhất: **3225 passed, 2 skipped, 1 deselected** (34 cảnh báo, 6 phút 47 giây). Hai test bị bỏ qua là do
   thiếu `langchain_aws` và `flock`, không thuộc task này.
 - Sau khi viết báo cáo này, chạy lại `tests/test_tcbs_stream.py` và `tests/test_layering.py`: **376 passed**.
-- Nguồn khung mẫu: không khung nào bắt từ server thật. Chúng lấy hoặc dựng lại từ tài liệu TCBS. Khung `s|38` (ảnh chụp)
-  là **khung bịa để test**, vì tài liệu không có ví dụ hay trường nào.
+- Nguồn khung mẫu (cập nhật ở t417): khung `s|38` (ảnh chụp) theo dạng khung thật đã thấy, một phần giá trị được điền
+  thêm; các khung còn lại lấy hoặc dựng lại từ tài liệu TCBS.
 
 ## Sai khác so với thiết kế
 
@@ -56,19 +56,19 @@ nào dùng nó.
 
 ## Rủi ro còn mở
 
-- **Sáu câu hỏi về server chưa có câu trả lời** (mục Live check). Để chạy lại: `tradingagents login tcbs`, rồi trong phiên
-  chạy ba kịch bản `both`, `replay`, `many` của `probe.py` theo lệnh trong [live-check.md](live-check.md). Ba kịch bản này
-  chưa từng chạy quá bước xác thực, nên có thể phải sửa script. Nên tắt chương trình khác đang dùng cùng token, vì tài
-  liệu khuyên mỗi token một kết nối.
-- **Giải mã chưa gặp dữ liệu thật.** Tên trường sai so với server sẽ cho ra `None` mà không báo lỗi. Sau lần chạy thật
-  đầu tiên, hãy so bản ghi với `raw` và xem hai bộ đếm khung hỏng, khung lạ.
-- **`C002S900` chưa rõ nghĩa** (`meaning_clear=False`). Đơn vị giá của cả hai luồng cũng chưa rõ.
+- **Mới thấy vài phút giữa phiên chiều** (mục Live check). Phiên ATO/ATC, nghỉ trưa, trước 09:00, ngày lễ và token hết
+  hạn khi đang nối chưa được kiểm. Nên tắt chương trình khác đang dùng cùng token, vì tài liệu khuyên mỗi token một
+  kết nối.
+- **Tên trường sai so với server** sẽ cho ra `None` mà không báo lỗi; khi thấy thiếu dữ liệu, hãy so bản ghi với `raw`
+  và xem hai bộ đếm khung hỏng, khung lạ. Khung `tmh` nhị phân hiện bị tính là khung hỏng.
+- **`C002S900` chưa rõ nghĩa** (`meaning_clear=False`).
 - **Người gọi phải đọc liên tục.** Ngừng đọc quá thời hạn của server thì bị ngắt. `close()` gọi từ luồng khác trong lúc
   client đang chờ kết nối lại chỉ có hiệu lực sau khi chờ xong (tối đa 30 giây).
 - **Ngoài phiên,** nếu server cứ ngắt kết nối im lặng mà chưa gửi khung dữ liệu nào, client bỏ cuộc sau 10 lần kết nối
   lại (tổng thời gian chờ khoảng 3 phút). `stream-recorder` cần tính đến việc này.
-- **Dữ liệu có thể lặp hoặc mất quanh lúc kết nối lại:** client không lọc trùng, và không xin lại ảnh chụp đã gửi.
-- **Mỗi đăng ký đi trong một tin,** client không tự chia lô theo số mã, vì chưa biết giới hạn.
+- **Dữ liệu mất quanh lúc kết nối lại:** server không gửi lại phần đã qua, client không lọc trùng, và chỉ xin lại ảnh
+  chụp khi người gọi dùng `every_sign_in=True`.
+- **Mỗi đăng ký đi trong một tin,** client không tự chia lô theo số mã; 711 mã vẫn được nhận.
 - **Test chỉ-đọc của `probe.py` chỉ phủ `both`, `replay`, `many`,** không phủ kịch bản `refused`.
 - **Chưa kiểm trong lần lập báo cáo này:**
   - `ruff check .`: môi trường lúc lập báo cáo không chạy được `ruff` (không có trong `.venv` và `PATH`). Có commit sửa
@@ -85,25 +85,34 @@ Nhánh tích hợp `office/t414/main`. **Chưa merge gì vào nhánh gốc `vn-m
 
 Mục này giữ nguyên tiếng Anh vì test đọc nó và đối chiếu với docstring của module.
 
-Tried twice inside the morning session: on 2026-12-29, 10:05 Hanoi time with `probe.py`, and at 10:30 with the client
-(`BoardStream`, then `HistoryStream`, asking for FPT and VCB), followed by `probe.py both` at 10:31.
-The stored TCBS token had expired about five days earlier and both streams refused it (error `211110`), so **none of
-the six questions is verified**. Details, control frames and the commands to run again are in
+Run on 2026-12-29, 13:31 Hanoi time to 13:35, with `probe.py both`, `replay` and `many` during task t417; the source is
+the "Seen live" table of [docs/office/t417/requirements.md](../t417/requirements.md). Two earlier tries that morning
+(10:05 and 10:30) received no data because the stored token had expired (error `211110`); they are in
 [live-check.md](live-check.md).
 
-No symbol was received on either stream. The client read no record, counted 0 unknown and 0 malformed frames, and
-raised `VendorNotConfiguredError` on each stream without retrying.
+1. **Both streams open at once with one token:** yes. They stayed open together for nearly 3 minutes and were not cut.
+2. **`C002S900`, foreign trading or 15-minute supply and demand:** not verified — no message came during the session.
+   Its meaning stays unclear.
+3. **Symbols per subscription:** 10, 30, 100 and 711 were accepted on both streams (`bp+bi+tm`, `C001`).
+4. **Price unit on each stream:** VND on both, equal to REST; volumes in shares.
+5. **Earlier part of the session, on subscribing and after a reconnect:** not sent again.
+6. **`C001` per match or per minute; `tmh` naming its symbol:** `C001` is one record per match. Whether `tmh` names its
+   symbol: not verified — the session's `tmh` frames were binary.
 
-1. **Both streams open at once with one token:** not verified — token refused at 10:05 and 10:30, so the two were
-   never signed in together. Symbols: none.
-2. **`C002S900`, foreign trading or 15-minute supply and demand (against `fe` and `C002S60`):** not verified — token
-   refused at 10:05 and 10:30; no `C002S900` or `fe` frame. Symbols asked for: FPT, VCB. Its meaning stays unclear.
-3. **Symbols per subscription:** not verified — token refused at 10:05 and 10:30. Largest number tried: 0.
-4. **Price unit on each stream (against `tcbs.fetch_quote`, VND):** not verified — token refused at 10:05 and 10:30;
-   REST answered HTTP 401 for FPT at 10:05.
-5. **Earlier part of the session from `tmh` and `C001`, on subscribing and after a reconnect:** not verified — token
-   refused at 10:05 and 10:30; no `tmh` or `C001` frame. Symbols asked for: FPT, VCB.
-6. **`tmh` naming its symbol; `C001` per match or per minute:** not verified — token refused at 10:05 and 10:30; no
-   `tmh` or `C001` frame. Symbols asked for: FPT, VCB.
+Also seen in the frames:
 
-Before the live check is tried again, someone needs to run `tradingagents login tcbs`.
+- `C001`: `timeSec` is the match's epoch second and the running totals (`totalTrading`, `buyUpAcc`, `sellDownAcc`)
+  include that match. Records of one second arrive out of order and often share one `totalTrading`, which can also lag
+  by a match.
+- `C002S60` arrives 0.1 to 0.3 s after each minute; `timeSec` is the start of the minute it describes; a side with no
+  volume can lack its field (`totalBUVol`).
+- The band (`ceilPrice`, `floorPrice`, `refPrice`) came only in the snapshot `s|38`; no `s|4` came.
+- The snapshot is `{"data": [{"symbol": ..}, ..], "tradingDate": "29/12/2026"}`, one frame for the listings asked (2
+  were asked), numbers as text; it also holds the last match, book, day totals, foreign trading and room.
+- Index id 1 is VNINDEX, id 2 is VN30; about every 5 s; VN30 has no ceiling or floor counts; volume and value are
+  running totals.
+- The board sends `d|34|1` about every 5 s, the history stream `d|pi` about every 10 s.
+- `tmh` frames (`s|22`) are binary in base64; the client counts them as malformed.
+
+Not seen: the opening and closing auctions, the lunch break, the time before 09:00, a holiday, a token expiring while
+connected, a snapshot of over 2 listings, held listings outside HOSE.

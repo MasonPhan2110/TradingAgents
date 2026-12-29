@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import logging
+import threading
+import time as _time
 from collections import defaultdict
 from contextlib import closing
 from dataclasses import dataclass, field
@@ -13,12 +16,54 @@ from statistics import mean
 
 from tradingagents.dataflows.config import get_config
 from tradingagents.dataflows.date_window import as_of as limit_date
-from tradingagents.dataflows.errors import NoMarketDataError, VendorUnavailableError
+from tradingagents.dataflows.errors import (NoMarketDataError, VendorError, VendorNotConfiguredError,
+                                            VendorUnavailableError)
 
 _GROUPS = ("sheep", "wolf", "shark")
 _RANGES = (5, 20)
 _HISTORY = max(_RANGES) + 1  # Leave room for the session day while it is open.
 _UNIMPLEMENTED = ("large_trades", "price_levels", "average_price", "order_book", "put_through")
+logger = logging.getLogger(__name__)
+_PACE_LOCK = threading.Lock()
+_PACE_LAST = None
+
+
+class _Client:
+    """Process-paced TCBS GET client with one short retry."""
+
+    def __init__(self, get=None, *, sleep=None, clock=None):
+        from tradingagents.dataflows.vendors import tcbs
+
+        self.get = get or tcbs._get
+        self.sleep = sleep or _time.sleep
+        self.clock = clock or _time.monotonic
+        self.requests = 0
+
+    def call(self, path, params):
+        global _PACE_LAST
+        from tradingagents import collect
+
+        for attempt in range(2):
+            with _PACE_LOCK:
+                now = self.clock()
+                delay = max(0.0, 0.125 - (now - _PACE_LAST)) if _PACE_LAST is not None else 0.0
+                if delay:
+                    self.sleep(delay)
+                _PACE_LAST = self.clock()
+                self.requests += 1
+                try:
+                    return self.get(path, params)
+                except VendorNotConfiguredError:
+                    raise
+                except collect.Refused as exc:
+                    error = VendorUnavailableError(f"TCBS request failed: {type(exc).__name__}")
+                except VendorError as exc:
+                    error = exc
+            if attempt:
+                raise error
+            logger.warning("TCBS order-flow request failed (%s); retrying once", type(error).__name__)
+            self.sleep(1.0)
+        raise VendorUnavailableError("TCBS request failed")
 
 
 @dataclass
@@ -336,6 +381,62 @@ def _put_through(data: _Data, day: str) -> dict:
                 largest=sorted((dict(row) for row in deals), key=lambda row: -(row.get("value") or 0))[:5])
 
 
+def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: datetime, today: str):
+    """Resolve today's proven session and attach current-session quote data when needed."""
+    from tradingagents import collect, rank
+    from tradingagents.dataflows.vendors import tcbs_market
+
+    stored_today = today in data.sessions
+    pre_open_or_weekend = now.hour < 9 or now.weekday() >= 5
+    live_session = stored_today and now.weekday() < 5 and rank.session_open(today, now)
+    if stored_today and not live_session or pre_open_or_weekend and data.sessions:
+        return
+
+    bars = [] if stored_today else collect.bars_page(client, code, int(now.timestamp()))
+    bar_days = sorted({row[2] for row in bars if len(row) > 7 and row[2] <= today}, reverse=True)
+    session = today if stored_today else bar_days[0] if bar_days else None
+    if session is None and not pre_open_or_weekend:
+        quote = tcbs_market.board(tickers=[code], get=client.call)
+        if quote.get("rows") and quote.get("trading_date") == today:
+            session = today
+            data.summaries.extend(dict(row, day=today, source="board") for row in quote["rows"])
+    if session is None:
+        return
+    if session not in data.sessions:
+        data.sessions.insert(0, session)
+    if session == today and now.weekday() < 5 and rank.session_open(today, now):
+        try:
+            from tradingagents import market_stream
+
+            latest = market_stream.latest(collect.db_path(config), [code], now=now, max_age=60).get(code)
+        except (sqlite3.Error, OSError, ValueError):
+            latest = None
+        if latest and latest.get("day") == today:
+            data.summaries.append(dict(latest, day=today, source="stream_latest"))
+        else:
+            try:
+                quote = tcbs_market.board(tickers=[code], get=client.call)
+            except NoMarketDataError:
+                if not stored_today:
+                    raise
+                return
+            row = next((row for row in quote.get("rows", []) if row.get("symbol") == code), None)
+            if row and quote.get("trading_date") == today:
+                data.summaries.append(dict(row, day=today, source="board"))
+    elif rank.session_closed(session, now):
+        quote = tcbs_market.board(tickers=[code], get=client.call)
+        row = next((row for row in quote.get("rows", []) if row.get("symbol") == code), None)
+        if row and quote.get("trading_date") == session:
+            item = collect.summary_item(code, session, row, quote["trading_date"], len(bars),
+                                        sum((r[7] or 0) for r in bars if r[2] == session), now)
+            if item.status == "ok" and item.rows:
+                values = item.rows[0]
+                keys = ("symbol day reference open high low close average volume value foreign_buy foreign_sell foreign_room"
+                        " bid1_price bid1_volume bid2_price bid2_volume bid3_price bid3_volume"
+                        " ask1_price ask1_volume ask2_price ask2_volume ask3_price ask3_volume").split()
+                data.summaries.append(dict(zip(keys, values), source="board"))
+
+
 def _build(symbol, as_of, *, config=None, now=None, get=None, fetch=True, large_trade_value=200_000_000):
     code = _code(symbol)
 
@@ -352,6 +453,18 @@ def _build(symbol, as_of, *, config=None, now=None, get=None, fetch=True, large_
         until = (now.date() - timedelta(days=1 if now.weekday() < 5 else now.weekday() - 4)).isoformat()
     config = get_config() if config is None else config
     data = _stored(collect.db_path(config), code, until)
+    if live and fetch:
+        client = _Client(get=get)
+        try:
+            _populate_rest(data, code, client, config, now, today)
+        except NoMarketDataError:
+            raise
+        except VendorError as exc:
+            data.missing["rest"] = str(exc)
+        except Exception as exc:
+            # Bad vendor payloads and optional local stream failures affect only this source.
+            logger.warning("TCBS order-flow data unavailable (%s)", type(exc).__name__)
+            data.missing["rest"] = "TCBS returned an unexpected answer"
     day = data.sessions[0] if data.sessions else None
     provisional = live and day is not None and rank.session_open(day, now)
     result = dict(symbol=code, as_of=as_of, session_day=day, provisional=provisional,

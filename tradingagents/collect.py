@@ -305,11 +305,115 @@ def collect_flow(conn: sqlite3.Connection, client: Client, symbol: str, day: str
             c.executemany("INSERT INTO flow_15m VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
 
     stored = _store(conn, symbol, day, "flow_15m", status, client.requests - start, detail, write, len(rows))
-    if not stored:
-        logger.warning("%s: %s's supply and demand came back %s: what was stored before is kept", symbol, day, status)
-    elif status not in ("ok", "empty"):
-        logger.warning("%s: %s's supply and demand is %s (%s)", symbol, day, status, detail)
+    _warn(symbol, day, "supply and demand", status, detail, stored)
     return status, len(rows) if stored else 0
+
+
+def _warn(name: str, day: str, what: str, status: str, detail: str, stored: bool) -> None:
+    """Log what a listing or floor got when it is neither ``ok`` nor ``empty``, or was not kept."""
+    if not stored:
+        logger.warning("%s: %s's %s came back %s: what was stored before is kept", name, day, what, status)
+    elif status not in ("ok", "empty"):
+        logger.warning("%s: %s's %s is %s (%s)", name, day, what, status, detail)
+
+
+def collect_month(conn: sqlite3.Connection, client: Client, symbol: str, day: str, now: datetime) -> tuple[str, int]:
+    """Keep a month of the listing's supply and demand ratios, closed days only and without volumes,
+    recorded under the session day ``day``. Asked until it is once ``ok``; days held already stay.
+    Returns ``(status, rows stored)``: ok, partial, already or empty."""
+    from tradingagents.dataflows.errors import NoMarketDataError
+    from tradingagents.dataflows.vendors import tcbs_market
+
+    if conn.execute("SELECT 1 FROM collect_runs WHERE symbol = ? AND kind = 'flow_ratio_1d' AND status = 'ok'",
+                    (symbol,)).fetchone():
+        return "already", 0
+    start = client.requests
+    got = {}
+    for group in INVESTOR_GROUPS:
+        try:
+            ratios = tcbs_market.supply_demand_month(symbol, group, today=now.date(), get=client.call)
+        except NoMarketDataError:
+            ratios = []
+        got[group] = [r for r in ratios if rank.session_closed(r["date"], now)]
+    rows = [(symbol, r["date"], group, r["buy_ratio"], r["sell_ratio"], r["buy_sell_ratio"], "bsa-month")
+            for group, ratios in got.items() for r in ratios]
+    missing = [group for group, ratios in got.items() if not ratios]
+    status = "empty" if not rows else "partial" if missing else "ok"
+    detail = f"no rows for {', '.join(missing)}" if status == "partial" else ""
+
+    def write(c):
+        c.executemany("INSERT OR REPLACE INTO flow_ratio_1d VALUES (?, ?, ?, ?, ?, ?, ?)", rows)
+
+    stored = _store(conn, symbol, day, "flow_ratio_1d", status, client.requests - start, detail, write, len(rows))
+    _warn(symbol, day, "month of ratios", status, detail, stored)
+    return status, len(rows) if stored else 0
+
+
+def _check_board(conn: sqlite3.Connection, symbol: str, day: str, row: dict | None,
+                 trading_date: str | None) -> tuple[str, str]:
+    """``(status, detail)`` of the listing's row of the board as ``day``'s."""
+    if row is None:
+        return "empty", ""
+    if not trading_date:
+        return "undated", "the board has no trading date"
+    if trading_date != day:
+        return "mismatch", f"board dated {trading_date}, bars {day}"
+    if not rank.session_closed(day):
+        return "mismatch", f"{day} is not closed"
+    bars, bar_volume = conn.execute("SELECT COUNT(*), TOTAL(volume) FROM bars_1m WHERE symbol = ? AND day = ?",
+                                    (symbol, day)).fetchone()
+    volume = row["volume"]
+    # Without bars that day, only a listing that did not trade agrees.
+    agrees = (volume is not None and abs(volume - bar_volume) <= bar_volume * VOLUME_TOLERANCE) if bars else not volume
+    if not agrees:
+        shown = "unknown" if volume is None else f"{volume:,.0f}"
+        return "mismatch", f"board {shown}, bars {bar_volume:,.0f}"
+    return "ok", ""
+
+
+def collect_summaries(conn: sqlite3.Connection, client: Client, symbols: list[str],
+                      day: str) -> dict[str, tuple[str, int]]:
+    """Keep each listing's foreign trading, room, totals and order book as ``day``'s, all read from one
+    board, when the board is dated that day and agrees with the bars. Returns each listing's
+    ``(status, rows stored)``: ok, already (kept before), empty, undated or mismatch. A refusal is
+    raised under the first listing asked."""
+    from tradingagents.dataflows.errors import NoMarketDataError
+    from tradingagents.dataflows.vendors import tcbs_market
+
+    done = {r[0] for r in conn.execute(
+        "SELECT symbol FROM collect_runs WHERE day = ? AND kind = 'day_summary' AND status = 'ok'", (day,))}
+    out = {symbol: ("already", 0) for symbol in symbols if symbol in done}
+    asked = [symbol for symbol in dict.fromkeys(symbols) if symbol not in done]
+    if not asked:
+        return out
+    start = client.requests
+    try:
+        got = tcbs_market.board(tickers=asked, get=client.call)
+    except NoMarketDataError:
+        got = {"trading_date": None, "rows": []}
+    except Refused as exc:
+        raise Refused(f"{asked[0]}: {exc}") from None
+    requests = client.requests - start
+    quotes = {r["symbol"]: r for r in got["rows"]}
+    for i, symbol in enumerate(asked):
+        row = quotes.get(symbol.upper())
+        status, detail = _check_board(conn, symbol, day, row, got["trading_date"])
+        values, write = None, None
+        if status == "ok":
+            values = (symbol, day, row["reference"], row["open"], row["high"], row["low"], row["price"],
+                      row["average"], row["volume"], row["value"], row["foreign_buy"], row["foreign_sell"],
+                      row["foreign_room"], *(level[key] for side in ("bids", "asks") for level in row[side]
+                                             for key in ("price", "volume")))
+
+            def write(c, values=values):
+                c.execute(f"INSERT OR REPLACE INTO day_summary VALUES ({', '.join('?' * len(values))})", values)
+
+        # The shared request is counted once, on the first listing.
+        stored = _store(conn, symbol, day, "day_summary", status, requests if i == 0 else 0, detail, write,
+                        1 if values else 0)
+        _warn(symbol, day, "day summary", status, detail, stored)
+        out[symbol] = status, 1 if values and stored else 0
+    return out
 
 
 def daily_bars(db_path_or_conn: str | Path | sqlite3.Connection, symbols: list[str]) -> list[dict]:
@@ -502,6 +606,15 @@ def _tally(result: Result, kind: str, name: str, status: str, rows: int = 0) -> 
     result.new_rows[kind] = result.new_rows.get(kind, 0) + rows
 
 
+def _counted(result: Result, client: Client, step: Callable, *args):
+    """``step``'s answer, its requests counted as the new data's, a refused one included."""
+    before = client.requests
+    try:
+        return step(*args)
+    finally:
+        result.new_requests += client.requests - before
+
+
 def run(config: dict, symbols: list[str], backfill: bool = False, rate: float = RATE, get: Callable | None = None,
         sleep: Callable = time.sleep, progress: Callable[[str], None] | None = None,
         no_session: bool = False) -> Result:
@@ -516,6 +629,7 @@ def run(config: dict, symbols: list[str], backfill: bool = False, rate: float = 
     result = Result(symbols=len(symbols))
     started = time.monotonic()
     conn = connect(config)
+    session_days: dict[str, str] = {}    # the listings with bars
     try:
         for i, symbol in enumerate(symbols, 1):
             say(f"{symbol} ({i}/{len(symbols)})")
@@ -526,19 +640,27 @@ def run(config: dict, symbols: list[str], backfill: bool = False, rate: float = 
                     result.statuses.setdefault("no_bars", []).append(symbol)
                     continue
                 result.days.add(day)
+                session_days[symbol] = day
                 status, rows = collect_ticks(conn, client, symbol, day, volume)
                 # Counted now, so that a refusal further on does not lose what is stored.
                 result.tick_rows += rows
                 result.statuses.setdefault(status, []).append(symbol)
-                before = client.requests
-                try:
-                    flow = collect_flow(conn, client, symbol, day, volume)
-                finally:
-                    result.new_requests += client.requests - before
-                _tally(result, "flow_15m", symbol, *flow)
+                _tally(result, "flow_15m", symbol,
+                       *_counted(result, client, collect_flow, conn, client, symbol, day, volume))
+                _tally(result, "flow_ratio_1d", symbol,
+                       *_counted(result, client, collect_month, conn, client, symbol, day, now))
             except Refused as exc:
                 result.stopped = f"{symbol}: {exc}"
                 break
+        if result.stopped is None and session_days:
+            say("bảng giá cuối ngày")
+            try:
+                got = _counted(result, client, collect_summaries, conn, client, list(session_days),
+                               max(session_days.values()))
+                for symbol, summary in got.items():
+                    _tally(result, "day_summary", symbol, *summary)
+            except Refused as exc:
+                result.stopped = str(exc)    # it names the listing already
     finally:
         conn.close()
     result.requests, result.retries, result.seconds = client.requests, client.retries, time.monotonic() - started

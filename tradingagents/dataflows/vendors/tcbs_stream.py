@@ -32,6 +32,13 @@ stream. They are synchronous and start no thread of their own (the
 ``websockets`` library has its own receiving thread). Keepalives go out while the
 caller reads :meth:`~_Stream.records`, so a caller that stops reading for over
 15 seconds is disconnected by the server.
+
+A lost connection is reconnected inside :meth:`~_Stream.records`, after 1, 2, 4,
+8, 16 and then 30 seconds, ten times at most; a data frame restores the ten. The
+subscriptions still active are sent again, and ``reconnects`` tells how often
+that happened, so a caller can notice a gap. The server may send earlier data
+again after a reconnect, and duplicates are not removed. A refused or missing
+token is never retried.
 """
 
 import base64
@@ -45,7 +52,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
-from websockets.exceptions import WebSocketException
+from websockets.exceptions import InvalidStatus, WebSocketException
 from websockets.sync import client as ws_client
 
 from tradingagents.dataflows.errors import (
@@ -342,6 +349,7 @@ def decode_history(frame: str | bytes, received_at: datetime) -> list[StreamReco
 
 _PING_EVERY = 1.9  # seconds; TCBS asks for 2, and this leaves room for a late wake-up
 _SIGN_IN_WAIT = 10.0  # seconds
+_RETRY_WAITS = tuple(min(2 ** n, 30) for n in range(10))  # seconds, one per reconnect
 _MAX_MESSAGE = 16 * 1024 * 1024  # a day's `tmh` replay is far over the library's 1 MiB
 # The library logs every frame it sends at DEBUG, the sign-in and its token included.
 # This logger is outside the logging tree, so no application setting can turn it on.
@@ -380,12 +388,21 @@ class _Lost(Exception):
 
 
 def _lossy(call: Callable, *args):
-    """A call on the connection; its failure becomes :class:`_Lost`."""
+    """A call on the connection; its failure becomes :class:`_Lost`.
+
+    A handshake answered with HTTP 401 or 403 is a refused token instead.
+    """
+    status = None
     try:
         return call(*args)
+    except InvalidStatus as exc:
+        status, why = exc.response.status_code, type(exc).__name__
     except _LOSSES as exc:
         why = type(exc).__name__
     # Raised out here so the original, which may quote the sign-in, is not chained.
+    if status in (401, 403):
+        raise VendorNotConfiguredError(
+            f"TCBS refused the connection (HTTP {status}); run `tradingagents login tcbs` again.")
     raise _Lost(why)
 
 
@@ -445,7 +462,9 @@ class _Stream:
     ``now`` gives the timezone-aware time put on records.
 
     Requests made before the sign-in is accepted go out right after it. One that
-    cannot be sent is reported by :meth:`records` as a lost connection.
+    cannot be sent makes :meth:`records` treat the connection as lost.
+    ``sleep`` does the waiting between reconnects; ``reconnects`` counts the
+    sign-ins accepted after the first one.
     """
 
     _NAME: str
@@ -479,6 +498,9 @@ class _Stream:
         self._once: list[str] = []  # one-time requests not yet sent
         self.unknown_frames = 0
         self.malformed_frames = 0
+        self.reconnects = 0
+        self._has_signed_in = False
+        self._retries = 0  # reconnects tried since the last data frame
 
     def __enter__(self):
         return self
@@ -494,8 +516,9 @@ class _Stream:
     def records(self) -> Iterator[StreamRecord]:
         """The records as they arrive, until :meth:`close`.
 
-        Raises VendorNotConfiguredError when there is no token or TCBS refuses
-        it, and VendorUnavailableError when the connection is lost.
+        A lost connection is reconnected without leaving the loop. Raises
+        VendorNotConfiguredError when there is no token or TCBS refuses it, and
+        VendorUnavailableError when the tenth reconnect fails too.
         """
         while not self._closed:
             lost = None
@@ -510,8 +533,14 @@ class _Stream:
         self._drop()
 
     def _on_lost(self, why: str) -> None:
+        """Close the lost connection and wait before the next one, or give up."""
         self._drop()
-        raise VendorUnavailableError(f"TCBS {self._NAME} stream: connection lost ({why})")
+        if self._retries == len(_RETRY_WAITS):
+            raise VendorUnavailableError(f"TCBS {self._NAME} stream: connection lost ({why})")
+        wait = _RETRY_WAITS[self._retries]
+        self._retries += 1
+        logger.debug("TCBS %s stream: connection lost (%s), reconnecting in %s s", self._NAME, why, wait)
+        self._sleep(wait)
 
     def _drop(self) -> None:
         socket, self._socket = self._socket, None
@@ -537,6 +566,8 @@ class _Stream:
             frame = self._recv(socket, left)
             if frame is not None and frame[:2] in ("d|", b"d|") and self._control(frame):
                 self._signed_in = True
+                self.reconnects += self._has_signed_in
+                self._has_signed_in = True
                 self._ping_due = self._monotonic() + _PING_EVERY
                 for channels, codes in self._subscriptions():
                     self._send_subscription(channels, codes)
@@ -614,6 +645,8 @@ class _Stream:
             except MalformedFrame:
                 self.malformed_frames += 1
                 continue
+            if records:
+                self._retries = 0
             for record in records:
                 if self._closed:
                     return

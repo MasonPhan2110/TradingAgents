@@ -1,6 +1,8 @@
 """Supply and demand in 15-minute windows, four investor groups, collected with the bars and the tape."""
 
+import inspect
 import logging
+import time
 from datetime import datetime
 
 import pytest
@@ -200,3 +202,32 @@ def test_a_pass_sends_at_most_nine_requests_a_second(config, monkeypatch, rate, 
     collect.run(config, ["HDB"], rate=rate, get=_tcbs(), sleep=slept.append)
     assert made[0].interval == pytest.approx(interval)
     assert slept and max(slept) <= interval and max(slept) > interval - 0.05
+
+
+def test_a_partial_retry_replaces_the_rows_whole(config):  # noqa: F811
+    _run(config, _tcbs(("sheep", "all")))
+    _run(config, _tcbs(("wolf", "all"), rows=[_minute("10:00", 1, 1)]))
+    assert _stored(config, "investor_group, time") == [("all", "10:00:00"), ("wolf", "10:00:00")]
+    assert _record(config)[1:3] == ("partial", 2)
+
+
+def test_a_refusal_on_a_first_pass_stores_no_part_of_the_listing(config):  # noqa: F811
+    tcbs = _tcbs()
+
+    def refusing(path, params):
+        if params.get("type") == "all":                                           # the last group
+            raise VendorNotConfiguredError("run login")
+        return tcbs(path, params)
+
+    result = _run(config, refusing)
+    assert result.stopped.startswith("HDB:")
+    assert _stored(config) == [] and _record(config) is None
+
+
+def test_run_keeps_its_parameters_and_result_its_new_defaults():
+    parameters = inspect.signature(collect.run).parameters
+    assert {name: p.default for name, p in parameters.items()} == {
+        "config": inspect.Parameter.empty, "symbols": inspect.Parameter.empty, "backfill": False, "rate": 3.0,
+        "get": None, "sleep": time.sleep, "progress": None, "no_session": False}
+    result = collect.Result()
+    assert (result.new_statuses, result.new_rows, result.new_requests) == ({}, {}, 0)

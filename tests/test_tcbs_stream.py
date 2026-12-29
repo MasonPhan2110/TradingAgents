@@ -154,8 +154,8 @@ def test_probe_only_reads_market_data_and_writes_no_token(scenario, monkeypatch,
     assert sockets
     assert {s.url for s in sockets} <= {tcbs_stream.BOARD_URL, tcbs_stream.HISTORY_URL}
     read_only = ("d|a|||", "d|s|", "d|u|", "d|st|", "d|ut|", "d|r|tk|", "d|p|||", "d|po")
-    for socket in sockets:
-        assert all(message.startswith(read_only) for message in socket.sent), socket.sent
+    for fake in sockets:
+        assert all(message.startswith(read_only) for message in fake.sent), fake.sent
     written = repr(probe.LINES)
     assert "<redacted>" in written
     assert FAKE_TOKEN not in written
@@ -348,7 +348,7 @@ def test_a_pipe_inside_the_json_and_utf8_bytes():
     frame = 's|38|{"symbol":"TCB","note":"a|b Đ"}'
     assert board(frame).raw["note"] == "a|b Đ"
     assert board(frame.encode()).raw["note"] == "a|b Đ"
-    assert history('C001|TCB|{"action":"a|b"}'.encode()).action == "a|b"
+    assert history(b'C001|TCB|{"action":"a|b"}').action == "a|b"
 
 
 @pytest.mark.parametrize(

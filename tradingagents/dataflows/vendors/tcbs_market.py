@@ -9,11 +9,25 @@ Supply and demand splits active buying and selling by investor group: ``sheep``
 (individuals), ``wolf`` (mid-sized institutions), ``shark`` (large institutions) and
 ``all``. TCBS does not publish the thresholds between sheep, wolf and shark.
 
-Units, not verified against a live answer yet: the ratios (``buy_ratio``,
-``sell_ratio``) are taken to be fractions from 0 to 1 (TCBS's documentation says
-percentage, its sample is 0.65), ``buy_sell_ratio`` buying over selling, volumes
-shares and prices VND. On the board and the put-through deals, quantities and
-``foreign_room`` are likewise taken to be shares, and prices and values VND.
+Live check: nothing below is verified. One read-only run was tried on 2026-12-29 at
+11:21 Hanoi time and TCBS refused the stored sign-in (HTTP 401) on every call, so no
+answer was seen. vnstock's sign-in store could not be read by the interpreter used.
+The values are passed on unconverted, on these assumptions:
+
+- ``bup`` and ``sdp`` are fractions from 0 to 1 that add up to 1 (TCBS's documentation
+  says percentage, its sample is 0.65): not verified, not signed in.
+- ``bsr`` is buying over selling; what it divides: not verified, not signed in.
+- ``timeWindow=60`` with ``tWindow=15`` gives 60-minute rows: not verified, not signed in.
+- ``s`` is in milliseconds (seconds are read too) and shows the same clock time as ``t``:
+  not verified, not signed in.
+- ``bu``, ``sd``, the board's quantities, ``room`` and put-through ``vol`` are shares:
+  not verified, not signed in.
+- Prices, the board's total value and put-through ``val`` are VND, and ``price`` x
+  ``vol`` equals ``val``: not verified, not signed in.
+- ``a`` reads ``BU``/``Buy up`` or ``SD``/``Sell down``: not verified, not signed in.
+- TCBS serves trades newest first (the order of the other series is not relied on):
+  not verified, not signed in.
+- The time format and zone of put-through ``time``: not verified, not signed in.
 """
 
 import logging
@@ -125,7 +139,11 @@ def supply_demand_windows(ticker: str, window: int = 15, group: str = "all", *,
                           get=None) -> list[dict]:
     """Today's active buying and selling per ``window`` of 15 or 60 minutes, oldest first:
     ``time``, ``at``, ``buy_volume``, ``sell_volume``, ``buy_total``, ``sell_total``
-    (cumulative), ``buy_ratio``, ``sell_ratio``, ``buy_sell_ratio``."""
+    (cumulative), ``buy_ratio``, ``sell_ratio``, ``buy_sell_ratio``.
+
+    Not verified (the live run of 2026-12-29 was refused, HTTP 401): 60-minute rows for
+    ``window=60``, ``s`` in milliseconds and agreeing with ``t``, volumes in shares, the
+    ratios as fractions adding up to 1, and what ``bsr`` divides."""
     if window not in WINDOWS:
         raise ValueError(f"Unknown window {window!r}; one of {', '.join(map(str, WINDOWS))}")
     _, rows = _supply_demand(ticker, "bsa-ext", group, {"timeWindow": window, "tWindow": 15}, get)
@@ -138,7 +156,10 @@ def supply_demand_windows(ticker: str, window: int = 15, group: str = "all", *,
 
 def supply_demand_day(ticker: str, group: str = "all", *, get=None) -> list[dict]:
     """Today's supply and demand ratios, oldest first: ``time``, ``buy_ratio``,
-    ``sell_ratio``, ``buy_sell_ratio``."""
+    ``sell_ratio``, ``buy_sell_ratio``.
+
+    Not verified (the live run of 2026-12-29 was refused, HTTP 401): the ratios as
+    fractions adding up to 1, what ``bsr`` divides, and the order TCBS sends."""
     _, rows = _supply_demand(ticker, "bsa", group, {}, get)
     return _oldest_first([{"time": _clock(r.get("t")), **_ratios(r)} for r in rows])
 
@@ -162,7 +183,10 @@ def supply_demand_month(ticker: str, group: str = "all", *, today: date | None =
                         get=None) -> list[dict]:
     """A month of daily supply and demand ratios, oldest first: ``date``, ``buy_ratio``,
     ``sell_ratio``, ``buy_sell_ratio``. TCBS sends ``DD/MM``; the year is inferred from
-    ``today`` (by default today in Hanoi)."""
+    ``today`` (by default today in Hanoi).
+
+    Not verified (the live run of 2026-12-29 was refused, HTTP 401): the ratios as
+    fractions adding up to 1, what ``bsr`` divides, and the order TCBS sends."""
     code, rows = _supply_demand(ticker, "bsa-month", group, {"timeWindow": "1M"}, get)
     today = today or datetime.now(HANOI).date()
     out = []
@@ -185,6 +209,10 @@ def trades(ticker: str, *, get=None) -> list[dict]:
     trades shift the pages, so rows can repeat or be missed (they carry no id to tell
     them apart). A busy listing takes many requests: pass a paced client's ``call``
     as ``get``.
+
+    Not verified (the live run of 2026-12-29 was refused, HTTP 401): the text of ``a``,
+    TCBS serving the newest first, volumes in shares, prices in VND, and the total volume
+    agreeing with the board's and with the cumulative supply and demand.
     """
     code = _listed(ticker)
     served, total, page = [], None, 0
@@ -243,8 +271,9 @@ def board(basket: str = "VN30", *, get=None) -> dict:
     ``low``, ``average``, ``volume``, ``value``, ``foreign_buy``, ``foreign_sell``,
     ``foreign_room``, and three levels each of ``bids`` and ``asks``.
 
-    Units, not verified against a live answer yet: volumes and ``foreign_room`` shares,
-    ``value`` and prices VND.
+    Not verified (the live run of 2026-12-29 was refused, HTTP 401): volumes and
+    ``foreign_room`` in shares, ``value`` and prices in VND, and ``value`` being about
+    ``average`` x ``volume``.
     """
     key = basket.strip().upper().replace("-", "").replace("_", "")
     if key not in tcbs.BASKETS:
@@ -289,8 +318,11 @@ def put_through(floor: str = "HOSE", *, get=None) -> dict:
     ``accumulated_value``), in TCBS's order.
 
     ``time`` and ``status`` are passed on as TCBS sends them: its documentation shows two
-    time formats and explains neither them nor ``status``. Units, not verified against a
-    live answer yet: ``volume`` shares, ``price``, ``value`` and ``accumulated_value`` VND.
+    time formats and explains neither them nor ``status``.
+
+    Not verified (the live run of 2026-12-29 was refused, HTTP 401): the format and zone
+    of ``time``, ``volume`` in shares, ``price``, ``value`` and ``accumulated_value`` in
+    VND, and ``price`` x ``volume`` equalling ``value``.
     """
     key = floor.strip().upper()
     if key not in FLOORS:

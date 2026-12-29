@@ -302,6 +302,21 @@ def test_reading_leaves_the_file_as_it_was(tmp_path):
 
 
 @pytest.mark.unit
+def test_the_file_is_opened_read_only(config, conn):
+    path = collect.db_path(config)
+    with pytest.raises(sqlite3.OperationalError, match="readonly"):
+        collect._read(path, "DELETE FROM flow_15m", {})
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("read", [*READERS, collect.flow_coverage])
+def test_each_reading_function_says_when_the_last_day_is_known(read):
+    doc = " ".join(read.__doc__.split())
+    assert "``until``'s own data is known only after its close" in doc
+    assert "passes the day before" in doc
+
+
+@pytest.mark.unit
 def test_only_a_missing_table_is_forgiven(tmp_path):
     path = tmp_path / "market.db"
     conn = sqlite3.connect(path)

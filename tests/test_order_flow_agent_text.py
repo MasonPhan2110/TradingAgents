@@ -28,6 +28,7 @@ def test_past_run_never_calls_get_and_excludes_later_dates(tmp_path):
     for day in ("2026-11-03", "2026-11-04", "2026-11-05"):
         _window(conn, day, 100, 50)
     conn.close()
+    before = (tmp_path / "market.db").read_bytes()
 
     def forbidden_get(*args, **kwargs):
         pytest.fail("past run must not request any data")
@@ -38,6 +39,10 @@ def test_past_run_never_calls_get_and_excludes_later_dates(tmp_path):
     )
     assert flow["session_day"] == "2026-11-04"
     assert "2026-11-05" not in repr(flow)
+    rendered = order_flow.render(flow)
+    assert "2026-11-05" not in rendered
+    assert "2026-11-04" in rendered
+    assert (tmp_path / "market.db").read_bytes() == before
 
 
 @pytest.mark.parametrize("symbol", ["0700.HK", "AAPL", "NVDA", "VNINDEX", "^VN30", "VN30F1M", "41I1GB000", "BTC-USD"])
@@ -64,6 +69,20 @@ def test_past_without_stored_data_is_unavailable_and_names_current_day_limit(tmp
     assert "TCBS serves only the current day" in text
 
 
+def test_past_missing_requested_day_names_latest_stored_session(tmp_path):
+    config, conn = _store(tmp_path / "market.db")
+    _window(conn, "2026-11-03", 100, 50)
+    conn.close()
+    flow = order_flow.build(
+        "FPT.VN", "2026-11-04", config=config,
+        now=datetime(2026, 11, 6, 10, tzinfo=rank.HANOI),
+    )
+    text = order_flow.render(flow)
+    assert flow["session_day"] == "2026-11-03"
+    assert "2026-11-04 had no stored session data" in text
+    assert "latest stored session used: 2026-11-03" in text
+
+
 def test_render_identifies_units_dates_sources_and_explains_groups():
     flow = {
         "symbol": "FPT", "as_of": "2026-11-06", "session_day": "2026-11-06",
@@ -88,3 +107,48 @@ def test_render_identifies_units_dates_sources_and_explains_groups():
     assert "No matched volumes" in text
     assert "None" not in text
     assert len(text) < 6000
+
+
+def test_render_prints_each_available_figure_with_units_dates_and_source():
+    flow = {
+        "symbol": "FPT", "as_of": "2026-11-06", "session_day": "2026-11-06",
+        "provisional": False, "taken_at": None,
+        "active": {
+            "day": {"day": "2026-11-06", "source": "bsa-ext", "buy_volume": 100,
+                    "sell_volume": 50, "net_volume": 50, "buy_ratio": 2 / 3},
+            "avg_5": {"buy_ratio": .6, "sessions": 3, "wanted": 5, "first_day": "2026-11-02",
+                      "last_day": "2026-11-06", "source": "bsa-month"},
+            "avg_20": {"missing": "No closed sessions"},
+        },
+        "intraday": {"day": "2026-11-06", "source": "bsa-ext", "windows": [
+            {"time": f"{hour:02d}:{minute:02d}:00", "buy_volume": 100, "sell_volume": 50,
+             "net_volume": 50, "buy_ratio": 2 / 3, "unfinished": False}
+            for hour in range(9, 15) for minute in (0, 15, 30, 45)
+        ]},
+        "groups": {"day": "2026-11-06", "source": "bsa-ext", **{
+            name: {"day": "2026-11-06", "net_volume": 25,
+                   "net_5": {"net_volume": 20, "sessions": 3, "wanted": 5, "first_day": "2026-11-02",
+                             "last_day": "2026-11-06", "source": "bsa-ext"},
+                   "net_20": {"missing": "No matched volumes"}}
+            for name in ("sheep", "wolf", "shark")}},
+        "foreign": {"day": "2026-11-06", "source": "board", "buy_volume": 200, "sell_volume": 100,
+                    "net_volume": 100, "net_5": {"missing": "No closed sessions"},
+                    "net_20": {"missing": "No closed sessions"},
+                    "room": {"day": "2026-11-06", "source": "board", "volume": 500}},
+        "large_trades": {"day": "2026-11-06", "source": "ticks", "threshold": 200_000_000,
+                         "count": 2, "value": 500_000_000},
+        "price_levels": {"day": "2026-11-06", "source": "ticks", "levels": [
+            {"price": 10_000, "volume": 500, "share_of_volume": .5}]},
+        "average_price": {"day": "2026-11-06", "source": "ticks", "price": 10_000},
+        "order_book": {"day": "2026-11-06", "source": "board", "bids": [
+            {"price": 10_000, "volume": 500}], "asks": [{"price": 10_100, "volume": 300}], "imbalance": .25},
+        "put_through": {"day": "2026-11-06", "source": "put_through", "count": 1,
+                        "volume": 100, "value": 1_000_000},
+    }
+    text = order_flow.render(flow)
+    for expected in (
+        "buy 100 shares", "buy ratio 66.67%", "3 of 5 sessions, 2026-11-02 to 2026-11-06",
+        "09:00:00", "500 shares", "10,000 VND", "200,000,000 VND", "board",
+        "put_through",
+    ):
+        assert expected in text

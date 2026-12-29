@@ -117,6 +117,98 @@ def test_live_stored_session_fetches_missing_flow_parts_in_collect_validation_or
     assert data.items and all(item.status in {"ok", "empty"} for item in data.items)
 
 
+def test_complete_closed_collect_session_does_not_send_rest_requests(monkeypatch, tmp_path):
+    from tradingagents import collect
+    from tradingagents.dataflows import order_flow as module
+    from tradingagents.dataflows.vendors import tcbs_market
+
+    config = {"market_db_path": str(tmp_path / "market.db"), "results_dir": str(tmp_path)}
+    conn = collect.connect(config)
+    rows = [("FPT", "2026-11-06", kind, "ok") for kind in
+            ("ticks", "flow_15m", "day_summary", "flow_ratio_1d")]
+    rows.extend((floor, "2026-11-06", "put_through", "empty") for floor in tcbs_market.FLOORS)
+    conn.executemany("INSERT INTO collect_runs (symbol, day, kind, status, rows, requests, detail, at) "
+                     "VALUES (?, ?, ?, ?, 0, 0, '', '')", rows)
+    conn.commit()
+    conn.close()
+    data = module._Data(sessions=["2026-11-06"])
+    client = module._Client(get=lambda *args: pytest.fail("complete collect day must not call REST"))
+
+    assert module._collection_complete(config, "FPT", "2026-11-06")
+    module._populate_rest(data, "FPT", client, config,
+                          datetime.fromisoformat("2026-11-06T16:00:00+07:00"), "2026-11-06")
+
+    assert client.requests == 0
+
+
+def test_live_month_recheck_handles_stored_ratio_rows(monkeypatch, tmp_path):
+    from tradingagents import collect
+
+    config = {"market_db_path": str(tmp_path / "absent.db"), "results_dir": str(tmp_path)}
+    data = order_flow._Data(
+        sessions=["2026-11-06"],
+        ratios=[{"day": "2026-11-05", "investor_group": "all", "buy_ratio": 0.6}],
+    )
+    requested = []
+    monkeypatch.setattr(collect, "fetch_flow", lambda *args: collect.Item("FPT", args[2], "flow_15m", "empty", "", [], 1))
+    monkeypatch.setattr(collect, "fetch_month", lambda *args: (
+        requested.append((args[1], args[2])) or collect.Item(args[1], args[2], "flow_ratio_1d", "empty", "", [], 1)
+    ))
+    monkeypatch.setattr(collect, "fetch_deals", lambda *args: collect.Item(args[1], args[2], "put_through", "empty", "", [], 1))
+    monkeypatch.setattr(collect, "fetch_ticks", lambda *args: collect.Item("FPT", args[2], "ticks", "empty", "", [], 1))
+
+    order_flow._fetch_missing(data, "FPT", "2026-11-06", order_flow._Client(get=lambda *args: {}), config,
+                              datetime.fromisoformat("2026-11-06T16:00:00+07:00"))
+
+    assert requested == [("FPT", "2026-11-06")]
+
+
+@pytest.mark.parametrize("kind", ["flow_15m", "ticks"])
+def test_rejected_collect_item_is_not_used_and_keeps_its_reason(monkeypatch, tmp_path, kind):
+    from tradingagents import collect
+
+    config = {"market_db_path": str(tmp_path / "absent.db"), "results_dir": str(tmp_path)}
+    data = order_flow._Data(sessions=["2026-11-06"])
+    rejected = collect.Item("FPT", "2026-11-06", kind, "mismatch", "wrong day volume", [], 1)
+    monkeypatch.setattr(collect, "fetch_flow", lambda *args: rejected)
+    monkeypatch.setattr(collect, "fetch_month", lambda *args: collect.Item(
+        "FPT", args[2], "flow_ratio_1d", "ok", "", [], 1))
+    monkeypatch.setattr(collect, "fetch_deals", lambda *args: collect.Item(
+        args[1], args[2], "put_through", "empty", "", [], 1))
+    monkeypatch.setattr(collect, "fetch_ticks", lambda *args: rejected)
+
+    order_flow._fetch_missing(data, "FPT", "2026-11-06", order_flow._Client(get=lambda *args: {}), config,
+                              datetime.fromisoformat("2026-11-06T16:00:00+07:00"),
+                              [("FPT", "2026-11-06 10:00", "2026-11-06", 1, 1, 1, 1, 100)] if kind == "ticks" else ())
+
+    assert not data.windows
+    assert not data.trades
+    assert data.missing[kind] == "wrong day volume"
+
+
+@pytest.mark.parametrize(
+    ("matches", "before", "expected"),
+    [
+        ([{"symbol": "FPT", "price": 100, "volume": 10, "value": 1000, "time": "10:29:00",
+           "accumulated_value": 1000}], [], "ok"),
+        ([{"symbol": "FPT", "price": 100, "volume": 10, "value": 1000, "time": "10:31:00",
+           "accumulated_value": 1000}], [], "mismatch"),
+        ([{"symbol": "FPT", "price": 100, "volume": 10, "value": 1000, "time": "10:29:00",
+           "accumulated_value": 1000}], [("FPT", 100, 10, 1000, "10:29:00", 1000)], "mismatch"),
+    ],
+)
+def test_live_put_through_requires_current_nonduplicate_floor_list(monkeypatch, matches, before, expected):
+    from tradingagents.dataflows.vendors import tcbs_market
+
+    monkeypatch.setattr(tcbs_market, "put_through", lambda floor, get: {"matches": matches})
+    item = order_flow._fetch_live_deals(
+        order_flow._Client(get=lambda *args: {}), "MAIN", "2026-11-06",
+        datetime.fromisoformat("2026-11-06T10:30:00+07:00"), before,
+    )
+
+    assert item.status == expected
+
+
 def test_failed_live_fetch_marks_each_missing_part_unavailable_with_login_hint(monkeypatch, tmp_path):
     config = {"market_db_path": str(tmp_path / "absent.db"), "results_dir": str(tmp_path)}
     monkeypatch.setattr(order_flow, "_stored", lambda *args: order_flow._Data(sessions=["2026-11-06"]))
@@ -131,6 +223,30 @@ def test_failed_live_fetch_marks_each_missing_part_unavailable_with_login_hint(m
                             get=lambda *args: (_ for _ in ()).throw(VendorNotConfiguredError("not signed in")))
     rendered = order_flow.render(flow)
 
+    assert "DATA_UNAVAILABLE" in rendered
+    assert "tradingagents login tcbs" in rendered
+
+
+def test_sign_in_failure_keeps_stored_figures_and_marks_missing_parts(monkeypatch, tmp_path):
+    data = order_flow._Data(
+        sessions=["2026-11-06"],
+        windows=[{"symbol": "FPT", "day": "2026-11-06", "investor_group": "all", "time": "10:00:00",
+                  "buy_volume": 120, "sell_volume": 80, "source": "bsa-ext"}],
+    )
+    monkeypatch.setattr(order_flow, "_stored", lambda *args: data)
+    config = {"market_db_path": str(tmp_path / "unused.db"), "results_dir": str(tmp_path)}
+    from tradingagents import collect
+    monkeypatch.setattr(collect, "bars_page", lambda *args: [])
+    from tradingagents.dataflows.vendors import tcbs_market
+    monkeypatch.setattr(tcbs_market, "board", lambda **kwargs: (_ for _ in ()).throw(
+        VendorNotConfiguredError("not signed in")))
+
+    flow = order_flow.build("FPT.VN", "2026-11-06", config=config,
+                            now=datetime.fromisoformat("2026-11-06T10:30:00+07:00"),
+                            get=lambda *args: (_ for _ in ()).throw(VendorNotConfiguredError("not signed in")))
+    rendered = order_flow.render(flow)
+
+    assert "120" in rendered
     assert "DATA_UNAVAILABLE" in rendered
     assert "tradingagents login tcbs" in rendered
 

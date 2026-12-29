@@ -492,8 +492,10 @@ def render(flow: dict) -> str:
                              f"{_number(group['net_volume'], 'share')}.")
             for horizon in (5, 20):
                 part = group.get(f"net_{horizon}", {})
-                if _is_missing(part):
-                    lines.append(_missing_line(f"{key} net flow over {horizon} sessions", part))
+                if _is_missing(part) or part.get("net_volume") is None:
+                    reason = part.get("missing") or "No matched volumes available for the reported sessions"
+                    unavailable = {"missing": reason}
+                    lines.append(_missing_line(f"{key} net flow over {horizon} sessions", unavailable))
                 else:
                     lines.append(f"{key} net flow ({_period(part)}; {_source(part)}): "
                                  f"{_number(part.get('net_volume'), 'share')}.")

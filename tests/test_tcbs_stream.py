@@ -15,18 +15,25 @@ import base64
 import importlib.util
 import inspect
 import json
+import logging
 import re
 import subprocess
 import sys
 import threading
 import time
 import tomllib
+import traceback
 from dataclasses import FrozenInstanceError, fields
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
+from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from websockets.exceptions import ConnectionClosedError, InvalidURI
+from websockets.frames import OP_TEXT, Frame
+from websockets.protocol import OPEN, Protocol, Side
+from websockets.sync import client as sync_client
 
 from tradingagents.dataflows.vendors import tcbs, tcbs_stream
 
@@ -396,7 +403,7 @@ HISTORY_FRAMES = [C001, C002S60, C002S900]
     [(ts.decode_board, f) for f in BOARD_FRAMES] + [(ts.decode_history, f) for f in HISTORY_FRAMES],
 )
 def test_every_record_keeps_the_time_it_was_given_and_the_json(decode, frame):
-    received = datetime(2026, 12, 29, 3, 0, 1, tzinfo=timezone.utc)
+    received = datetime(2026, 12, 29, 3, 0, 1, tzinfo=UTC)
     (record,) = decode(frame, received)
     assert record.received_at is received
     assert record.raw == json.loads(frame.split("|", 2)[2])
@@ -424,3 +431,394 @@ def test_no_numeric_field_of_any_record_turns_unusable_into_a_number(decode, fra
     numbers = dict(_numeric_values(record))
     assert numbers
     assert numbers == dict.fromkeys(numbers)
+
+
+# --- the fake connection, clock and wait function (shared by the client's tests) ---
+
+
+ACCEPTED = 'd|0|{"success": true}'
+REFUSED = 'd|0|{"success": false, "error_code": "211110"}'
+BOTH_STREAMS = [(ts.BoardStream, ts.BOARD_URL, "d|p|||", BID),
+                (ts.HistoryStream, ts.HISTORY_URL, "d|po", C001)]
+
+
+class Clock:
+    """Fake time: it moves only when a fake ``recv`` or ``sleep`` waits."""
+
+    def __init__(self):
+        self.time, self.sleeps = 0.0, []
+
+    def monotonic(self):
+        return self.time
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.time += seconds
+
+
+class FakeConnection:
+    """One scripted connection.
+
+    ``script`` holds ``(seconds after the previous one, item)``, or a bare item that
+    is there at once. An item is a frame, an exception ``recv`` raises, or a
+    function ``recv`` calls. After the last item the server is silent.
+    """
+
+    def __init__(self, clock, *script):
+        self.clock = clock
+        self.script = [list(s) if isinstance(s, tuple) else [0.0, s] for s in script]
+        self.sent, self.sent_at, self.closes, self.send_error = [], [], 0, None
+
+    def send(self, message):
+        if self.send_error:
+            raise self.send_error
+        self.sent.append(message)
+        self.sent_at.append(self.clock.time)
+
+    def recv(self, timeout):
+        assert timeout > 0 and self.clock.time < 3600, "the client would wait for ever"
+        if not self.script or self.script[0][0] > timeout:
+            if self.script:
+                self.script[0][0] -= timeout
+            self.clock.time += timeout
+            raise TimeoutError
+        delay, item = self.script.pop(0)
+        self.clock.time += delay
+        if callable(item):
+            item()
+            raise TimeoutError
+        if isinstance(item, BaseException):
+            raise item
+        return item
+
+    def close(self):
+        self.closes += 1
+
+
+def fake_stream(cls=ts.BoardStream, *script, sign_in=(ACCEPTED,), **kwargs):
+    """``(stream, connection, addresses connected to)`` on fake time."""
+    clock = Clock()
+    connection = FakeConnection(clock, *sign_in, *script)
+    urls = []
+
+    def connect(url):
+        urls.append(url)
+        return connection
+
+    options = {"connect": connect, "now": lambda: NOW, "monotonic": clock.monotonic,
+               "sleep": clock.sleep, **kwargs}
+    return cls(**options), connection, urls
+
+
+@pytest.fixture
+def signed_in(monkeypatch):
+    monkeypatch.setenv("TCBS_TOKEN", FAKE_TOKEN)
+
+
+# --- connecting and signing in (AC-2, AC-6, AC-7) ---------------------------------
+
+
+AUTH = "d|a|||" + base64.b64encode(FAKE_TOKEN.encode("utf-8")).decode("ascii")
+
+
+@pytest.mark.parametrize("cls, url, ping, frame", BOTH_STREAMS)
+def test_the_sign_in_is_the_first_message_and_waits_for_the_answer(signed_in, cls, url, ping, frame):
+    seen = []
+    stream, connection, urls = fake_stream(
+        cls, frame, sign_in=("d|33|15", (1.0, lambda: seen.extend(connection.sent)), ACCEPTED))
+    record = next(stream.records())
+    assert urls == [url]
+    assert seen == [AUTH] == connection.sent[:1]
+    assert record.raw == json.loads(frame.split("|", 2)[2])
+    assert record.received_at == NOW
+
+
+def test_the_sign_in_message_is_exact(monkeypatch):
+    monkeypatch.setenv("TCBS_TOKEN", "abc.def")
+    stream, connection, _ = fake_stream(ts.BoardStream, BID)
+    next(stream.records())
+    assert connection.sent[0] == "d|a|||YWJjLmRlZg=="
+
+
+@pytest.mark.parametrize("token", [None, ""])
+def test_without_a_token_no_connection_is_opened(monkeypatch, token):
+    monkeypatch.setattr(tcbs, "token", lambda: token)
+    stream, _, urls = fake_stream()
+    with pytest.raises(ts.VendorNotConfiguredError) as error:
+        next(stream.records())
+    assert str(error.value) == tcbs.LOGIN_HINT
+    assert urls == []
+
+
+def test_the_token_is_read_when_the_connection_is_made(monkeypatch):
+    stream, connection, _ = fake_stream(ts.BoardStream, BID)
+    monkeypatch.setenv("TCBS_TOKEN", "abc.def")
+    next(stream.records())
+    assert connection.sent[0] == "d|a|||YWJjLmRlZg=="
+
+
+@pytest.mark.parametrize("cls", [ts.BoardStream, ts.HistoryStream])
+@pytest.mark.parametrize("url", ["ws://openapi.tcbs.com.vn/x", "https://openapi.tcbs.com.vn/x", ""])
+def test_an_address_that_is_not_wss_is_refused_before_the_token_is_read(monkeypatch, cls, url):
+    def no_token():
+        raise AssertionError("the token was read")
+
+    monkeypatch.setattr(tcbs, "token", no_token)
+    with pytest.raises(ValueError, match="wss://"):
+        fake_stream(cls, url=url)
+
+
+def test_tcbs_base_url_does_not_move_the_streams(signed_in, monkeypatch):
+    monkeypatch.setenv("TCBS_BASE_URL", "http://localhost:1")
+    stream, _, urls = fake_stream(ts.BoardStream, BID)
+    next(stream.records())
+    assert urls == [ts.BOARD_URL]
+
+
+def test_the_real_connection_has_no_automatic_ping_takes_large_messages_and_does_not_log(
+        signed_in, monkeypatch, caplog):
+    calls = []
+    connection = FakeConnection(Clock(), ACCEPTED, BID)
+
+    def library_connect(url, **kwargs):
+        calls.append((url, kwargs))
+        return connection
+
+    monkeypatch.setattr(sync_client, "connect", library_connect)
+    next(ts.BoardStream().records())
+
+    ((url, kwargs),) = calls
+    assert url == ts.BOARD_URL
+    assert kwargs["ping_interval"] is None
+    assert kwargs["max_size"] >= 16 * 1024 * 1024
+    caplog.set_level("DEBUG")
+    wire = Protocol(Side.CLIENT, state=OPEN, logger=kwargs["logger"])
+    wire.send_frame(Frame(OP_TEXT, connection.sent[0].encode()))
+    assert caplog.records == []
+    assert kwargs["logger"] not in logging.Logger.manager.loggerDict.values()
+    assert kwargs["logger"].parent is None
+
+
+def test_the_clock_is_timezone_aware_by_default(signed_in):
+    connection = FakeConnection(Clock(), ACCEPTED, BID)
+    record = next(ts.BoardStream(connect=lambda url: connection).records())
+    assert record.received_at.utcoffset() is not None
+
+
+# --- a refused or lost connection -------------------------------------------------
+
+
+def _everything_said(error, stream, caplog) -> str:
+    return "".join(traceback.format_exception(error)) + repr(error) + repr(stream) + caplog.text
+
+
+def _assert_no_token(said):
+    assert FAKE_TOKEN not in said
+    assert AUTH[6:] not in said
+
+
+@pytest.mark.parametrize("answer, code", [
+    (REFUSED, "211110"),
+    ('d|0|{"error": "expired %s"}' % FAKE_TOKEN, None),
+    ('d|0|{"success": false, "error_code": "%s", "message": "bad %s"}' % (AUTH[6:], FAKE_TOKEN), None),
+    ('d|0|{"error": {"code": 401, "message": "%s"}}' % FAKE_TOKEN, "401"),
+])
+def test_a_refused_token_is_a_configuration_error_that_does_not_repeat_it(signed_in, caplog, answer, code):
+    caplog.set_level("DEBUG")
+    stream, connection, urls = fake_stream(sign_in=(answer,))
+    with pytest.raises(ts.VendorNotConfiguredError, match="tradingagents login tcbs") as error:
+        next(stream.records())
+    if code:
+        assert code in str(error.value)
+    assert error.value.__context__ is None
+    assert connection.closes == 1
+    assert urls == [ts.BOARD_URL]
+    assert connection.sent == [AUTH]
+    _assert_no_token(_everything_said(error.value, stream, caplog))
+
+
+def test_a_token_refused_later_in_the_session_ends_it_too(signed_in):
+    stream, connection, urls = fake_stream(ts.HistoryStream, C001, REFUSED)
+    reader = stream.records()
+    next(reader)
+    with pytest.raises(ts.VendorNotConfiguredError, match="tradingagents login tcbs"):
+        next(reader)
+    assert connection.closes == 1
+    assert len(urls) == 1
+
+
+@pytest.mark.parametrize("broken", ["connect", "send", "sign-in", "reading", "keepalive"])
+def test_a_lost_connection_is_unavailable_and_does_not_repeat_the_token(signed_in, caplog, broken):
+    caplog.set_level("DEBUG")
+    loss = OSError(f"broke while sending {AUTH} for {FAKE_TOKEN}")
+
+    def refuse(url):
+        raise InvalidURI(FAKE_TOKEN, AUTH)
+
+    stream, connection, _ = fake_stream(**({"connect": refuse} if broken == "connect" else {}))
+    if broken == "send":
+        connection.send_error = loss
+    elif broken == "sign-in":
+        connection.script = [[0.0, loss]]
+    elif broken == "reading":
+        connection.script.append([0.0, ConnectionClosedError(None, None)])
+    elif broken == "keepalive":
+        connection.script.append([0.0, lambda: setattr(connection, "send_error", loss)])
+    with pytest.raises(ts.VendorUnavailableError) as error:
+        next(stream.records())
+    assert error.value.__context__ is None
+    assert connection.closes == (0 if broken == "connect" else 1)
+    _assert_no_token(_everything_said(error.value, stream, caplog))
+
+
+def test_no_answer_to_the_sign_in_within_ten_seconds_is_a_lost_connection(signed_in):
+    stream, connection, _ = fake_stream(sign_in=("d|33|15",))
+    with pytest.raises(ts.VendorUnavailableError):
+        next(stream.records())
+    assert connection.clock.time == pytest.approx(10)
+    assert connection.sent == [AUTH]
+
+
+# --- keeping the connection alive (AC-13 to AC-15) --------------------------------
+
+
+@pytest.mark.parametrize("every", [None, 0.1])
+@pytest.mark.parametrize("cls, url, ping, frame", BOTH_STREAMS)
+def test_keepalives_are_never_more_than_two_seconds_apart(signed_in, cls, url, ping, frame, every):
+    traffic = [(every, "d|34|1")] * 200 if every else []
+    stream, connection, _ = fake_stream(cls, *traffic)
+    connection.script.append([0.0 if every else 20.0, frame])
+    next(stream.records())
+    assert set(connection.sent[1:]) == {ping}
+    times = connection.sent_at + [connection.clock.time]
+    assert times[-1] >= 20 - 1e-6
+    assert max(later - earlier for earlier, later in pairwise(times)) <= 2
+
+
+def test_ten_silent_minutes_keep_the_same_connection(signed_in):
+    stream, connection, urls = fake_stream(ts.BoardStream, (600.0, BID))
+    assert next(stream.records()).symbol == "TCB"
+    assert len(urls) == 1
+    assert connection.closes == 0
+
+
+def test_the_keepalive_warning_is_logged_and_is_not_a_bad_frame(signed_in, caplog):
+    stream, _, _ = fake_stream(ts.BoardStream, "d|33|15", BID)
+    assert next(stream.records()).channel == "1"
+    assert [r.levelname for r in caplog.records] == ["WARNING"]
+    assert "15" in caplog.text
+    assert (stream.unknown_frames, stream.malformed_frames) == (0, 0)
+
+
+def test_other_control_frames_are_ignored(signed_in, caplog):
+    controls = ["d|34|1", "d|p|||", b"d|34|1", "d|99|not json", "d|", 'd|35|{"success": true}']
+    stream, _, _ = fake_stream(ts.BoardStream, *controls, BID)
+    assert next(stream.records()).channel == "1"
+    assert caplog.records == []
+    assert (stream.unknown_frames, stream.malformed_frames) == (0, 0)
+
+
+def test_a_failed_subscription_warns_and_reading_goes_on(signed_in, caplog):
+    failed = 'd|34|{"success": false, "error_code": "123", "message": "no %s"}' % FAKE_TOKEN
+    stream, _, _ = fake_stream(ts.BoardStream, failed, BID)
+    assert next(stream.records()).channel == "1"
+    assert [r.levelname for r in caplog.records] == ["WARNING"]
+    assert "123" in caplog.text
+    assert FAKE_TOKEN not in caplog.text
+    assert (stream.unknown_frames, stream.malformed_frames) == (0, 0)
+
+
+# --- bad frames (AC-28) -----------------------------------------------------------
+
+
+NOT_UTF8 = UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+
+
+@pytest.mark.parametrize("cls, bad, unknown, malformed", [
+    (ts.BoardStream, "", 0, 1),
+    (ts.BoardStream, "hello", 0, 1),
+    (ts.BoardStream, 's|1|{"symbol":', 0, 1),
+    (ts.BoardStream, "s|1|[1]", 0, 1),
+    (ts.BoardStream, b"s|1|\xff", 0, 1),
+    (ts.BoardStream, NOT_UTF8, 0, 1),
+    (ts.BoardStream, "s|99|{}", 1, 0),
+    (ts.HistoryStream, "C001|TCB", 0, 1),
+    (ts.HistoryStream, "C999|TCB|{}", 1, 0),
+])
+def test_a_bad_frame_is_counted_and_the_next_one_still_arrives(signed_in, cls, bad, unknown, malformed):
+    good = BID if cls is ts.BoardStream else C001
+    stream, connection, urls = fake_stream(cls, bad, good.encode("utf-8"))
+    assert next(stream.records()).symbol == "TCB"
+    assert (stream.unknown_frames, stream.malformed_frames) == (unknown, malformed)
+    assert len(urls) == 1
+    assert connection.closes == 0
+
+
+# --- closing (AC-16) --------------------------------------------------------------
+
+
+@pytest.mark.parametrize("cls, url, ping, frame", BOTH_STREAMS)
+def test_closing_ends_the_reading_loop_without_an_error(signed_in, cls, url, ping, frame):
+    stream, connection, urls = fake_stream(cls, frame, frame)
+    records = []
+    for record in stream.records():
+        records.append(record)
+        stream.close()
+    stream.close()
+    assert len(records) == 1
+    assert connection.closes == 1
+    assert len(urls) == 1
+    assert list(stream.records()) == []
+
+
+@pytest.mark.parametrize("during", ["reading", "sign-in", "loss"])
+def test_closing_while_waiting_ends_the_loop(signed_in, during):
+    stream, connection, urls = fake_stream()
+
+    def close():
+        stream.close()
+        if during == "loss":
+            connection.script.insert(0, [0.0, ConnectionClosedError(None, None)])
+
+    if during == "sign-in":
+        connection.script = [[0.0, close]]
+    else:
+        connection.script.append([5.0, close])
+    assert list(stream.records()) == []
+    assert connection.closes == 1
+    assert len(urls) == 1
+
+
+def test_closing_before_connecting_is_harmless(signed_in):
+    stream, _, urls = fake_stream()
+    stream.close()
+    stream.close()
+    assert list(stream.records()) == []
+    assert urls == []
+
+
+def test_a_with_block_that_raises_closes_the_connection(signed_in):
+    stream, connection, _ = fake_stream(ts.BoardStream, BID)
+    with pytest.raises(RuntimeError), stream as entered:
+        assert entered is stream
+        next(stream.records())
+        raise RuntimeError("the caller failed")
+    assert connection.closes == 1
+
+
+def test_an_error_while_closing_the_connection_is_ignored(signed_in):
+    stream, connection, _ = fake_stream(ts.BoardStream, BID)
+    next(stream.records())
+
+    def broken():
+        raise OSError("already gone")
+
+    connection.close = broken
+    stream.close()
+
+
+def test_reading_can_stop_and_go_on_on_the_same_connection(signed_in):
+    stream, _, urls = fake_stream(ts.BoardStream, BID, ASK)
+    assert next(stream.records()).channel == "1"
+    assert next(stream.records()).channel == "2"
+    assert len(urls) == 1

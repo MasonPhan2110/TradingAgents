@@ -26,12 +26,32 @@ sends ``d|33|15`` and the history stream ``d|33|30``.
 Data frames decode to :class:`StreamRecord` subclasses (:func:`decode_board`,
 :func:`decode_history`). Prices are kept as TCBS sends them. A numeric field
 that is missing or unusable is ``None``, and ``raw`` keeps the JSON as sent.
+
+:class:`BoardStream` and :class:`HistoryStream` are each one connection to one
+stream. They are synchronous and start no thread of their own (the
+``websockets`` library has its own receiving thread). Keepalives go out while the
+caller reads :meth:`~_Stream.records`, so a caller that stops reading for over
+15 seconds is disconnected by the server.
 """
 
+import base64
+import contextlib
 import json
+import logging
 import math
+import re
+import time
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
+
+from websockets.exceptions import WebSocketException
+from websockets.sync import client as ws_client
+
+from tradingagents.dataflows.errors import VendorNotConfiguredError, VendorUnavailableError
+from tradingagents.dataflows.vendors import tcbs
+
+logger = logging.getLogger(__name__)
 
 BOARD_URL = "wss://openapi.tcbs.com.vn/ws/thesis/v1/stream/normal"
 HISTORY_URL = "wss://openapi.tcbs.com.vn/ws/ouranos/v1/stream"
@@ -312,3 +332,230 @@ def decode_history(frame: str | bytes, received_at: datetime) -> list[StreamReco
         raise MalformedFrame("no symbol, or JSON of an unexpected type")
     kind, fields = _HISTORY[code]
     return [kind("history", code, symbol, received_at, raw, **fields(raw))]
+
+
+# --- connection -------------------------------------------------------------------
+
+_PING_EVERY = 1.9  # seconds; TCBS asks for 2, and this leaves room for a late wake-up
+_SIGN_IN_WAIT = 10.0  # seconds
+_MAX_MESSAGE = 16 * 1024 * 1024  # a day's `tmh` replay is far over the library's 1 MiB
+# The library logs every frame it sends at DEBUG, the sign-in and its token included.
+# This logger is outside the logging tree, so no application setting can turn it on.
+_WIRE_LOG = logging.Logger(f"{__name__}.wire")
+_WIRE_LOG.disabled = True
+_LOSSES = (OSError, WebSocketException)
+
+
+def _connect(url: str):
+    return ws_client.connect(url, ping_interval=None, max_size=_MAX_MESSAGE, logger=_WIRE_LOG)
+
+
+class _Lost(Exception):
+    """The connection is gone. The message names the kind of failure, nothing more."""
+
+
+def _lossy(call: Callable, *args):
+    """A call on the connection; its failure becomes :class:`_Lost`."""
+    try:
+        return call(*args)
+    except _LOSSES as exc:
+        why = type(exc).__name__
+    # Raised out here so the original, which may quote the sign-in, is not chained.
+    raise _Lost(why)
+
+
+def _reply(text: str) -> dict:
+    """The JSON object of a control frame, or ``{}``."""
+    try:
+        value = json.loads(text)
+    except (ValueError, RecursionError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _error_code(reply: dict) -> str:
+    """TCBS's numeric error code. Its text is never used: it may repeat the token."""
+    error = reply.get("error")
+    nested = error.get("code") if isinstance(error, dict) else error
+    for value in (reply.get("error_code"), nested):
+        if re.fullmatch(r"\d{1,9}", str(value)):
+            return f"error {value}"
+    return "no error code"
+
+
+class _Stream:
+    """One connection to one stream; use :class:`BoardStream` or :class:`HistoryStream`.
+
+    The connection is opened, and signed in with ``tcbs.token()``, when
+    :meth:`records` is first read. ``connect(url)`` returns an object with
+    ``send(str)``, ``recv(timeout)`` (raising ``TimeoutError``) and ``close()``;
+    ``now`` gives the timezone-aware time put on records.
+    """
+
+    _NAME: str
+    _URL: str
+    _PING: str
+    _decode: Callable[[str | bytes, datetime], list[StreamRecord]]
+
+    def __init__(
+        self,
+        *,
+        url: str | None = None,
+        connect: Callable | None = None,
+        now: Callable[[], datetime] | None = None,
+        monotonic: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
+    ):
+        self._url = self._URL if url is None else url
+        if not self._url.startswith("wss://"):
+            raise ValueError("a TCBS stream address must start with wss://")
+        self._connect = connect or _connect
+        self._now = now or (lambda: datetime.now(UTC))
+        self._monotonic = monotonic
+        self._sleep = sleep
+        self._socket = None
+        self._signed_in = False
+        self._closed = False
+        self._ping_due = 0.0
+        self.unknown_frames = 0
+        self.malformed_frames = 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc_info):
+        self.close()
+
+    def close(self) -> None:
+        """Close the connection for good; :meth:`records` then ends."""
+        self._closed = True
+        self._drop()
+
+    def records(self) -> Iterator[StreamRecord]:
+        """The records as they arrive, until :meth:`close`.
+
+        Raises VendorNotConfiguredError when there is no token or TCBS refuses
+        it, and VendorUnavailableError when the connection is lost.
+        """
+        while not self._closed:
+            lost = None
+            try:
+                if not self._signed_in:
+                    self._open()
+                yield from self._read()
+            except _Lost as exc:
+                lost = str(exc)
+            if lost and not self._closed:
+                self._on_lost(lost)
+        self._drop()
+
+    def _on_lost(self, why: str) -> None:
+        self._drop()
+        raise VendorUnavailableError(f"TCBS {self._NAME} stream: connection lost ({why})")
+
+    def _drop(self) -> None:
+        socket, self._socket = self._socket, None
+        self._signed_in = False
+        if socket is not None:
+            with contextlib.suppress(*_LOSSES):  # it is being thrown away
+                socket.close()
+
+    def _open(self) -> None:
+        """Connect and sign in."""
+        self._drop()
+        jwt = tcbs.token()
+        if not jwt:
+            raise VendorNotConfiguredError(tcbs.LOGIN_HINT)
+        socket = self._socket = _lossy(self._connect, self._url)
+        _lossy(socket.send, "d|a|||" + base64.b64encode(jwt.encode("utf-8")).decode("ascii"))
+        deadline = self._monotonic() + _SIGN_IN_WAIT
+        while not self._closed:
+            left = deadline - self._monotonic()
+            if left <= 0:
+                raise _Lost("no answer to the sign-in")
+            frame = self._recv(socket, left)
+            if frame is not None and frame[:2] in ("d|", b"d|") and self._control(frame):
+                self._signed_in = True
+                self._ping_due = self._monotonic() + _PING_EVERY
+                return
+
+    def _read(self) -> Iterator[StreamRecord]:
+        socket = self._socket
+        while not self._closed:
+            if self._monotonic() >= self._ping_due:
+                _lossy(socket.send, self._PING)
+                self._ping_due = self._monotonic() + _PING_EVERY
+            frame = self._recv(socket, max(self._ping_due - self._monotonic(), 0.001))
+            if frame is None:
+                continue
+            if frame[:2] in ("d|", b"d|"):
+                self._control(frame)
+                continue
+            try:
+                records = self._decode(frame, self._now())
+            except UnknownFrame:
+                self.unknown_frames += 1
+                continue
+            except MalformedFrame:
+                self.malformed_frames += 1
+                continue
+            for record in records:
+                if self._closed:
+                    return
+                yield record
+
+    def _recv(self, socket, timeout: float) -> str | bytes | None:
+        """The next frame, or None when there is none to handle."""
+        try:
+            return _lossy(self._wait, socket, timeout)
+        except UnicodeDecodeError:  # the library could not decode a text frame
+            self.malformed_frames += 1
+            return None
+
+    @staticmethod
+    def _wait(socket, timeout: float):
+        try:
+            return socket.recv(timeout)
+        except TimeoutError:  # silence, though it is a subclass of OSError
+            return None
+
+    def _control(self, frame: str | bytes) -> bool:
+        """Handle a ``d|`` frame; True when it accepts the sign-in."""
+        if isinstance(frame, bytes):
+            frame = frame.decode("utf-8", errors="replace")
+        _, kind, body = (frame.split("|", 2) + [""])[:3]
+        if kind == "33":
+            seconds = body if re.fullmatch(r"\d{1,4}", body) else "a few"
+            logger.warning("TCBS %s stream: the server disconnects after %s seconds without a keepalive",
+                           self._NAME, seconds)
+            return False
+        reply = _reply(body)
+        if kind == "0":
+            if reply.get("success") is True:
+                return True
+            if reply.get("success") is False or reply.get("error") is not None:
+                self._drop()
+                raise VendorNotConfiguredError(
+                    f"TCBS refused the sign-in on the {self._NAME} stream ({_error_code(reply)}); "
+                    "run `tradingagents login tcbs` again.")
+        elif reply.get("success") is False:
+            logger.warning("TCBS %s stream: a request failed (%s)", self._NAME, _error_code(reply))
+        return False
+
+
+class BoardStream(_Stream):
+    """The price board (:data:`BOARD_URL`)."""
+
+    _NAME = "board"
+    _URL = BOARD_URL
+    _PING = "d|p|||"
+    _decode = staticmethod(decode_board)
+
+
+class HistoryStream(_Stream):
+    """Price history and supply and demand (:data:`HISTORY_URL`)."""
+
+    _NAME = "history"
+    _URL = HISTORY_URL
+    _PING = "d|po"
+    _decode = staticmethod(decode_history)

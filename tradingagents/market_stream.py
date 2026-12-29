@@ -21,12 +21,20 @@ interpolated: a quiet minute has a row with ``volume`` 0, a lost one has ``volum
 from __future__ import annotations
 
 import json
+import logging
+import queue
 import sqlite3
-from collections.abc import Iterable
-from datetime import datetime
+import threading
+import time
+from collections.abc import Callable, Iterable
+from datetime import datetime, timedelta
 
 from tradingagents import collect, rank
-from tradingagents.dataflows.vendors import tcbs_stream
+from tradingagents.dataflows.errors import VendorNotConfiguredError, VendorUnavailableError
+from tradingagents.dataflows.vendors import tcbs, tcbs_stream
+from tradingagents.settings_store import redact_ids
+
+logger = logging.getLogger(__name__)
 
 _BOOK = tuple(f"{side}{level}_{what}" for side in ("bid", "ask") for level in (1, 2, 3) for what in ("price", "volume"))
 _INDEX = ("value", "change", "volume_total", "value_total", "advances", "declines", "unchanged", "ceilings", "floors")
@@ -585,3 +593,348 @@ def minutes(db, symbol: str, day: str) -> list[dict]:
 def index_minutes(db, code: str, day: str) -> list[dict]:
     """The index's minutes of ``day``, oldest first; a lost minute is absent, never filled in."""
     return _series(db, "stream_index_1m", "code", code, day)
+
+
+# --- the loop -------------------------------------------------------------------------------------
+
+_KINDS = {"board": "bảng giá", "history": "luồng khớp lệnh"}
+_BOARD_CHANNELS = ("bp", "bi", "op", "tm", "fe")
+_HISTORY_CHANNELS = ("C001", "C002S60")
+_MINUTE_DELAY = 5  # seconds after its end that a minute is finished, for late records
+_WRITE_EVERY = 3  # seconds
+_PASS_GAP = 30  # seconds between two passes beyond which the computer is taken to have slept
+_RESTART_AFTER = 60  # seconds after a client gave up
+_HOLIDAY_FROM = (9, 20)
+_HOLIDAY_ALIVE = 300  # seconds both streams have been alive
+_ASLEEP_WAIT = 30  # seconds, the longest wait with nothing to do
+_CLOSE_WAIT = 2.0  # seconds given to connections and readers to end
+
+
+def _close_time(day: str) -> datetime:
+    """When the session's last minute is finished."""
+    return datetime.fromisoformat(f"{day}T15:00").replace(tzinfo=rank.HANOI) + timedelta(seconds=_MINUTE_DELAY)
+
+
+def _within(threads: list[threading.Thread]) -> None:
+    """Join them all, within ``_CLOSE_WAIT`` seconds together."""
+    deadline = time.monotonic() + _CLOSE_WAIT
+    for thread in threads:
+        thread.join(max(0.0, deadline - time.monotonic()))
+
+
+class _Link:
+    """One client and its reader thread. What it sends is tagged with the object itself, so that
+    nothing of a closed one is taken in."""
+
+    def __init__(self, kind: str):
+        self.kind = kind
+        self.client = None
+        self.thread: threading.Thread | None = None
+        self.closed = threading.Event()  # ends the client's wait between tries
+        self.signed_in = False
+
+
+class MarketStream:
+    """Follow the sessions on both websockets and keep them in ``market.db``.
+
+    A reader thread per stream only reads; ``step`` alone touches the state and the database.
+    ``run`` repeats it until ``stop``; then call ``close`` from the same thread.
+
+    ``board`` and ``history`` make a client from the keywords of ``tcbs_stream``'s two classes;
+    ``list_symbols(basket)`` names the listings, ``say(text)`` takes one Vietnamese line per event
+    and ``wait(seconds)`` is what ``run`` sleeps with."""
+
+    def __init__(self, config: dict, basket: str = "VN30", read_book: Callable | None = None, *,
+                 now: Callable[[], datetime] | None = None, wait: Callable[[float], object] | None = None,
+                 board: Callable | None = None, history: Callable | None = None,
+                 list_symbols: Callable[[str], list[dict]] | None = None, token: Callable | None = None,
+                 store: Store | None = None, say: Callable[[str], None] | None = None):
+        self.config, self.basket = config, basket
+        self._read_book, self._token = read_book, token or tcbs.token
+        self._now = now or (lambda: rank.hanoi_now())
+        self._stop = threading.Event()
+        self._wait = wait or self._stop.wait
+        self._factories = {"board": board or tcbs_stream.BoardStream, "history": history or tcbs_stream.HistoryStream}
+        self._list_symbols = list_symbols or tcbs.list_symbols
+        self._store = store or Store(config)
+        self._say = say or print
+        self._events: queue.SimpleQueue = queue.SimpleQueue()
+        self._links: dict[str, _Link] = {}
+        self._state: SessionState | None = None  # of the session being followed
+        self._symbols: list[str] = []
+        self._previous: datetime | None = None  # when the last pass ended
+        self._done_day: str | None = None  # a day not to be followed any further
+        self._holiday: str | None = None
+        self._told_sleep: datetime | None = None
+        self._lost: set[str] = set()  # the streams whose loss was told
+        self._restart_at: dict[str, datetime] = {}
+        self._alive_since: datetime | None = None  # both streams, without a break
+        # Rows not stored yet, the newest of each key.
+        self._latest: dict[str, dict] = {}
+        self._indices: dict[str, dict] = {}
+        self._minutes: dict[tuple, dict] = {}
+        self._index_minutes: dict[tuple, dict] = {}
+        self._written: datetime | None = None
+        self._write_failed = False
+        self._unended: list[str] = []  # the session's minutes not finished yet
+        self._closed = False
+
+    def run(self) -> None:
+        while not self._stop.is_set():
+            self.step()
+            self._wait(self._pause())
+
+    def stop(self) -> None:
+        """Have ``run`` return; safe from any thread."""
+        self._stop.set()
+        for link in list(self._links.values()):
+            link.closed.set()
+
+    def step(self) -> None:
+        """One pass: take in what arrived, follow the clock, finish minutes, store."""
+        if self._closed:
+            return
+        now = self._now()
+        # Read before draining: a loss queued meanwhile then outranks the sign of life.
+        heard = self._heard()
+        self._drain()
+        if self._links and self._previous is not None and (now - self._previous).total_seconds() > _PASS_GAP:
+            for kind in list(self._links):
+                self._loss(kind, self._previous)
+            self._close_links(list(self._links))
+        self._alive(heard, now)
+        self._follow_clock(now)
+        if self._state is not None:
+            self._end_minutes(now, _MINUTE_DELAY)
+            self._collect_minutes()
+        if self._written is None or (now - self._written).total_seconds() >= _WRITE_EVERY:
+            self._write(now)
+        self._previous = self._now()
+
+    def close(self) -> None:
+        """Stop, store the finished minutes and close the streams and the database."""
+        self.stop()
+        if self._closed:
+            return
+        self._closed = True
+        now = self._now()
+        heard = self._heard()
+        self._drain()
+        self._alive(heard, now)
+        if self._state is not None:
+            self._end_minutes(now, 0)
+            self._collect_minutes()
+        self._collect_latest()
+        self._close_links(list(self._links))
+        self._write(now)
+        self._store.close()
+
+    def _pause(self) -> float:
+        if self._state is not None or self._minutes or self._index_minutes:
+            return 1
+        now = self._now()
+        return max(1, min(_ASLEEP_WAIT, (self._next_open(now) - now).total_seconds()))
+
+    # What the readers sent.
+
+    def _read(self, link: _Link) -> None:
+        """A reader thread's whole work."""
+        try:
+            for record in link.client.records():
+                self._events.put((link, "record", record))
+        except VendorNotConfiguredError:
+            self._events.put((link, "refused", None))
+        except VendorUnavailableError:
+            self._events.put((link, "gave_up", None))
+        except Exception as exc:  # noqa: BLE001 — the loop starts the stream again
+            logger.error("The %s stream's reader failed: %s: %s", link.kind, type(exc).__name__,
+                         redact_ids(str(exc)))
+            self._events.put((link, "gave_up", None))
+
+    def _drain(self) -> None:
+        for _ in range(self._events.qsize()):  # what comes meanwhile waits for the next pass
+            link, event, value = self._events.get()
+            if self._links.get(link.kind) is not link:
+                continue
+            if event == "record":
+                self._state.apply(value)
+            elif event == "signed_in":
+                self._signed_in(link, value)
+            elif event == "lost":
+                link.signed_in = False
+                self._loss(link.kind, value)
+            elif event == "gave_up":
+                now = self._now()
+                self._loss(link.kind, now)
+                self._close_links([link.kind])
+                self._restart_at[link.kind] = now + timedelta(seconds=_RESTART_AFTER)
+            else:
+                self._refused()
+
+    def _signed_in(self, link: _Link, at: datetime) -> None:
+        link.signed_in = True
+        self._alive_since = None
+        self._state.signed_in(link.kind, at)
+        connected = "Đã nối lại" if link.kind in self._lost else "Đã kết nối"
+        self._lost.discard(link.kind)
+        self._say(f"{connected} {_KINDS[link.kind]} lúc {at.astimezone(rank.HANOI):%H:%M:%S}.")
+
+    def _loss(self, kind: str, at: datetime) -> None:
+        self._alive_since = None
+        self._state.lost(kind, at)
+        if kind not in self._lost:
+            self._lost.add(kind)
+            self._say(f"Mất kết nối {_KINDS[kind]} lúc {at.astimezone(rank.HANOI):%H:%M:%S}, đang nối lại.")
+
+    def _refused(self) -> None:
+        """A refused token is not sent again: no stream for the rest of the day."""
+        now = self._now()
+        self._say("TCBS không nhận phiên đăng nhập: chạy `tradingagents login tcbs`.")
+        self._collect_latest()  # what arrived since the last write
+        for kind in list(self._links):
+            self._state.lost(kind, now)
+        self._end_session(now)
+
+    def _heard(self) -> dict[_Link, datetime]:
+        """When each signed-in client last had a frame."""
+        return {link: link.client.last_frame_at for link in self._links.values()
+                if link.client.signed_in and link.client.last_frame_at is not None}
+
+    def _alive(self, heard: dict[_Link, datetime], now: datetime) -> None:
+        current = 0
+        for link, at in heard.items():
+            if self._links.get(link.kind) is link and link.signed_in:
+                self._state.alive(link.kind, at)
+                current += (now - at).total_seconds() <= _SILENCE
+        if current < len(_KINDS):
+            self._alive_since = None
+        elif self._alive_since is None:
+            self._alive_since = now
+
+    # The clock.
+
+    def _follow_clock(self, now: datetime) -> None:
+        day = now.astimezone(rank.HANOI).date().isoformat()
+        if self._state is not None and (day != self._state.day or now >= _close_time(self._state.day)):
+            self._end_session(now)
+        in_hours = now.weekday() < 5 and rank.session_open(day, now)
+        if self._state is None and in_hours and day != self._done_day:
+            self._start_session(day, now)
+        if self._state is not None and self._is_holiday(now):
+            self._holiday = day
+            self._say("Hôm nay không có giao dịch (ngày nghỉ).")
+            self._end_session(now)
+        if self._state is not None:
+            if in_hours:
+                for kind in _KINDS:
+                    if kind not in self._links and now >= self._restart_at.get(kind, now):
+                        self._open(kind)
+        elif not in_hours or day == self._done_day:
+            until = self._next_open(now)
+            if until != self._told_sleep:
+                self._told_sleep = until
+                self._say(f"Ngoài phiên, ngủ đến {until:%H:%M} ngày {until:%d/%m/%Y}.")
+
+    def _next_open(self, now: datetime) -> datetime:
+        opening = now.astimezone(rank.HANOI).replace(hour=9, minute=0, second=0, microsecond=0)
+        if opening <= now:
+            opening += timedelta(days=1)
+        while opening.weekday() >= 5 or opening.date().isoformat() in (self._done_day, self._holiday):
+            opening += timedelta(days=1)
+        return opening
+
+    def _is_holiday(self, now: datetime) -> bool:
+        """Nothing dated today came, though something followed could have: from 09:20, after five
+        minutes of both streams alive."""
+        return (bool(self._state.followed) and not self._state.dated_today and (now.hour, now.minute) >= _HOLIDAY_FROM
+                and self._alive_since is not None and (now - self._alive_since).total_seconds() >= _HOLIDAY_ALIVE)
+
+    def _start_session(self, day: str, now: datetime) -> None:
+        self._state = SessionState(day)
+        self._unended = list(_TRADING_MINUTES)
+        self._lost.clear()
+        self._restart_at.clear()
+        self._alive_since = None
+        try:
+            self._symbols = [row["symbol"].upper() for row in self._list_symbols(self.basket)]
+        except Exception as exc:  # noqa: BLE001 — the indices are still followed
+            logger.warning("Basket %s unreadable: %s", self.basket, redact_ids(str(exc)))
+            self._symbols = []
+        self._state.follow(self._symbols, now)
+        if self._symbols:
+            self._say(f"Theo dõi {len(self._symbols)} mã rổ {self.basket}: {', '.join(self._symbols)}.")
+
+    def _end_session(self, now: datetime) -> None:
+        """Store what the session still holds, close the streams and follow this day no more."""
+        self._end_minutes(now, _MINUTE_DELAY)
+        self._collect_minutes()
+        self._collect_latest()
+        self._close_links(list(self._links))
+        self._done_day, self._state = self._state.day, None
+        self._write(now)
+
+    # The connections.
+
+    def _open(self, kind: str) -> None:
+        link = _Link(kind)
+        link.client = self._factories[kind](
+            silence_limit=_SILENCE, now=self._now, sleep=link.closed.wait,
+            on_connection=lambda connected, at: self._events.put((link, "signed_in" if connected else "lost", at)))
+        if self._symbols:
+            link.client.subscribe(self._symbols, _BOARD_CHANNELS if kind == "board" else _HISTORY_CHANNELS)
+        if kind == "board":
+            link.client.subscribe_indices(tuple(_INDEX_CODES))
+            if self._symbols:
+                link.client.request_snapshot(self._symbols, every_sign_in=True)
+        self._links[kind] = link
+        link.thread = threading.Thread(target=self._read, args=(link,), name=f"market-stream-{kind}", daemon=True)
+        link.thread.start()
+
+    def _close_links(self, kinds: list[str]) -> None:
+        """Retire the streams. Closing a socket can wait for the server, so it is not waited for
+        beyond a short limit."""
+        links = [self._links.pop(kind) for kind in kinds]
+        closers = []
+        for link in links:
+            link.closed.set()
+            closers.append(threading.Thread(target=link.client.close, name="market-stream-close", daemon=True))
+            closers[-1].start()
+        _within(closers + [link.thread for link in links])
+
+    # Storing.
+
+    def _end_minutes(self, now: datetime, delay: float) -> None:
+        start_of_day = datetime.fromisoformat(self._state.day).replace(tzinfo=rank.HANOI)
+        while self._unended:
+            start = start_of_day + timedelta(seconds=_TRADING_MINUTES[self._unended[0]])
+            if now < start + timedelta(seconds=60 + delay):
+                return
+            self._state.end_minute(self._unended.pop(0))
+
+    def _collect_minutes(self) -> None:
+        rows, index_rows = self._state.take_minutes()
+        self._minutes.update({(row["symbol"], row["day"], row["time"]): row for row in rows})
+        self._index_minutes.update({(row["code"], row["day"], row["time"]): row for row in index_rows})
+
+    def _collect_latest(self) -> None:
+        if self._state is not None:
+            self._latest.update({row["symbol"]: row for row in self._state.latest_rows()})
+            self._indices.update({row["code"]: row for row in self._state.index_rows()})
+
+    def _write(self, now: datetime) -> None:
+        """Everything pending in one transaction; a failed one is kept for the next."""
+        self._collect_latest()
+        pending = (self._latest, self._indices, self._minutes, self._index_minutes)
+        if not any(pending):
+            return
+        self._written = now
+        try:
+            self._store.write(*(rows.values() for rows in pending))
+        except sqlite3.Error as exc:
+            if not self._write_failed:
+                logger.warning("Storing the stream failed, will retry: %s", redact_ids(str(exc)))
+            self._write_failed = True
+            return
+        self._write_failed = False
+        for rows in pending:
+            rows.clear()

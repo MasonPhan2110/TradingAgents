@@ -10,7 +10,7 @@ import time as _time
 from collections import defaultdict
 from contextlib import closing
 from dataclasses import dataclass, field
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from statistics import mean
 
@@ -445,8 +445,17 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
     if not isinstance(bars, list):
         bars = []
     bars = [row for row in bars if isinstance(row, (tuple, list)) and len(row) > 7]
-    bar_days = sorted({row[2] for row in bars if len(row) > 7 and
-                       (row[2] < today if pre_open_or_weekend else row[2] <= today)}, reverse=True)
+    bar_days = []
+    for row in bars:
+        if len(row) <= 7 or not isinstance(row[2], str):
+            continue
+        try:
+            date.fromisoformat(row[2])
+        except ValueError:
+            continue
+        if row[2] < today if pre_open_or_weekend else row[2] <= today:
+            bar_days.append(row[2])
+    bar_days = sorted(set(bar_days), reverse=True)
     if today in bar_days:
         data.sessions = sorted(set(data.sessions + [today]), reverse=True)
         data.session_status = "today"

@@ -371,7 +371,9 @@ def _last_collect(config: dict) -> dict | None:
         return None
     conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=0.5)
     try:
-        row = conn.execute("SELECT day, at FROM collect_runs WHERE status = 'ok' ORDER BY at DESC LIMIT 1").fetchone()
+        row = conn.execute("SELECT day, at FROM collect_runs WHERE status = 'ok' "
+                           "AND substr(COALESCE(detail, ''), 1, ?) != ? ORDER BY at DESC LIMIT 1",
+                           (len(collect.ANALYSIS), collect.ANALYSIS)).fetchone()
     except sqlite3.Error:
         row = None
     finally:
@@ -520,7 +522,8 @@ def _collected(config: dict, day: str) -> list[tuple[datetime, str]]:
         # ``at`` is this machine's time: a day of margin, then told apart in Hanoi
         # a put-through record holds a floor, not a listing
         rows = conn.execute("SELECT at, symbol FROM collect_runs WHERE status = 'ok' AND kind != 'put_through' "
-                            "AND at >= date(?, '-1 day')", (day,)).fetchall()
+                            "AND substr(COALESCE(detail, ''), 1, ?) != ? AND at >= date(?, '-1 day')",
+                            (len(collect.ANALYSIS), collect.ANALYSIS, day)).fetchall()
     except sqlite3.Error:
         rows = []
     finally:

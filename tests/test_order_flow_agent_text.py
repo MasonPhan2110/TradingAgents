@@ -5,7 +5,8 @@ from datetime import datetime
 import pytest
 
 from tradingagents import collect, market_stream, rank
-from tradingagents.dataflows import order_flow
+from tradingagents.dataflows import order_flow, router
+from tradingagents.dataflows.errors import NoMarketDataError, VendorUnavailableError
 
 
 def _store(path):
@@ -27,20 +28,30 @@ def test_past_run_never_calls_get_and_excludes_later_dates(tmp_path):
     config, conn = _store(tmp_path / "market.db")
     for day in ("2026-11-03", "2026-11-04", "2026-11-05"):
         _window(conn, day, 100, 50)
+    conn.execute("INSERT INTO flow_ratio_1d VALUES ('FPT','2026-11-05','all',.7,.3,2.33,'month')")
+    conn.execute("INSERT INTO day_summary (symbol,day,foreign_buy,foreign_sell,foreign_room) VALUES ('FPT','2026-11-05',10,5,100)")
+    conn.execute("INSERT INTO ticks (symbol,day,seq,time,price,volume,side) VALUES ('FPT','2026-11-05',1,'10:00:00',100,10,'B')")
+    conn.execute("INSERT INTO put_through (floor,day,seq,symbol,price,volume,value,time) VALUES ('HOSE','2026-11-05',1,'FPT',100,10,1000,'10:00:00')")
+    conn.commit()
     conn.close()
     before = (tmp_path / "market.db").read_bytes()
 
-    def forbidden_get(*args, **kwargs):
-        pytest.fail("past run must not request any data")
+    requests = []
+
+    def fake_get(*args, **kwargs):
+        requests.append((args, kwargs))
 
     flow = order_flow.build(
         "FPT.VN", "2026-11-04", config=config,
-        now=datetime(2026, 11, 6, 10, tzinfo=rank.HANOI), get=forbidden_get,
+        now=datetime(2026, 11, 6, 10, tzinfo=rank.HANOI), get=fake_get,
     )
+    assert requests == []
     assert flow["session_day"] == "2026-11-04"
     assert "2026-11-05" not in repr(flow)
+    assert "2026-11-06" not in repr(flow)
     rendered = order_flow.render(flow)
     assert "2026-11-05" not in rendered
+    assert "2026-11-06" not in rendered
     assert "2026-11-04" in rendered
     assert (tmp_path / "market.db").read_bytes() == before
 
@@ -51,7 +62,9 @@ def test_non_vietnamese_symbol_returns_no_data_without_store_or_request(tmp_path
         pytest.fail("non-Vietnamese symbols must return before storage access")
 
     monkeypatch.setattr(order_flow, "_stored", forbidden)
-    text = order_flow.get_order_flow(symbol, "2026-11-04")
+    with pytest.raises(NoMarketDataError) as raised:
+        order_flow.get_order_flow(symbol, "2026-11-04")
+    text = router.no_data_available(raised.value)
     assert text.startswith("NO_DATA_AVAILABLE")
 
 
@@ -62,7 +75,9 @@ def test_past_without_stored_data_is_unavailable_and_names_current_day_limit(tmp
     monkeypatch.setattr(order_flow, "get_config", lambda: config)
     monkeypatch.setattr(rank, "hanoi_now", lambda: datetime(2026, 11, 6, 10, tzinfo=rank.HANOI))
     try:
-        text = order_flow.get_order_flow("FPT.VN", "2026-11-04")
+        with pytest.raises(VendorUnavailableError) as raised:
+            order_flow.get_order_flow("FPT.VN", "2026-11-04")
+        text = router.vendor_unavailable("get_order_flow", raised.value)
     finally:
         monkeypatch.undo()
     assert text.startswith("DATA_UNAVAILABLE")
@@ -81,6 +96,7 @@ def test_past_missing_requested_day_names_latest_stored_session(tmp_path):
     assert flow["session_day"] == "2026-11-03"
     assert "2026-11-04 had no stored session data" in text
     assert "latest stored session used: 2026-11-03" in text
+    assert "had not yet had a session" not in text
 
 
 def test_render_identifies_units_dates_sources_and_explains_groups():
@@ -147,7 +163,7 @@ def test_render_prints_each_available_figure_with_units_dates_and_source():
     }
     text = order_flow.render(flow)
     for expected in (
-        "buy 100 shares", "buy ratio 66.67%", "3 of 5 sessions, 2026-11-02 to 2026-11-06",
+        "buy volume 100 shares", "buy ratio 66.67%", "3 of 5 sessions, 2026-11-02 to 2026-11-06",
         "09:00:00", "500 shares", "10,000 VND", "200,000,000 VND", "board",
         "Order book", "imbalance 25.00%", "put_through",
     ):

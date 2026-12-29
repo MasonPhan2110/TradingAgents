@@ -96,6 +96,15 @@ def test_order_book_requires_live_session_data_and_computes_imbalance():
     assert _order_book(data, "2026-11-06", True, True)["imbalance"] == -1
 
 
+def test_order_book_does_not_treat_unknown_level_volume_as_zero():
+    data = _Data(summaries=[{
+        "day": "2026-11-06", "source": "board",
+        "bid1_volume": 10, "bid2_volume": None, "bid3_volume": 0,
+        "ask1_volume": 10, "ask2_volume": 0, "ask3_volume": 0,
+    }])
+    assert _order_book(data, "2026-11-06", True, True)["imbalance"] is None
+
+
 def test_put_through_zero_requires_all_floor_statuses_and_deal_values_stay_unknown():
     data = _Data(put_through=[{"day": "2026-11-06", "price": None, "volume": 10, "value": None}],
                  floor_statuses={"HOSE": "empty", "HNX": "ok", "UPCOM": "empty"})

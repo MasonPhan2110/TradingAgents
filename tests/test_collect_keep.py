@@ -7,7 +7,7 @@ from datetime import datetime
 import pytest
 
 from tests.test_collect import EVENING, Tcbs, _bar, _rows, _run
-from tests.test_collect_flow import TODAY, _full
+from tests.test_collect_flow import TODAY, _full, _minute
 from tradingagents import collect, rank
 from tradingagents.dataflows.vendors import tcbs_market
 from tradingagents.ui import views
@@ -130,6 +130,57 @@ def test_keep_records_rejected_checks_and_never_writes_their_rows(config):
     valid_ticks = collect.fetch_ticks(client, "HDB", TODAY, 250)
     assert collect.keep(config, [valid_ticks]) == {("HDB", "ticks"): "ok"}
     assert _rows(config, "SELECT side FROM ticks") == [("BU",), ("BU",)]
+
+
+@pytest.mark.parametrize("bad_day, expected", [(PREVIOUS, "mismatch"), (None, "undated")])
+def test_keep_rejects_unproven_flow_and_board_but_saves_valid_ticks(config, bad_day, expected):
+    tcbs = _full()
+    window = _minute(day=bad_day) if bad_day else {"t": "09:15", "bu": 60, "sd": 40}
+    tcbs.flow["HDB", "all"] = [window]
+    client = collect.Client(get=tcbs, sleep=lambda _: None)
+    board = tcbs_market.board(tickers=["HDB"], get=client.call)
+    items = [
+        collect.fetch_flow(client, "HDB", TODAY, 250),
+        collect.summary_item("HDB", TODAY, board["rows"][0], bad_day, 2, 250, EVENING),
+        collect.fetch_ticks(client, "HDB", TODAY, 250),
+    ]
+    assert [(item.kind, item.status) for item in items] == [
+        ("flow_15m", expected), ("day_summary", expected), ("ticks", "ok")
+    ]
+    assert all(not item.rows for item in items[:2])
+    collect.keep(config, items)
+    assert _rows(config, "SELECT * FROM flow_15m") == []
+    assert _rows(config, "SELECT * FROM day_summary") == []
+    assert _rows(config, "SELECT kind, status, rows FROM collect_runs ORDER BY kind") == [
+        ("day_summary", expected, 0), ("flow_15m", expected, 0), ("ticks", "ok", 2)
+    ]
+    assert _rows(config, "SELECT side FROM ticks") == [("BU",), ("BU",)]
+
+
+def test_keep_preserves_partial_flow_until_a_strict_improvement(config):
+    tcbs = _full()
+    del tcbs.flow["HDB", "wolf"]
+    client = collect.Client(get=tcbs, sleep=lambda _: None)
+    partial = collect.fetch_flow(client, "HDB", TODAY, 250)
+    assert partial.status == "partial"
+    collect.keep(config, [partial])
+    before = _rows(config, "SELECT * FROM collect_runs")
+    rows = _rows(config, "SELECT * FROM flow_15m ORDER BY investor_group, time")
+
+    tcbs.flow["HDB", "sheep"] = [_minute(buy=80)]
+    equal = collect.fetch_flow(client, "HDB", TODAY, 250)
+    worse = collect.fetch_flow(client, "HDB", TODAY, 50)
+    assert (equal.status, worse.status) == ("partial", "mismatch")
+    assert equal.rows != partial.rows
+    for item in (equal, worse):
+        assert collect.keep(config, [item]) == {("HDB", "flow_15m"): "partial"}
+        assert _rows(config, "SELECT * FROM collect_runs") == before
+        assert _rows(config, "SELECT * FROM flow_15m ORDER BY investor_group, time") == rows
+
+    tcbs.flow["HDB", "wolf"] = [_minute()]
+    improved = collect.fetch_flow(client, "HDB", TODAY, 250)
+    assert collect.keep(config, [improved]) == {("HDB", "flow_15m"): "ok"}
+    assert _rows(config, "SELECT count(*) FROM flow_15m") == [(4,)]
 
 
 def test_keep_rolls_back_all_writes_on_a_bad_item(config):

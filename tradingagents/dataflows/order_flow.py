@@ -435,7 +435,8 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
     if pre_open_or_weekend:
         data.session_status = "not_yet" if now.weekday() < 5 else "no_session"
     bars = [] if stored_today else collect.bars_page(client, code, int(now.timestamp()))
-    bar_days = sorted({row[2] for row in bars if len(row) > 7 and row[2] <= today}, reverse=True)
+    bar_days = sorted({row[2] for row in bars if len(row) > 7 and
+                       (row[2] < today if pre_open_or_weekend else row[2] <= today)}, reverse=True)
     if today in bar_days:
         data.sessions = sorted(set(data.sessions + [today]), reverse=True)
         data.session_status = "today"

@@ -670,6 +670,7 @@ class MarketStream:
         self._say = say or print
         self._events: queue.SimpleQueue = queue.SimpleQueue()
         self._links: dict[str, _Link] = {}
+        self._unread: dict[str, tuple[int, int]] = {}  # unknown and malformed frames of closed clients
         self._state: SessionState | None = None  # of the session being followed
         self._symbols: list[str] = []
         # Listings are read on helper threads, which answer through their own queue.
@@ -777,6 +778,15 @@ class MarketStream:
         self._close_links(list(self._links))
         self._write(now)
         self._store.close()
+        self._say_unread()
+
+    def _say_unread(self) -> None:
+        """How many frames the clients could not read; nothing when none was opened."""
+        if not self._unread:
+            return
+        counts = ", ".join(f"{name} {'/'.join(map(str, self._unread.get(kind, (0, 0))))}"
+                           for kind, name in _KINDS.items())
+        self._say(f"Khung tin lạ/hỏng: {counts}.")
 
     def _pause(self) -> float:
         if self._state is not None or self._minutes or self._index_minutes:
@@ -1073,6 +1083,11 @@ class MarketStream:
                                             name="market-stream-close", daemon=True))
             closers[-1].start()
         _within(closers + [link.thread for link in links])
+        for link in links:
+            unknown, malformed = self._unread.get(link.kind, (0, 0))
+            sent = vars(link.client)
+            self._unread[link.kind] = (unknown + sent.get("unknown_frames", 0),
+                                       malformed + sent.get("malformed_frames", 0))
 
     # Storing.
 

@@ -175,6 +175,20 @@ def test_quiet_minutes_of_the_closing_auction_have_rows_with_volume_zero():  # A
             for minute in minutes[1:]] == [(99000, 0, 0, 0, 1000)] * 15
 
 
+def test_the_opening_auction_has_quiet_rows_without_a_price_until_it_matches():  # AC-11
+    feed = Feed(start="08:59:00")
+    quiet = [f"09:{minute:02d}" for minute in range(15)]
+
+    rows = feed.end(*quiet)
+
+    assert [_pick(rows[("FPT", minute)], "price", "volume", "buy_volume", "sell_volume", "volume_total")
+            for minute in quiet] == [(None, 0, 0, 0, None)] * 15
+
+    feed.tick("09:15:00", total=5000, volume=5000)  # the auction's match
+
+    assert _pick(feed.row("09:15"), "price", "volume", "volume_total") == (100000, 5000, 5000)
+
+
 @pytest.mark.parametrize(("sent", "expected"), [
     ({"totalBUVol": 300}, (300, 0)),
     ({"totalSDVol": 100}, (0, 100)),

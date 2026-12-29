@@ -424,6 +424,58 @@ def test_a_listing_cleared_in_both_streams_is_written_as_unknown_not_left_as_it_
     assert _pick(row, *SHARED, *BOOK, "buy_total") == (None,) * 17
 
 
+@pytest.mark.parametrize("record", [
+    _bid(symbol="VCB"), _ask(symbol="VCB"), _match(symbol="VCB", total="9000", price="1"), _tick(symbol="VCB"),
+    _demand(symbol="VCB", totalBUVolAcc=5000), _board(3, {"symbol": "VCB", "buyForeignQtty": "1"}),
+    _board(4, {"symbol": "VCB", "ceilPrice": 1}), *_snapshot({**FULL, "symbol": "VCB"}),
+])
+def test_a_record_of_one_listing_leaves_the_others_alone(record):
+    state = _dated(_bid(), _match(), _band(), _foreign(), symbols=("FPT", "VCB"))
+    before = _row(state)
+
+    state.apply(record)
+
+    assert _row(state) == before
+
+
+def test_a_history_record_with_unknown_numbers_erases_nothing():
+    row = _row(_state(_tick(), _tick(total=None, value=None, price=None, sec=T + 1, change=None,
+                                     buyUpAcc=None, sellDownAcc=None)))
+
+    assert _pick(row, *SHARED, "buy_total", "sell_total") == (100000, 600, 1000, 1e8, 700, 300)
+
+
+def test_snapshot_prices_of_zero_or_less_are_unknown():
+    state = _state(*_snapshot({**FULL, "ceilPrice": "0", "floorPrice": "-1", "refPrice": "0",
+                               "matchPrice": "0", "bidPrice01": "0", "offerPrice01": "-5"}))
+
+    row = _row(state)
+    assert _pick(row, "ceiling", "floor", "reference", "price", "bid1_price", "ask1_price") == (None,) * 6
+    assert _pick(row, "bid1_volume", "ask1_volume", "volume_total") == (1000, 400, 18615600)
+
+
+def test_a_late_supply_and_demand_record_or_snapshot_never_lowers_a_total():
+    demand = _row(_state(_demand(sec=T + 60), _demand(sec=T, totalBUVolAcc=100, totalSDVolAcc=50)))
+    assert _pick(demand, "buy_total", "sell_total") == (900, 400)
+
+    board = _row(_state(_match(total="2000", price="100500"), *_snapshot({**FULL, "totalVolume": "1500"})))
+    assert _pick(board, "volume_total", "price") == (2000, 100500)
+
+
+def test_a_cleared_listing_is_stored_as_unknown(tmp_path):
+    state = _both()
+    store = market_stream.Store({"market_db_path": str(tmp_path / "market.db")})
+    store.write(latest=state.latest_rows())
+
+    state.signed_in("board", _at(10))
+    store.write(latest=state.latest_rows(), indices=state.index_rows())
+    store.close()
+
+    row = market_stream.latest(store.path, max_age=None, now=_at(60))["FPT"]
+    assert _pick(row, "bid1_price", "bid1_volume") == (None, None)
+    assert market_stream.latest_indices(store.path, max_age=None, now=_at(60))["VNINDEX"]["value"] is None
+
+
 def test_rows_go_into_the_tables(tmp_path):
     state = _both()
     store = market_stream.Store({"market_db_path": str(tmp_path / "market.db")})

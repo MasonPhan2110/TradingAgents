@@ -272,17 +272,20 @@ def _large_trades(data: _Data, day: str, threshold: float) -> dict:
     sell_value = sum(row["value"] for row in large if row["side"] == "sell")
     unsided_value = sum(row["value"] for row in large if row["side"] == "unsided")
     value = sum(row["value"] for row in large)
-    return dict(day=day, source="ticks", threshold=threshold, count=len(large), value=value,
+    source = trades[0].get("source", "ticks") if trades else "ticks"
+    return dict(day=day, source=source, threshold=threshold, count=len(large), value=value,
                 buy_value=buy_value, sell_value=sell_value, unsided_value=unsided_value,
                 share_of_value=value / all_value if all_value else None, largest=large[:5])
 
 
 def _price_levels(data: _Data, day: str) -> list[dict]:
     totals = defaultdict(float)
-    for row in _day_trades(data, day):
+    trades = _day_trades(data, day)
+    for row in trades:
         totals[row["price"]] += row["volume"]
     overall = sum(totals.values())
-    return [dict(day=day, source="ticks", price=price, volume=volume,
+    source = trades[0].get("source", "ticks") if trades else "ticks"
+    return [dict(day=day, source=source, price=price, volume=volume,
                  share_of_volume=volume / overall if overall else None)
             for price, volume in sorted(totals.items(), key=lambda item: (-item[1], item[0]))[:3]]
 
@@ -291,7 +294,8 @@ def _average_price(data: _Data, day: str) -> dict:
     trades = _day_trades(data, day)
     volume = sum(row["volume"] for row in trades)
     if volume:
-        return dict(day=day, price=sum(row["price"] * row["volume"] for row in trades) / volume, source="ticks")
+        return dict(day=day, price=sum(row["price"] * row["volume"] for row in trades) / volume,
+                    source=trades[0].get("source", "ticks"))
     summary = next((row for row in data.summaries if row.get("day") == day and row.get("average") is not None), None)
     if summary:
         return dict(day=day, price=summary["average"], source=summary.get("source", "day_summary"))
@@ -301,13 +305,15 @@ def _average_price(data: _Data, day: str) -> dict:
 def _order_book(data: _Data, day: str, provisional: bool, today: bool) -> dict:
     if not provisional or not today:
         return _missing("Order book is available only from today's in-session data")
-    row = next((row for row in reversed(data.summaries) if row.get("day") == day and row.get("source") == "board"), None)
+    row = next((row for row in reversed(data.summaries) if row.get("day") == day
+                and row.get("source") not in (None, "day_summary")), None)
     if row is None:
         return _missing("No current-session order book was served")
     bids = [dict(price=row.get(f"bid{i}_price"), volume=row.get(f"bid{i}_volume")) for i in range(1, 4)]
     asks = [dict(price=row.get(f"ask{i}_price"), volume=row.get(f"ask{i}_volume")) for i in range(1, 4)]
     bid, ask = sum(level["volume"] or 0 for level in bids), sum(level["volume"] or 0 for level in asks)
-    return dict(day=day, source="board", bids=bids, asks=asks, imbalance=(bid - ask) / (bid + ask) if bid + ask else None)
+    return dict(day=day, source=row.get("source"), bids=bids, asks=asks,
+                imbalance=(bid - ask) / (bid + ask) if bid + ask else None)
 
 
 def _put_through(data: _Data, day: str) -> dict:
@@ -318,7 +324,8 @@ def _put_through(data: _Data, day: str) -> dict:
         if missing:
             return _missing("No put-through deals; missing floor responses: " + ", ".join(missing))
     values = [row.get("value") for row in deals]
-    return dict(day=day, source="put_through", count=len(deals), volume=(sum(row["volume"] for row in deals)
+    source = deals[0].get("source", "put_through") if deals else "put_through"
+    return dict(day=day, source=source, count=len(deals), volume=(sum(row["volume"] for row in deals)
                 if all(row.get("volume") is not None for row in deals) else None),
                 value=(sum(values) if all(value is not None for value in values) else None),
                 largest=sorted((dict(row) for row in deals), key=lambda row: -(row.get("value") or 0))[:5])
@@ -353,11 +360,13 @@ def _build(symbol, as_of, *, config=None, now=None, get=None, fetch=True, large_
         result.update(active=active, intraday=intraday, groups=groups, foreign=_foreign(data, day, closed))
         result["large_trades"] = _large_trades(data, day, large_trade_value) if _day_trades(data, day) else _missing("No matched trades stored for the session")
         levels = _price_levels(data, day)
-        result["price_levels"] = dict(day=day, source="ticks", levels=levels) if levels else _missing("No matched trades stored for the session")
+        result["price_levels"] = dict(day=day, source=levels[0]["source"], levels=levels) if levels else _missing("No matched trades stored for the session")
         result["average_price"] = _average_price(data, day)
         result["order_book"] = _order_book(data, day, provisional, live and day == today)
         result["put_through"] = _put_through(data, day)
-    if any("missing" not in result[part] for part in ("active", "intraday", "groups", "foreign")):
+    if any("missing" not in result[part] for part in
+           ("active", "intraday", "groups", "foreign", "large_trades", "price_levels", "average_price",
+            "order_book")):
         return result, None
 
     reason = data.missing.get("store", "No order flow figures were stored for this listing on or before the requested day")

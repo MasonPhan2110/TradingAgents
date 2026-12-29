@@ -3,7 +3,7 @@
 import pytest
 
 from tradingagents import collect
-from tradingagents.dataflows.order_flow import _Data, _average_price, _large_trades, _order_book, _price_levels, _put_through, _stored
+from tradingagents.dataflows.order_flow import _Data, _average_price, _build, _large_trades, _order_book, _price_levels, _put_through, _stored
 
 
 TRADES = [
@@ -34,10 +34,39 @@ def test_large_trade_threshold_excludes_exact_value_and_includes_one_hundred_ove
     assert large["share_of_value"] == pytest.approx(200_000_100 / 400_000_100)
 
 
+def test_large_trade_side_values_largest_limit_and_build_threshold():
+    rows = [
+        {"day": "2026-11-06", "time": f"10:0{i}:00", "price": 100_000, "volume": v, "side": side}
+        for i, (v, side) in enumerate([(3000, "BU"), (2500, "SD"), (2200, "BU"),
+                                      (2100, "SD"), (2050, None), (2010, "BU")])
+    ]
+    data = _Data(trades=rows)
+    large = _large_trades(data, "2026-11-06", 200_000_000)
+    assert large["buy_value"] == 721_000_000
+    assert large["sell_value"] == 460_000_000
+    assert large["unsided_value"] == 205_000_000
+    assert len(large["largest"]) == 5
+    assert _large_trades(data, "2026-11-06", 250_000_000)["count"] == 1
+
+
 def test_price_levels_sorts_volume_then_lower_price_on_tie():
-    data = _Data(trades=[{"day": "2026-11-06", "price": p, "volume": v, "side": None} for p, v in
-                         [(12, 5), (10, 8), (11, 8), (13, 2)]])
-    assert [row["price"] for row in _price_levels(data, "2026-11-06")] == [10, 11, 12]
+    data = _Data(trades=[{"day": "2026-11-06", "price": p, "volume": v, "side": None}
+                         for p, v in [(12, 5), (10, 4), (10, 4), (11, 8), (13, 2)]])
+    levels = _price_levels(data, "2026-11-06")
+    assert [row["price"] for row in levels] == [10, 11, 12]
+    assert [row["volume"] for row in levels] == [8, 8, 5]
+    assert [row["share_of_volume"] for row in levels] == pytest.approx([8 / 23, 8 / 23, 5 / 23])
+
+
+def test_calculations_preserve_source_from_rows():
+    data = _Data(trades=[{"day": "2026-11-06", "price": 100, "volume": 3,
+                          "side": "buy", "source": "rest-trades"}],
+                 summaries=[{"day": "2026-11-06", "source": "stream_latest",
+                             "bid1_price": 99, "bid1_volume": 4, "ask1_price": 101, "ask1_volume": 2}])
+    assert _large_trades(data, "2026-11-06", 200)["source"] == "rest-trades"
+    assert _price_levels(data, "2026-11-06")[0]["source"] == "rest-trades"
+    assert _average_price(data, "2026-11-06")["source"] == "rest-trades"
+    assert _order_book(data, "2026-11-06", True, True)["source"] == "stream_latest"
 
 
 def test_average_price_uses_weighted_trade_average_then_summary_fallback():
@@ -96,3 +125,89 @@ def test_stored_reader_loads_tape_and_floor_coverage_read_only(tmp_path):
     assert data.trades == [{"day": "2026-11-06", "time": "10:00:00", "price": 20.0, "volume": 3.0,
                             "side": "BU", "source": "ticks"}]
     assert data.floor_statuses == {"HOSE": "ok", "HNX": "empty", "UPCOM": "empty"}
+
+
+def test_build_wires_stored_tape_figures_and_filters_put_through_rows(tmp_path):
+    config = {"market_db_path": str(tmp_path / "market.db")}
+    conn = collect.connect(config)
+    try:
+        with conn:
+            conn.execute("INSERT INTO collect_runs VALUES ('FPT', '2026-11-06', 'ticks', 'ok', 1, 1, '', 'then')")
+            trades = [(1, 100_000, 3000, "BU"), (2, 100_000, 2500, "SD"),
+                      (3, 99_000, 10, None)]
+            for seq, price, volume, side in trades:
+                conn.execute("INSERT INTO ticks VALUES ('FPT', '2026-11-06', ?, '10:00:00', ?, ?, ?, NULL, NULL)",
+                             (seq, price, volume, side))
+            conn.execute("INSERT INTO put_through VALUES ('HOSE', '2026-11-06', 1, 'FPT', 100000, 3, 300000, '10:00:00', NULL)")
+            conn.execute("INSERT INTO put_through VALUES ('HNX', '2026-11-06', 1, 'ABC', 200000, 9, 1800000, '10:01:00', NULL)")
+            conn.execute("INSERT INTO put_through VALUES ('HOSE', '2026-11-05', 1, 'FPT', 300000, 7, 2100000, '10:02:00', NULL)")
+            for floor, status in (("HOSE", "ok"), ("HNX", "empty"), ("UPCOM", "empty")):
+                conn.execute("INSERT INTO collect_runs VALUES (?, '2026-11-06', 'put_through', ?, 0, 1, '', 'then')",
+                             (floor, status))
+    finally:
+        conn.close()
+    result, error = _build("FPT", "2026-11-06", config=config,
+                           now=__import__("datetime").datetime(2026, 11, 7, 12))
+    assert error is None
+    assert result["large_trades"]["count"] == 2
+    assert result["large_trades"]["sell_value"] == 250_000_000
+    assert result["price_levels"]["levels"][0]["price"] == 100_000
+    assert result["average_price"]["source"] == "ticks"
+    assert result["put_through"]["count"] == 1
+    assert result["put_through"]["volume"] == 3
+    assert result["put_through"]["value"] == 300_000
+    assert result["put_through"]["largest"][0]["price"] == 100_000
+    custom, custom_error = _build("FPT", "2026-11-06", config=config,
+                                  now=__import__("datetime").datetime(2026, 11, 7, 12),
+                                  large_trade_value=260_000_000)
+    assert custom_error is None
+    assert custom["large_trades"]["threshold"] == 260_000_000
+    assert custom["large_trades"]["count"] == 1
+
+
+def test_build_with_no_tape_figures_marks_all_five_parts_missing(tmp_path):
+    config = {"market_db_path": str(tmp_path / "market.db")}
+    conn = collect.connect(config)
+    conn.close()
+    result, error = _build("FPT", "2026-11-06", config=config,
+                           now=__import__("datetime").datetime(2026, 11, 7, 12))
+    assert error is not None
+    assert all("missing" in result[part] for part in
+               ("large_trades", "price_levels", "average_price", "order_book", "put_through"))
+
+
+def test_build_with_only_ticks_returns_figures_without_vendor_error(tmp_path):
+    config = {"market_db_path": str(tmp_path / "market.db")}
+    conn = collect.connect(config)
+    try:
+        with conn:
+            conn.execute("INSERT INTO collect_runs VALUES ('FPT', '2026-11-06', 'ticks', 'ok', 1, 1, '', 'then')")
+            conn.execute("INSERT INTO ticks VALUES ('FPT', '2026-11-06', 1, '10:00:00', 100000, 3000, 'BU', NULL, NULL)")
+    finally:
+        conn.close()
+    result, error = _build("FPT", "2026-11-06", config=config,
+                           now=__import__("datetime").datetime(2026, 11, 7, 12))
+    assert error is None
+    assert result["large_trades"]["count"] == 1
+    assert result["price_levels"]["levels"][0]["volume"] == 3000
+    assert result["average_price"]["price"] == 100000
+    assert "missing" in result["put_through"]
+
+
+def test_build_never_uses_day_summary_book_as_live_order_book(tmp_path):
+    config = {"market_db_path": str(tmp_path / "market.db")}
+    conn = collect.connect(config)
+    try:
+        with conn:
+            conn.execute("INSERT INTO day_summary (symbol, day, average, bid1_price, bid1_volume, ask1_price, ask1_volume) VALUES ('FPT', '2026-11-06', 100, 99, 10, 101, 20)")
+    finally:
+        conn.close()
+    after_close, _ = _build("FPT", "2026-11-06", config=config,
+                            now=__import__("datetime").datetime(2026, 11, 6, 15, 1), fetch=False)
+    past_in_session, _ = _build("FPT", "2026-11-06", config=config,
+                               now=__import__("datetime").datetime(2026, 11, 7, 10, 0), fetch=False)
+    live_in_session, _ = _build("FPT", "2026-11-06", config=config,
+                               now=__import__("datetime").datetime(2026, 11, 6, 10, 0), fetch=False)
+    assert "missing" in after_close["order_book"]
+    assert "missing" in past_in_session["order_book"]
+    assert "missing" in live_in_session["order_book"]

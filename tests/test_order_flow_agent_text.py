@@ -149,6 +149,6 @@ def test_render_prints_each_available_figure_with_units_dates_and_source():
     for expected in (
         "buy 100 shares", "buy ratio 66.67%", "3 of 5 sessions, 2026-11-02 to 2026-11-06",
         "09:00:00", "500 shares", "10,000 VND", "200,000,000 VND", "board",
-        "put_through",
+        "Order book", "imbalance 25.00%", "put_through",
     ):
         assert expected in text

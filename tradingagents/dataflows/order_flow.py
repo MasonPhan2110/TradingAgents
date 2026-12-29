@@ -524,7 +524,11 @@ def render(flow: dict) -> str:
             lines.append(f"Price levels ({_period(part)}; {_source(part)}): " + "; ".join(
                 f"{_number(row.get('price'), 'VND')} with {_number(row.get('volume'), 'share')}" for row in levels) + ".")
         elif name == "Order book":
-            lines.append(f"Order book ({_period(part)}; {_source(part)}): 3 bid and ask levels; imbalance {part.get('imbalance')}.")
+            imbalance = _number(part.get("imbalance"), "ratio")
+            if imbalance is None:
+                lines.append(f"Order book ({_period(part)}; {_source(part)}): 3 bid and ask levels; imbalance unavailable — bid and ask volumes are both zero or incomplete.")
+            else:
+                lines.append(f"Order book ({_period(part)}; {_source(part)}): 3 bid and ask levels; imbalance {imbalance}.")
         elif name == "Put-through":
             lines.append(f"Put-through deals ({_period(part)}; {_source(part)}): {part.get('count', 0)} deals, "
                          f"{_number(part.get('volume'), 'share')}, {_number(part.get('value'), 'VND')}.")

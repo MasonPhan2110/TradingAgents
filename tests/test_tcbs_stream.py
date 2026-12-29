@@ -905,6 +905,19 @@ def test_requests_made_before_the_sign_in_go_out_right_after_it(signed_in):
     ]
 
 
+@pytest.mark.parametrize("not_an_acceptance", [
+    "d|33|15", "d|34|1", 'd|34|{"success": true}', "d|p|||", "d|0|{}", "d|0|not json",
+    'd|0|{"success": "true"}', BID,
+])
+def test_nothing_requested_is_sent_before_the_sign_in_is_accepted(signed_in, not_an_acceptance):
+    stream, connection, _ = fake_stream(sign_in=(not_an_acceptance,))
+    stream.subscribe(["FPT"], ["tm"])
+    stream.request_snapshot(["FPT"])
+    with pytest.raises(ts.VendorUnavailableError):  # no answer in ten seconds
+        next(stream.records())
+    assert connection.sent == [AUTH]
+
+
 def test_nothing_requested_is_sent_when_the_token_is_refused(signed_in):
     stream, connection, _ = fake_stream(sign_in=(REFUSED,))
     stream.subscribe(["FPT"], ["tm"])
@@ -1055,6 +1068,15 @@ def test_tmh_without_a_symbol_is_not_guessed(signed_in, requests):
     stream, _, reader = sign_in_stream(ts.BoardStream, TMH_UNNAMED)
     for method, symbols, channels in requests:
         getattr(stream, method)(symbols, channels)
+    assert next(reader).symbol is None
+
+
+def test_tmh_stops_taking_a_symbol_once_a_second_one_is_subscribed(signed_in):
+    stream, _, reader = sign_in_stream(ts.BoardStream, TMH_UNNAMED, TMH_UNNAMED)
+    stream.subscribe(["TCB"], ["tmh"])
+    stream.subscribe(["tcb.vn"], ["tm", "tmh"])  # the same code again is still one
+    assert next(reader).symbol == "TCB"
+    stream.subscribe(["VCB"], ["tmh"])
     assert next(reader).symbol is None
 
 

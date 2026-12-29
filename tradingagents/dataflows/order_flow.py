@@ -407,7 +407,7 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
     probe_unknown_bare = bare_symbol and re.fullmatch(r"[A-Z0-9]{3}", code) is not None and not has_listing_data
     pre_open_or_weekend = now.hour < 9 or now.weekday() >= 5
     live_session = stored_today and now.weekday() < 5 and rank.session_open(today, now)
-    preceding_weekday = (now.date() - timedelta(days=1 if now.weekday() < 5 else now.weekday() - 4)).isoformat()
+    preceding_weekday = _preceding_weekday(now)
     if pre_open_or_weekend:
         data.session_status = "not_yet" if now.weekday() < 5 else "no_session"
     if stored_today and not live_session and not probe_unknown_bare or (
@@ -417,7 +417,7 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
     # A fresh stream row is local evidence and remains useful even when REST is
     # disabled or TCBS cannot be reached.
     latest = None
-    if now.weekday() < 5 and rank.session_open(today, now):
+    if now.weekday() < 5 and rank.session_open(today, now) and "store" not in data.missing:
         try:
             from tradingagents import market_stream
 
@@ -448,7 +448,7 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
         try:
             quote = tcbs_market.board(tickers=[code], get=client.call)
         except NoMarketDataError:
-            if not bar_days:
+            if not bar_days and not has_listing_data:
                 raise
         if quote and quote.get("rows") and quote.get("trading_date"):
             quote_day = quote["trading_date"]
@@ -457,9 +457,10 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
                 data.sessions = sorted(set(data.sessions + [session]), reverse=True)
                 if quote_day < today:
                     data.session_status = "no_session"
-                for row in quote["rows"]:
-                    if row.get("symbol") == code:
-                        data.summaries.append(_board_summary(row, quote_day))
+                if quote_day == today and rank.session_open(today, now):
+                    for row in quote["rows"]:
+                        if row.get("symbol") == code:
+                            data.summaries.append(_board_summary(row, quote_day))
     if session is None:
         session = bar_days[0] if bar_days else None
     if session == today:
@@ -478,14 +479,19 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
             try:
                 quote = quote or tcbs_market.board(tickers=[code], get=client.call)
             except NoMarketDataError:
-                if not bar_days and probe_unknown_bare:
+                if not bar_days and probe_unknown_bare and not has_listing_data:
                     raise
                 return
             row = next((row for row in quote.get("rows", []) if row.get("symbol") == code), None)
             if row and quote.get("trading_date") == today:
                 data.summaries.append(_board_summary(row, today))
     elif rank.session_closed(session, now):
-        quote = quote or tcbs_market.board(tickers=[code], get=client.call)
+        try:
+            quote = quote or tcbs_market.board(tickers=[code], get=client.call)
+        except NoMarketDataError:
+            if not has_listing_data and not bar_days:
+                raise
+            return
         row = next((row for row in quote.get("rows", []) if row.get("symbol") == code), None)
         if row and quote.get("trading_date") == session:
             session_bars = [r for r in bars if len(r) > 7 and r[2] == session]
@@ -512,6 +518,11 @@ def _board_summary(row: dict, day: str) -> dict:
     return result
 
 
+def _preceding_weekday(now: datetime) -> str:
+    days = 3 if now.weekday() == 0 else (now.weekday() - 4 if now.weekday() >= 5 else 1)
+    return (now.date() - timedelta(days=days)).isoformat()
+
+
 def _build(symbol, as_of, *, config=None, now=None, get=None, fetch=True, large_trade_value=200_000_000):
     code = _code(symbol)
 
@@ -525,12 +536,12 @@ def _build(symbol, as_of, *, config=None, now=None, get=None, fetch=True, large_
     live = as_of == today
     until = as_of
     if live and (now.hour < 9 or now.weekday() >= 5):
-        until = (now.date() - timedelta(days=1 if now.weekday() < 5 else now.weekday() - 4)).isoformat()
+        until = _preceding_weekday(now)
     config = get_config() if config is None else config
     data = _stored(collect.db_path(config), code, until)
     if live and (now.hour < 9 or now.weekday() >= 5):
         data.session_status = "not_yet" if now.weekday() < 5 else "no_session"
-    if live and now.weekday() < 5 and rank.session_open(today, now):
+    if live and not fetch and now.weekday() < 5 and rank.session_open(today, now) and "store" not in data.missing:
         try:
             from tradingagents import market_stream
 

@@ -346,8 +346,29 @@ _WIRE_LOG.disabled = True
 _LOSSES = (OSError, WebSocketException)
 
 
-def _connect(url: str):
-    return ws_client.connect(url, ping_interval=None, max_size=_MAX_MESSAGE, logger=_WIRE_LOG)
+class _LibraryConnection:
+    """The library's connection, reading every message as bytes.
+
+    Left to decode a text frame itself, the library closes the connection on bytes
+    that are not UTF-8; the decoders here count such a frame and read on.
+    """
+
+    def __init__(self, connection):
+        self._connection = connection
+
+    def send(self, message: str) -> None:
+        self._connection.send(message)
+
+    def recv(self, timeout: float) -> bytes:
+        return self._connection.recv(timeout, decode=False)
+
+    def close(self) -> None:
+        self._connection.close()
+
+
+def _connect(url: str) -> _LibraryConnection:
+    return _LibraryConnection(
+        ws_client.connect(url, ping_interval=None, max_size=_MAX_MESSAGE, logger=_WIRE_LOG))
 
 
 class _Lost(Exception):
@@ -508,7 +529,7 @@ class _Stream:
         """The next frame, or None when there is none to handle."""
         try:
             return _lossy(self._wait, socket, timeout)
-        except UnicodeDecodeError:  # the library could not decode a text frame
+        except UnicodeDecodeError:  # a passed-in connection that decodes its own text
             self.malformed_frames += 1
             return None
 

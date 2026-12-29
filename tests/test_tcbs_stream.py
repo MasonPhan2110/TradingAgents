@@ -480,7 +480,7 @@ class FakeConnection:
         self.sent.append(message)
         self.sent_at.append(self.clock.time)
 
-    def recv(self, timeout):
+    def recv(self, timeout, decode=None):  # ``decode``: as the library's connection takes it
         assert timeout > 0 and self.clock.time < 3600, "the client would wait for ever"
         if not self.script or self.script[0][0] > timeout:
             if self.script:

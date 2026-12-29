@@ -1,7 +1,7 @@
 """TCBS's supply and demand, trades, board and put-through deals, read from sample answers."""
 
 import logging
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 
 import pytest
 
@@ -231,7 +231,7 @@ def test_today_is_hanoi_s_date_by_default(monkeypatch):
         @classmethod
         def now(cls, tz=None):
             # 20:00 UTC on 4 January is already 5 January in Hanoi.
-            return datetime(2027, 1, 4, 20, 0, tzinfo=timezone.utc).astimezone(tz)
+            return datetime(2027, 1, 4, 20, 0, tzinfo=UTC).astimezone(tz)
 
     monkeypatch.setattr(tcbs_market, "datetime", Clock)
     rows = tcbs_market.supply_demand_month("FPT", get=Get({"data": [{**MONTH_ROW, "t": "05/01"}]}))

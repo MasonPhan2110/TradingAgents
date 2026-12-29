@@ -40,6 +40,7 @@ def test_past_run_never_calls_get_and_excludes_later_dates(tmp_path):
 
     def fake_get(*args, **kwargs):
         requests.append((args, kwargs))
+        raise AssertionError("past runs must not send requests")
 
     flow = order_flow.build(
         "FPT.VN", "2026-11-04", config=config,
@@ -58,14 +59,26 @@ def test_past_run_never_calls_get_and_excludes_later_dates(tmp_path):
 
 @pytest.mark.parametrize("symbol", ["0700.HK", "AAPL", "NVDA", "VNINDEX", "^VN30", "VN30F1M", "41I1GB000", "BTC-USD"])
 def test_non_vietnamese_symbol_returns_no_data_without_store_or_request(tmp_path, monkeypatch, symbol):
-    def forbidden(*args, **kwargs):
-        pytest.fail("non-Vietnamese symbols must return before storage access")
+    from tradingagents.dataflows.vendors import tcbs
 
+    requests = []
+    storage_reads = []
+
+    def fake_get(*args, **kwargs):
+        requests.append((args, kwargs))
+
+    def forbidden(*args, **kwargs):
+        storage_reads.append((args, kwargs))
+        raise AssertionError("non-Vietnamese symbols must return before storage access")
+
+    monkeypatch.setattr(tcbs, "_get", fake_get)
     monkeypatch.setattr(order_flow, "_stored", forbidden)
     with pytest.raises(NoMarketDataError) as raised:
         order_flow.get_order_flow(symbol, "2026-11-04")
     text = router.no_data_available(raised.value)
     assert text.startswith("NO_DATA_AVAILABLE")
+    assert requests == []
+    assert storage_reads == []
 
 
 def test_past_without_stored_data_is_unavailable_and_names_current_day_limit(tmp_path):

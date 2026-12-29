@@ -16,11 +16,12 @@ import importlib.util
 import inspect
 import json
 import re
+import subprocess
 import sys
 import threading
 import time
 import tomllib
-from dataclasses import FrozenInstanceError
+from dataclasses import FrozenInstanceError, fields
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -369,3 +370,57 @@ def test_websockets_is_a_dependency_new_enough_to_turn_pings_off():
     project = tomllib.loads((ROOT / "pyproject.toml").read_text("utf-8"))
     assert "websockets>=15.0,<18" in project["project"]["dependencies"]
     assert "ping_interval" in inspect.signature(connect).parameters
+
+
+def test_importing_the_module_opens_no_connection():
+    script = (
+        "import socket, sys\n"
+        "def refuse(*args, **kwargs): sys.exit('a connection was opened')\n"
+        "socket.socket.connect = socket.socket.connect_ex = refuse\n"
+        "socket.create_connection = socket.getaddrinfo = refuse\n"
+        "import tradingagents.dataflows.vendors.tcbs_stream\n"
+    )
+    done = subprocess.run([sys.executable, "-c", script], cwd=ROOT, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+
+
+# --- every kind of record (AC-24, AC-25) ------------------------------------------
+
+
+BOARD_FRAMES = [BID, ASK, FOREIGN, BAND, SESSION, MATCH, HISTORY_MATCH, INDEX, PT_AD, PT_MATCH]
+HISTORY_FRAMES = [C001, C002S60, C002S900]
+
+
+@pytest.mark.parametrize(
+    "decode, frame",
+    [(ts.decode_board, f) for f in BOARD_FRAMES] + [(ts.decode_history, f) for f in HISTORY_FRAMES],
+)
+def test_every_record_keeps_the_time_it_was_given_and_the_json(decode, frame):
+    received = datetime(2026, 12, 29, 3, 0, 1, tzinfo=timezone.utc)
+    (record,) = decode(frame, received)
+    assert record.received_at is received
+    assert record.raw == json.loads(frame.split("|", 2)[2])
+
+
+def _numeric_values(record):
+    """The numeric fields of a record, the three of each price level apart."""
+    for field in fields(record):
+        value = getattr(record, field.name)
+        if field.type == "float | None" or field.type == float | None:
+            yield field.name, value
+        elif field.name in ("prices", "volumes"):
+            yield from ((f"{field.name}[{i}]", level) for i, level in enumerate(value))
+
+
+@pytest.mark.parametrize("unusable", [..., None, "", "n/a", "NaN", "Infinity", float("nan"), float("inf")])
+@pytest.mark.parametrize(
+    "decode, frame",
+    [(ts.decode_board, f) for f in BOARD_FRAMES] + [(ts.decode_history, f) for f in HISTORY_FRAMES],
+)
+def test_no_numeric_field_of_any_record_turns_unusable_into_a_number(decode, frame, unusable):
+    prefix, channel, text = frame.split("|", 2)
+    sent = {} if unusable is ... else dict.fromkeys(json.loads(text), unusable)
+    (record,) = decode(f"{prefix}|{channel}|{json.dumps(sent)}", NOW)
+    numbers = dict(_numeric_values(record))
+    assert numbers
+    assert numbers == dict.fromkeys(numbers)

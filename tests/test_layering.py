@@ -33,3 +33,20 @@ def test_vendor_libraries_are_imported_only_by_the_data_layer():
         if data_layer not in path.parents and _imports(path) & VENDOR_LIBRARIES
     )
     assert offenders == []
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("package", ["tradingagents", "cli"])
+@pytest.mark.parametrize(
+    "statement",
+    ["import websockets", "import websockets.sync.client", "from websockets.sync.client import connect"],
+)
+def test_a_websockets_import_outside_the_data_layer_is_caught(package, statement, tmp_path, monkeypatch):
+    for directory in ("tradingagents/dataflows", "cli"):
+        (tmp_path / directory).mkdir(parents=True)
+    (tmp_path / "tradingagents/dataflows/allowed.py").write_text(statement, encoding="utf-8")
+    (tmp_path / package / "offender.py").write_text(f"def f():\n    {statement}\n", encoding="utf-8")
+    monkeypatch.setitem(globals(), "ROOT", tmp_path)
+
+    with pytest.raises(AssertionError, match="offender"):
+        test_vendor_libraries_are_imported_only_by_the_data_layer()

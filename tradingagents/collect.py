@@ -39,6 +39,7 @@ from tradingagents import rank
 logger = logging.getLogger(__name__)
 
 RATE = 3.0                   # requests a second
+MAX_RATE = 9.0               # a pass stays under TCBS's ten, whatever rate is asked
 RETRY_WAITS = (5, 15, 45)    # seconds before each retry of a refused request
 BARS_PER_CALL = 250          # what TCBS serves at most
 TICKS_PER_PAGE = 100
@@ -78,6 +79,8 @@ CREATE TABLE IF NOT EXISTS put_through (
 
 # The kinds of ``collect_runs`` beside bars and the tape.
 NEW_KINDS = ("flow_15m", "day_summary", "put_through", "flow_ratio_1d")
+# TCBS's investor groups of supply and demand, in the order they are asked.
+INVESTOR_GROUPS = ("sheep", "wolf", "shark", "all")
 # A result never replaces a better one.
 STATUS_RANK = {"ok": 3, "partial": 2, "empty": 1, "undated": 0, "mismatch": 0}
 
@@ -241,6 +244,72 @@ def collect_ticks(conn: sqlite3.Connection, client: Client, symbol: str, day: st
             for i, r in enumerate(rows)])
     _record(conn, symbol, day, "ticks", "ok", len(rows), client.requests - start, f"tape {volume:,.0f}, bars {bar_volume:,.0f}")
     return "ok", len(rows)
+
+
+def _check_flow(got: dict[str, list[dict]], day: str, bar_volume: float) -> tuple[str, str]:
+    """``(status, detail)`` of the groups' windows as ``day``'s."""
+    rows = [r for windows in got.values() for r in windows]
+    if not rows:
+        return "empty", ""
+    if any(not r["at"] for r in rows):
+        return "undated", "a row without a timestamp"
+    others = sorted({r["at"][:10] for r in rows} - {day})
+    if others:
+        return "mismatch", f"rows dated {', '.join(others)}, bars {day}"
+    notes = []
+    missing = [group for group, windows in got.items() if not windows]
+    if missing:
+        notes.append(f"no rows for {', '.join(missing)}")
+    total, windows = None, got["all"]
+    if windows:
+        last = windows[-1]
+        parts = [last["buy_total"], last["sell_total"]]
+        if None in parts:
+            parts = [w[side] for w in windows for side in ("buy_volume", "sell_volume")]
+        total = None if None in parts else sum(parts)
+    if total is None:
+        notes.append("volume not compared with the bars")
+    elif total > bar_volume * (1 + VOLUME_TOLERANCE):
+        # A lower total is normal: auction trades have no aggressor.
+        return "mismatch", f"flow {total:,.0f}, bars {bar_volume:,.0f}"
+    return ("partial" if missing else "ok"), "; ".join(notes)
+
+
+def collect_flow(conn: sqlite3.Connection, client: Client, symbol: str, day: str, bar_volume: float) -> tuple[str, int]:
+    """Keep the listing's supply and demand by investor group, in 15-minute windows, as ``day``'s when
+    every row is dated that day. Returns ``(status, rows stored)``: ok, partial, already (kept
+    before), empty, undated or mismatch."""
+    from tradingagents.dataflows.errors import NoMarketDataError
+    from tradingagents.dataflows.vendors import tcbs_market
+
+    done = conn.execute("SELECT status FROM collect_runs WHERE symbol = ? AND day = ? AND kind = 'flow_15m'",
+                        (symbol, day)).fetchone()
+    if done and done[0] == "ok":
+        return "already", 0
+    start = client.requests
+    got = {}
+    for group in INVESTOR_GROUPS:
+        try:
+            got[group] = tcbs_market.supply_demand_windows(symbol, 15, group, get=client.call)
+        except NoMarketDataError:
+            got[group] = []
+    status, detail = _check_flow(got, day, bar_volume)
+    rows, write = [], None
+    if status in ("ok", "partial"):
+        rows = [(symbol, day, group, w["time"] or w["at"][11:19], w["buy_volume"], w["sell_volume"], w["buy_total"],
+                 w["sell_total"], w["buy_ratio"], w["sell_ratio"], w["buy_sell_ratio"])
+                for group, windows in got.items() for w in windows]
+
+        def write(c):
+            c.execute("DELETE FROM flow_15m WHERE symbol = ? AND day = ?", (symbol, day))
+            c.executemany("INSERT INTO flow_15m VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+
+    stored = _store(conn, symbol, day, "flow_15m", status, client.requests - start, detail, write, len(rows))
+    if not stored:
+        logger.warning("%s: %s's supply and demand came back %s: what was stored before is kept", symbol, day, status)
+    elif status not in ("ok", "empty"):
+        logger.warning("%s: %s's supply and demand is %s (%s)", symbol, day, status, detail)
+    return status, len(rows) if stored else 0
 
 
 def daily_bars(db_path_or_conn: str | Path | sqlite3.Connection, symbols: list[str]) -> list[dict]:
@@ -427,17 +496,23 @@ class Result:
     new_requests: int = 0
 
 
+def _tally(result: Result, kind: str, name: str, status: str, rows: int = 0) -> None:
+    """Count what a listing or floor got of one of ``NEW_KINDS``."""
+    result.new_statuses.setdefault(kind, {}).setdefault(status, []).append(name)
+    result.new_rows[kind] = result.new_rows.get(kind, 0) + rows
+
+
 def run(config: dict, symbols: list[str], backfill: bool = False, rate: float = RATE, get: Callable | None = None,
         sleep: Callable = time.sleep, progress: Callable[[str], None] | None = None,
         no_session: bool = False) -> Result:
-    """One pass over ``symbols``: bars first, since they date the tape. Stops when TCBS keeps refusing;
-    run it again to carry on. Raises ValueError while a session is trading, unless the caller knows
-    that today has none (``no_session``)."""
+    """One pass over ``symbols``: bars first, since they date the tape and the rest. Stops when TCBS keeps
+    refusing; run it again to carry on. Sends at most ``MAX_RATE`` requests a second. Raises ValueError
+    while a session is trading, unless the caller knows that today has none (``no_session``)."""
     now = rank.hanoi_now()
     if not no_session and rank.session_open(now.date().isoformat(), now):
         raise ValueError("the session is still trading: collect after 15:00, when the day's tape and bars are whole")
     say = progress or (lambda _msg: None)
-    client = Client(rate, get, sleep)
+    client = Client(min(rate, MAX_RATE), get, sleep)
     result = Result(symbols=len(symbols))
     started = time.monotonic()
     conn = connect(config)
@@ -452,11 +527,18 @@ def run(config: dict, symbols: list[str], backfill: bool = False, rate: float = 
                     continue
                 result.days.add(day)
                 status, rows = collect_ticks(conn, client, symbol, day, volume)
+                # Counted now, so that a refusal further on does not lose what is stored.
+                result.tick_rows += rows
+                result.statuses.setdefault(status, []).append(symbol)
+                before = client.requests
+                try:
+                    flow = collect_flow(conn, client, symbol, day, volume)
+                finally:
+                    result.new_requests += client.requests - before
+                _tally(result, "flow_15m", symbol, *flow)
             except Refused as exc:
                 result.stopped = f"{symbol}: {exc}"
                 break
-            result.tick_rows += rows
-            result.statuses.setdefault(status, []).append(symbol)
     finally:
         conn.close()
     result.requests, result.retries, result.seconds = client.requests, client.retries, time.monotonic() - started

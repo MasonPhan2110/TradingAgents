@@ -162,8 +162,9 @@ def _slot(row: dict, window: int) -> tuple[str | None, str | None]:
         return moment - timedelta(minutes=(moment.hour * 60 + moment.minute) % window, seconds=moment.second)
 
     at = None if stamp is None else start(datetime.fromisoformat(stamp)).isoformat(timespec="seconds")
-    time = None if clock is None else start(datetime.strptime(clock, "%H:%M:%S")).strftime("%H:%M:%S")
-    return at, time
+    if clock is None:  # the stamp shows the same clock: the minute stays in its window
+        return at, None if at is None else at[11:19]
+    return at, start(datetime.strptime(clock, "%H:%M:%S")).strftime("%H:%M:%S")
 
 
 def _windows(rows: list[dict], window: int) -> list[dict]:

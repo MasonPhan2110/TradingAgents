@@ -256,13 +256,23 @@ def test_full_run_continues_when_real_order_flow_has_no_data(tmp_path, monkeypat
     """The real order-flow implementation cannot prevent either market report."""
     from tradingagents import rank
     from tradingagents.dataflows import order_flow
-
+    from tradingagents.dataflows.errors import VendorNotConfiguredError
+    from tradingagents.dataflows.vendors import tcbs
     from tradingagents.dataflows.date_window import get_current_date
 
     live_day = get_current_date()
     live_datetime = datetime.fromisoformat(live_day).replace(hour=20)
-    monkeypatch.setattr(rank, "hanoi_now", lambda: rank.HANOI.localize(live_datetime))
+    monkeypatch.setattr(rank, "hanoi_now", lambda: live_datetime.replace(tzinfo=rank.HANOI))
+    monkeypatch.setitem(ARGS, "curr_date", live_day)
     monkeypatch.setitem(router.VENDOR_METHODS["get_order_flow"], "tcbs", order_flow.get_order_flow)
+    requests = []
+
+    def signed_out(path, params):
+        requests.append((path, params))
+        raise VendorNotConfiguredError("Not signed in; run `tradingagents login tcbs`.")
+
+    if ticker == "FPT.VN":
+        monkeypatch.setattr(tcbs, "_get", signed_out)
     model = OrderFlowRecordingModel()
     graph = _graph(tmp_path, monkeypatch, model, market_db_path=str(tmp_path / "market.db"))
 
@@ -271,6 +281,10 @@ def test_full_run_continues_when_real_order_flow_has_no_data(tmp_path, monkeypat
     assert signal == "Overweight"
     assert state["market_report"].strip()
     assert any(expected in result for result in model.tool_results)
+    if ticker == "FPT.VN":
+        assert requests
+        result = next(result for result in model.tool_results if "DATA_UNAVAILABLE" in result)
+        assert "AttributeError" not in result
 
 
 class LoopingModel(ScriptedModel):

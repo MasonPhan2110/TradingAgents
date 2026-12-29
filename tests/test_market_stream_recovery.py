@@ -465,8 +465,55 @@ def test_after_an_unexpected_error_the_loop_goes_on_a_minute_later(world, caplog
     assert DAY in {row["day"] for row in w.minutes().values()}
 
 
+@pytest.mark.parametrize("refusing", ["board", "history"])
+def test_waiting_for_a_sign_in_stops_the_basket_retries_and_keeps_looking_at_the_token(world, refusing):
+    token, listed = SignIn(), []
+    w = world(token=token)
+
+    def broken(basket):
+        listed.append(w.clock)
+        raise VendorUnavailableError("down")
+
+    w.loop._list_symbols = broken
+    w.step()
+    getattr(w, refusing).fail(VendorNotConfiguredError("refused"))
+    w.step()
+
+    w.until("13:40:00", every=10)
+
+    assert len(listed) == 1 and w.opened() == {"board": 1, "history": 1}
+    assert w.loop._pause() <= 10  # how long run() sleeps before it looks at the token again
+
+    token.value = NEW_TOKEN
+    w.clock += timedelta(seconds=10)
+    w.step()
+
+    assert len(listed) == 2 and w.opened() == {"board": 2, "history": 2}
+
+
+@pytest.mark.parametrize("failing", ["factory", "token"])
+def test_an_error_at_the_start_does_not_end_the_loop(world, caplog, failing):
+    w = world()
+    name = "_token" if failing == "token" else "_factories"
+    good = getattr(w.loop, name)
+    error = RuntimeError(f"start failed for {CUSTODY}")
+    setattr(w.loop, name, _raise(error) if failing == "token" else dict.fromkeys(good, _raise(error)))
+
+    w.loop.step()  # does not raise
+
+    assert "RuntimeError" in caplog.text and CUSTODY not in caplog.text
+
+    setattr(w.loop, name, good)
+    w.until("13:30:59")
+    assert w.opened() == {"board": 0, "history": 0}
+
+    w.until("13:31:01")
+
+    assert w.opened() == {"board": 1, "history": 1} and w.board.signed_in
+
+
 def _raise(error):
-    def fail(*_args):
+    def fail(*_args, **_kwargs):
         raise error
 
     return fail

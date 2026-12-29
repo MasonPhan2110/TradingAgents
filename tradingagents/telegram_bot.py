@@ -286,7 +286,7 @@ class Commands:
         return f"{added} lệnh khớp mới, {len(kept)} lệnh đã lưu hôm nay.", None
 
     def collect(self, _args):
-        from tradingagents import collect, rank
+        from tradingagents import collect, collect_summary, rank
         from tradingagents.dataflows.vendors import tcbs
 
         codes = [r["symbol"] for r in tcbs.list_symbols(self.basket)]
@@ -297,6 +297,8 @@ class Commands:
             return "Phiên còn đang giao dịch: chạy /collect sau 15:00.", None
         text = (f"{r.symbols} mã, ngày {', '.join(sorted(r.days)) or '-'}: thêm {r.bars_added:,} nến, {r.tick_rows:,} lệnh khớp, "
                 f"{r.requests:,} request. " + ", ".join(f"{k}: {len(v)}" for k, v in r.statuses.items()))
+        if r.new_statuses or r.new_requests:
+            text += "\nDữ liệu mới: " + "; ".join([*collect_summary.new_data(r), f"thêm {r.new_requests:,} request"]) + "."
         return text + (f"\nĐã dừng: {r.stopped}. Chạy lại để làm tiếp." if r.stopped else ""), None
 
     def report(self, args):

@@ -878,9 +878,11 @@ def collect(
     rate: Annotated[float, typer.Option("--rate", help="Requests a second; TCBS asks for under ten")] = 3.0,
     show: Annotated[bool, typer.Option("--status", help="Only show what is collected")] = False,
 ):
-    """Keep the day's one-minute bars and trade tapes in their own SQLite file. Run it after the close:
-    TCBS serves a tape for the current day only. Paced, and safe to run again: it carries on where it stopped."""
+    """Keep the day's one-minute bars, trade tapes, supply and demand by investor group, foreign trading and
+    room, and put-through deals in their own SQLite file. Run it after the close: TCBS serves them for the current
+    day only. Paced, and safe to run again: it carries on where it stopped."""
     from tradingagents import collect as collector
+    from tradingagents import collect_summary
     from tradingagents.dataflows.config import get_config
 
     config = get_config()
@@ -912,10 +914,21 @@ def collect(
         for key, listed in result.statuses.items():
             console.print(f"  Từng lệnh khớp, {words.get(key, key)}: {len(listed)} mã"
                           + (f" ({', '.join(listed)})" if key in ("mismatch", "empty", "no_bars") else ""))
+        for line in collect_summary.new_data(result, names=True):
+            console.print(f"  {escape(line)}")
+        if result.new_statuses or result.new_requests:
+            console.print(f"  Dữ liệu mới: thêm {result.new_requests:,} request.")
         if result.stopped:
             console.print(f"[red]Đã dừng vì TCBS từ chối: {escape(result.stopped)}. Chạy lại sau để làm tiếp.[/red]")
     _print_rows(["Ngày", "Mã có nến", "Số nến", "Mã có từng lệnh khớp", "Số lệnh khớp", "Lệch khối lượng"],
                 collector.status(config), title="Dữ liệu đã thu thập")
+    coverage = collector.flow_coverage(collector.db_path(config))
+    if coverage:
+        keys = ["day", "flow_symbols", "summary_symbols", "put_through_floors", "put_through_deals", "ratio_symbols"]
+        _print_rows(["Ngày", "Mã có cung cầu", "Mã có khối ngoại và room", "Số sàn", "Số thỏa thuận", "Mã có tỷ lệ từ tháng"],
+                    [[row[k] for k in keys] for row in coverage], title="Cung cầu, khối ngoại và thỏa thuận")
+    else:
+        console.print("Chưa có dữ liệu cung cầu, khối ngoại hay thỏa thuận.")
     if collector.db_path(config).exists():
         console.print(f"[dim]{collector.db_path(config)} ({collector.db_path(config).stat().st_size / 1e6:.1f} MB)[/dim]")
 

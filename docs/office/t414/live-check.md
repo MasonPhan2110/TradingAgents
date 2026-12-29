@@ -21,9 +21,29 @@ python docs/office/t414/probe.py many   .office-scratch/live   # about 1 minute:
 These three scenarios have not run past the sign-in yet, so expect to fix the script if the server differs from the
 documentation.
 
+## Second attempt, with the client itself: refused again
+
+2026-12-29, 10:30–10:31 Hanoi time, inside the morning session. The stored token was the same one, by then expired
+about 123.5 hours. Read only, no new sign-in.
+
+`BoardStream` (asked for FPT, VCB on `bp bi tm mp op fe tmh`) and then `HistoryStream` (asked for FPT, VCB on
+`C001 C002S60 C002S900`) each raised `VendorNotConfiguredError` within two seconds, naming error `211110`. The
+subscriptions were never sent, because the sign-in was not accepted.
+
+| Stream | Records per channel | `unknown_frames` | `malformed_frames` | `reconnects` |
+|---|---|---|---|---|
+| board | none | 0 | 0 | 0 |
+| history | none | 0 | 0 | 0 |
+
+So the client's handling of a refused token is verified against the real server. Its decoding of data frames is not:
+none arrived.
+
+`probe.py both` was run again at 10:31 for the open questions. The board stream answered `d|33|15`, then `d|0|` with
+error `211110`, then `d|34|1`, and the script stopped at the sign-in.
+
 ## The six questions
 
-Each was tried at 10:05 Hanoi time on 2026-12-29. No symbol was received on either stream.
+Each was tried at 10:05 and again at 10:30 Hanoi time on 2026-12-29. No symbol was received on either stream.
 
 | # | Question | Symbols | Evidence | Conclusion |
 |---|---|---|---|---|

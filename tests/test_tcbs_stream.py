@@ -590,7 +590,10 @@ def test_the_real_connection_has_no_automatic_ping_takes_large_messages_and_does
         return connection
 
     monkeypatch.setattr(sync_client, "connect", library_connect)
-    next(ts.BoardStream().records())
+    stream = ts.BoardStream()
+    next(stream.records())
+    stream.close()
+    assert connection.closes == 1
 
     ((url, kwargs),) = calls
     assert url == ts.BOARD_URL

@@ -451,3 +451,27 @@ def test_a_refusal_midway_stores_no_part_of_the_month(config):  # noqa: F811
     assert result.stopped.startswith("HDB:")
     assert _ratios(config) == [] and _records(config, "flow_ratio_1d") == []
     assert result.new_requests == 4 + 3 and "flow_ratio_1d" not in result.new_statuses
+
+
+def test_a_listing_without_bars_is_asked_no_month(config):  # noqa: F811
+    tcbs = Tcbs()
+    result = _run(config, tcbs)
+    assert _month_calls(tcbs) == [] and "flow_ratio_1d" not in result.new_statuses
+
+
+# --- boundaries of the summary ----------------------------------------------------
+
+def test_thirty_listings_take_one_board_request(config):  # noqa: F811
+    symbols = [f"A{i:02d}" for i in range(30)]
+    tcbs = _boarded(*(_quote(s) for s in symbols))
+    result = _run(config, tcbs, symbols)
+    assert [p["tickers"].split(",") for p in _board_calls(tcbs)] == [symbols]
+    assert result.new_rows["day_summary"] == 30 and len(_summaries(config)) == 30
+    assert sum(r[0] for r in _records(config, what="requests")) == 1
+
+
+@pytest.mark.parametrize("volume,status", [(238, "ok"), (237, "mismatch"), (None, "mismatch"), (0, "mismatch")])
+def test_the_board_s_volume_may_not_fall_short_of_the_bars_either(config, volume, status):  # noqa: F811
+    result = _run(config, _boarded(_quote(volume=volume), pages={"HDB": DAY}))       # the bars say 250
+    assert result.new_statuses["day_summary"] == {status: ["HDB"]}
+    assert bool(_summaries(config)) == (status == "ok")

@@ -128,6 +128,30 @@ def test_live_intraday_prefers_fresh_today_stream_row(monkeypatch, tmp_path):
     assert flow["order_book"]["source"] == "stream_latest"
 
 
+def test_live_intraday_uses_board_when_stream_row_is_stale(monkeypatch, tmp_path):
+    config = {"market_db_path": str(tmp_path / "absent.db"), "results_dir": str(tmp_path)}
+    monkeypatch.setattr(order_flow, "_stored", lambda *args: order_flow._Data(sessions=["2026-11-06"]))
+    from tradingagents import market_stream
+    from tradingagents.dataflows.vendors import tcbs_market
+
+    monkeypatch.setattr(market_stream, "latest", lambda *args, **kwargs: {})
+    board_calls = []
+    monkeypatch.setattr(tcbs_market, "board", lambda **kwargs: (
+        board_calls.append(kwargs["tickers"]) or {
+            "trading_date": "2026-11-06", "rows": [{"symbol": "FPT", "foreign_buy": 7,
+                "foreign_sell": 2, "foreign_room": 30, "bids": [], "asks": []}],
+        }
+    ))
+
+    flow = order_flow.build("FPT.VN", "2026-11-06", config=config,
+                            now=datetime.fromisoformat("2026-11-06T10:30:00+07:00"),
+                            get=lambda *args: {}, fetch=True)
+
+    assert board_calls == [["FPT"]]
+    assert flow["foreign"]["source"] == "board"
+    assert flow["foreign"]["buy_volume"] == 7
+
+
 def test_live_stored_session_still_fetches_missing_book_and_foreign(monkeypatch, tmp_path):
     config = {"market_db_path": str(tmp_path / "absent.db"), "results_dir": str(tmp_path)}
     monkeypatch.setattr(order_flow, "_stored", lambda *args: order_flow._Data(sessions=["2026-11-06"]))
@@ -164,6 +188,57 @@ def test_live_preopen_and_weekend_text_identifies_latest_session(monkeypatch, tm
     assert flow["provisional"] is False
     assert f"{day} had not yet had a session" in text
     assert f"{day};" not in text
+
+
+def test_live_weekday_holiday_uses_prior_dated_board_session(monkeypatch, tmp_path):
+    config = {"market_db_path": str(tmp_path / "absent.db"), "results_dir": str(tmp_path)}
+    monkeypatch.setattr(order_flow, "_stored", lambda *args: order_flow._Data(sessions=["2026-11-05"]))
+    from tradingagents import collect
+    from tradingagents.dataflows.vendors import tcbs_market
+
+    monkeypatch.setattr(collect, "bars_page", lambda *args: [])
+    monkeypatch.setattr(tcbs_market, "board", lambda **kwargs: {
+        "trading_date": "2026-11-05", "rows": [{"symbol": "FPT", "foreign_buy": 7,
+            "foreign_sell": 2, "foreign_room": 30, "average": 99, "bids": [], "asks": []}],
+    })
+    flow = order_flow.build("FPT.VN", "2026-11-06", config=config,
+                            now=datetime.fromisoformat("2026-11-06T10:30:00+07:00"),
+                            get=lambda *args: {}, fetch=True)
+    text = order_flow.render(flow)
+
+    assert flow["session_day"] == "2026-11-05"
+    assert flow["provisional"] is False
+    assert "2026-11-06" in text and "had not yet had a session" in text
+
+
+def test_live_read_failure_still_uses_rest_board(monkeypatch, tmp_path):
+    config = {"market_db_path": str(tmp_path / "unreadable.db"), "results_dir": str(tmp_path)}
+    (tmp_path / "unreadable.db").write_text("not a sqlite database")
+    from tradingagents import collect
+    from tradingagents.dataflows.vendors import tcbs_market
+
+    monkeypatch.setattr(collect, "bars_page", lambda *args: [])
+    monkeypatch.setattr(tcbs_market, "board", lambda **kwargs: {
+        "trading_date": "2026-11-06", "rows": [{"symbol": "FPT", "foreign_buy": 9,
+            "foreign_sell": 2, "foreign_room": 30, "average": 99, "bids": [], "asks": []}],
+    })
+    flow = order_flow.build("FPT.VN", "2026-11-06", config=config,
+                            now=datetime.fromisoformat("2026-11-06T10:30:00+07:00"),
+                            get=lambda *args: {}, fetch=True)
+
+    assert flow["session_day"] == "2026-11-06"
+    assert flow["foreign"]["buy_volume"] == 9
+
+
+def test_after_close_text_has_no_provisional_notice(monkeypatch, tmp_path):
+    config = {"market_db_path": str(tmp_path / "absent.db"), "results_dir": str(tmp_path)}
+    monkeypatch.setattr(order_flow, "_stored", lambda *args: order_flow._Data(sessions=["2026-11-06"]))
+    flow = order_flow.build("FPT.VN", "2026-11-06", config=config,
+                            now=datetime.fromisoformat("2026-11-06T15:00:00+07:00"),
+                            get=lambda *args: {}, fetch=False)
+
+    assert flow["provisional"] is False
+    assert "provisional" not in order_flow.render(flow)
 
 
 def test_live_in_session_text_puts_provisional_notice_before_figures(monkeypatch, tmp_path):

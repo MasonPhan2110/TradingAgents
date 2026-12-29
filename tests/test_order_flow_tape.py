@@ -23,6 +23,17 @@ def test_large_trades_uses_strict_value_threshold_and_counts_unsided_value():
     assert large["share_of_value"] == pytest.approx(200_020_000 / 700_020_000)
 
 
+def test_large_trade_threshold_excludes_exact_value_and_includes_one_hundred_over():
+    data = _Data(trades=[
+        {"day": "2026-11-06", "price": 10_000, "volume": 20_000, "side": "BU"},
+        {"day": "2026-11-06", "price": 100, "volume": 2_000_001, "side": "SD"},
+    ])
+    large = _large_trades(data, "2026-11-06", 200_000_000)
+    assert large["count"] == 1
+    assert large["value"] == 200_000_100
+    assert large["share_of_value"] == pytest.approx(200_000_100 / 400_000_100)
+
+
 def test_price_levels_sorts_volume_then_lower_price_on_tie():
     data = _Data(trades=[{"day": "2026-11-06", "price": p, "volume": v, "side": None} for p, v in
                          [(12, 5), (10, 8), (11, 8), (13, 2)]])
@@ -36,6 +47,8 @@ def test_average_price_uses_weighted_trade_average_then_summary_fallback():
     data.summaries = [{"day": "2026-11-06", "average": 17_500, "source": "day_summary"}]
     assert _average_price(data, "2026-11-06") == {
         "day": "2026-11-06", "price": 17_500, "source": "day_summary"}
+    data.summaries = [{"day": "2026-11-06", "average": 17_500, "source": "board"}]
+    assert _average_price(data, "2026-11-06")["source"] == "board"
 
 
 def test_order_book_requires_live_session_data_and_computes_imbalance():
@@ -46,6 +59,12 @@ def test_order_book_requires_live_session_data_and_computes_imbalance():
     assert _order_book(data, "2026-11-06", True, True)["imbalance"] == pytest.approx(0)
     assert "missing" in _order_book(data, "2026-11-06", False, True)
     assert "missing" in _order_book(data, "2026-11-06", True, False)
+    data.summaries[0].update({key: 0 for key in levels if key.endswith("_volume")})
+    assert _order_book(data, "2026-11-06", True, True)["imbalance"] is None
+    data.summaries[0].update({"bid1_volume": 10, "ask1_volume": 0})
+    assert _order_book(data, "2026-11-06", True, True)["imbalance"] == 1
+    data.summaries[0].update({"bid1_volume": 0, "ask1_volume": 10})
+    assert _order_book(data, "2026-11-06", True, True)["imbalance"] == -1
 
 
 def test_put_through_zero_requires_all_floor_statuses_and_deal_values_stay_unknown():
@@ -57,6 +76,8 @@ def test_put_through_zero_requires_all_floor_statuses_and_deal_values_stay_unkno
     assert _put_through(data, "2026-11-06")["count"] == 0
     del data.floor_statuses["UPCOM"]
     assert "missing" in _put_through(data, "2026-11-06")
+    data.put_through = [{"day": "2026-11-05", "price": 10, "volume": 1, "value": 10}]
+    assert _put_through(data, "2026-11-06")["missing"]
 
 
 def test_stored_reader_loads_tape_and_floor_coverage_read_only(tmp_path):

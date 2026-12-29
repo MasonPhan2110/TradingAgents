@@ -1306,6 +1306,35 @@ def test_what_is_still_subscribed_is_sent_again_after_a_reconnect(signed_in):
     assert connections[1].sent == [AUTH, "d|s|tk|tm+bp|VCB", "d|s|si|rt|1"]
 
 
+def test_put_through_floors_are_sent_again_after_a_reconnect(signed_in):
+    stream, _, connections = dialled_stream([ACCEPTED, BID, DROPPED], [ACCEPTED, ASK])
+    stream.subscribe_put_through([1, 2, 3])
+    reader = stream.records()
+    next(reader)
+    next(reader)
+    assert connections[1].sent == [AUTH, "d|s|pt|ptm+ptb+pts|1,2,3"]
+
+
+def test_history_subscriptions_still_active_are_sent_again_after_a_reconnect(signed_in):
+    stream, _, connections = dialled_stream(
+        [ACCEPTED, C001, DROPPED], [ACCEPTED, C001], cls=ts.HistoryStream)
+    stream.subscribe(["FPT", "VCB"])
+    reader = stream.records()
+    next(reader)
+    stream.unsubscribe(["VCB"], ["C002S60"])
+    next(reader)
+    assert connections[1].sent == [AUTH, "d|st|C001|FPT,VCB", "d|st|C002S60|FPT"]
+
+
+def test_a_reconnect_forgets_the_tmh_symbols_no_longer_subscribed(signed_in):
+    stream, _, connections = dialled_stream([ACCEPTED, BID, DROPPED], [ACCEPTED, TMH_UNNAMED])
+    stream.subscribe(["TCB", "VCB"], ["tmh"])
+    reader = stream.records()
+    next(reader)
+    stream.unsubscribe(["TCB"], ["tmh"])
+    assert next(reader).symbol == "VCB"
+
+
 def test_requests_made_while_waiting_to_reconnect_go_out_after_the_sign_in(signed_in):
     stream, clock, connections = dialled_stream([ACCEPTED, DROPPED], [ACCEPTED, BID])
 

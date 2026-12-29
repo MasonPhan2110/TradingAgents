@@ -103,7 +103,7 @@ def test_clients_share_eight_per_second_pacing_across_threads(monkeypatch):
 
 def test_live_intraday_day_comes_from_dated_bars_and_board(monkeypatch, tmp_path):
     config = {"market_db_path": str(tmp_path / "absent.db"), "results_dir": str(tmp_path)}
-    monkeypatch.setattr(order_flow, "_stored", lambda *args: order_flow._Data(sessions=["2026-11-05"]))
+    monkeypatch.setattr(order_flow, "_stored", lambda *args: order_flow._Data(sessions=["2026-11-04"]))
     from tradingagents import collect
     from tradingagents.dataflows.vendors import tcbs_market
 
@@ -261,6 +261,27 @@ def test_preopen_bare_code_probe_does_not_accept_board_date_today(monkeypatch, t
     flow = order_flow.build("FPT", "2026-11-06", config=config,
                             now=datetime.fromisoformat("2026-11-06T08:30:00+07:00"), get=lambda *args: {})
     assert flow["session_day"] == "2026-11-05"
+    assert flow["foreign"].get("day") != "2026-11-06"
+
+
+def test_preopen_dated_bars_do_not_make_today_the_session(monkeypatch, tmp_path):
+    config = {"market_db_path": str(tmp_path / "absent.db"), "results_dir": str(tmp_path)}
+    monkeypatch.setattr(order_flow, "_stored", lambda *args: order_flow._Data(sessions=["2026-11-04"]))
+    from tradingagents import collect
+    from tradingagents.dataflows.vendors import tcbs_market
+    monkeypatch.setattr(collect, "bars_page", lambda *args: [
+        ("FPT", "2026-11-06 08:30", "2026-11-06", 1, 1, 1, 1, 100),
+    ])
+    monkeypatch.setattr(tcbs_market, "board", lambda **kwargs: {
+        "trading_date": "2026-11-06", "rows": [{"symbol": "FPT", "foreign_buy": 9,
+            "foreign_sell": 2, "foreign_room": 30, "average": 99, "bids": [], "asks": []}],
+    })
+
+    flow = order_flow.build("FPT.VN", "2026-11-06", config=config,
+                            now=datetime.fromisoformat("2026-11-06T08:30:00+07:00"), get=lambda *args: {})
+
+    assert flow["session_day"] == "2026-11-04"
+    assert flow["provisional"] is False
     assert flow["foreign"].get("day") != "2026-11-06"
 
 

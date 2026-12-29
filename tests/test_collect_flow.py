@@ -711,3 +711,104 @@ def test_thirty_listings_add_these_requests(config, month_held, added):  # noqa:
                            f"WHERE kind IN ({', '.join(repr(k) for k in collect.NEW_KINDS)})")
     assert stored == [(added,)]
     assert [m for m in said if re.fullmatch(r"\S+ \(\d+/\d+\)", m)] == [f"{s} ({i}/30)" for i, s in enumerate(symbols, 1)]
+
+
+# --- boundaries of the floors and of the pass --------------------------------------
+
+def test_the_floors_are_asked_once_for_the_latest_session_day_of_the_pass(config):  # noqa: F811
+    older = [_bar("2026-11-03T02:15:00.000Z", 250)]
+    tcbs = _dealing({1: [_match()]}, pages={"HDB": older, "FPT": DAY})
+    _run(config, tcbs, ("HDB", "SHS", "FPT"))                                  # SHS has no bars
+    assert _floor_calls(tcbs) == FLOOR_NUMBERS
+    assert {r[1] for r in _floors(config)} == {TODAY} and [r[1] for r in _deals(config)] == [TODAY]
+
+
+@pytest.mark.parametrize("hour,minute,status", [(14, 59, "undated"), (15, 0, "ok")])
+def test_the_session_day_is_closed_from_three(config, monkeypatch, hour, minute, status):  # noqa: F811
+    monkeypatch.setattr(rank, "hanoi_now", lambda: datetime(2026, 11, 4, hour, minute, tzinfo=rank.HANOI))
+    result = _run(config, _dealing({1: [_match()]}), no_session=True)
+    assert "HOSE" in result.new_statuses["put_through"][status]
+
+
+def _third_pass(config, monkeypatch, second, third):  # noqa: F811
+    """HOSE's ``[_match("VIC"), _match()]`` on the 4th, ``second`` on the 5th, ``third`` on the 6th."""
+    _run(config, _dealing({1: [_match("VIC"), _match()]}))
+    result = None
+    for day, deals in ((5, second), (6, third)):
+        _at(monkeypatch, day)
+        bars = {"HDB": DAY + [_bar(f"2026-11-0{day}T02:15:00.000Z", 250)]}
+        result = _run(config, _dealing({1: deals}, pages=bars))
+    return result
+
+
+def test_only_the_latest_stored_list_is_compared(config, monkeypatch):  # noqa: F811
+    result = _third_pass(config, monkeypatch, [_match("BSR")], [_match("VIC"), _match()])
+    assert "HOSE" in result.new_statuses["put_through"]["ok"]
+
+
+def test_the_same_deals_in_another_order_are_another_list(config, monkeypatch):  # noqa: F811
+    result = _third_pass(config, monkeypatch, [], [_match(), _match("VIC")])
+    assert "HOSE" in result.new_statuses["put_through"]["ok"]
+
+
+def test_an_empty_day_does_not_hide_the_list_before_it(config, monkeypatch):  # noqa: F811
+    result = _third_pass(config, monkeypatch, [], [_match("VIC"), _match()])
+    assert "HOSE" in result.new_statuses["put_through"]["mismatch"]
+
+
+def test_one_deal_of_another_day_refuses_a_partly_dated_list(config):  # noqa: F811
+    result = _run(config, _dealing({1: [_match(), _match(time="20261103-07:05:00.000")]}))
+    assert "HOSE" in result.new_statuses["put_through"]["mismatch"] and _deals(config) == []
+
+
+@pytest.mark.parametrize("part", ["bsa-ext", "bsa-month", "tickerCommons", "putThroughSnaps"])
+def test_a_new_request_is_retried_and_counted(config, part):  # noqa: F811
+    tcbs, waits, failures = _full(), [], [VendorUnavailableError("429") for _ in range(3)]
+
+    def flaky(path, params):
+        if part in path and failures:
+            raise failures.pop()
+        return tcbs(path, params)
+
+    result = collect.run(config, ["HDB"], get=flaky, sleep=waits.append)
+    assert result.stopped is None and failures == [] and result.retries == 3
+    assert [w for w in waits if w >= 1] == [5, 15, 45]
+    assert result.requests == len(tcbs.calls) + 3 and result.new_requests == 4 + 4 + 1 + 3 + 3
+    assert any(0 < w < 1 for w in waits)                                       # paced between requests
+
+
+def test_after_a_stop_at_a_floor_the_next_pass_asks_only_what_is_left(config):  # noqa: F811
+    tcbs = _full()
+
+    def cut(path, params):
+        if params.get("floor") == 2:
+            raise VendorNotConfiguredError("run login")
+        return tcbs(path, params)
+
+    assert _run(config, cut).stopped.startswith("HNX:")
+    tcbs = _full()
+    _run(config, tcbs)
+    assert _floor_calls(tcbs) == [2, 3] and len(tcbs.calls) == 1 + 2             # bars and the two floors
+
+
+@pytest.mark.parametrize("spoil,kinds", [
+    ("undated", ("supply and demand", "day summary", "put-through deals")),
+    ("mismatch", ("supply and demand", "day summary", "put-through deals")),
+    ("partial", ("supply and demand", "month of ratios"))])
+def test_bad_new_data_is_logged_as_a_warning(config, caplog, monkeypatch, spoil, kinds):  # noqa: F811
+    tcbs = _full()
+    if spoil == "undated":
+        tcbs.flow = {key: [{"t": "09:15", "bu": 1, "sd": 1}] for key in tcbs.flow}
+        del tcbs.board["tradingDate"]
+        _at(monkeypatch, 5, 8)
+    elif spoil == "mismatch":
+        tcbs.flow = {key: [_minute(day="2026-11-03")] for key in tcbs.flow}
+        tcbs.board["tradingDate"] = "03/11/2026"
+        tcbs.deals = {n: {"match": [_match(time="20261103-07:05:00.000")]} for n in FLOOR_NUMBERS}
+    else:
+        del tcbs.flow["HDB", "wolf"], tcbs.month["HDB", "wolf"]
+    with caplog.at_level(logging.WARNING):
+        _run(config, tcbs)
+    for kind in kinds:
+        assert [r for r in caplog.records
+                if r.levelno == logging.WARNING and f"{kind} is {spoil}" in r.getMessage()], kind

@@ -628,9 +628,9 @@ def _assert_no_token(said):
 
 @pytest.mark.parametrize("answer, code", [
     (REFUSED, "211110"),
-    ('d|0|{"error": "expired %s"}' % FAKE_TOKEN, None),
-    ('d|0|{"success": false, "error_code": "%s", "message": "bad %s"}' % (AUTH[6:], FAKE_TOKEN), None),
-    ('d|0|{"error": {"code": 401, "message": "%s"}}' % FAKE_TOKEN, "401"),
+    ("d|0|" + json.dumps({"error": f"expired {FAKE_TOKEN}"}), None),
+    ("d|0|" + json.dumps({"success": False, "error_code": AUTH[6:], "message": f"bad {FAKE_TOKEN}"}), None),
+    ("d|0|" + json.dumps({"error": {"code": 401, "message": FAKE_TOKEN}}), "401"),
 ])
 def test_a_refused_token_is_a_configuration_error_that_does_not_repeat_it(signed_in, caplog, answer, code):
     caplog.set_level("DEBUG")
@@ -729,7 +729,7 @@ def test_other_control_frames_are_ignored(signed_in, caplog):
 
 
 def test_a_failed_subscription_warns_and_reading_goes_on(signed_in, caplog):
-    failed = 'd|34|{"success": false, "error_code": "123", "message": "no %s"}' % FAKE_TOKEN
+    failed = "d|34|" + json.dumps({"success": False, "error_code": "123", "message": f"no {FAKE_TOKEN}"})
     stream, _, _ = fake_stream(ts.BoardStream, failed, BID)
     assert next(stream.records()).channel == "1"
     assert [r.levelname for r in caplog.records] == ["WARNING"]
@@ -1432,7 +1432,7 @@ def _library_over_socketpair(monkeypatch, answer=None, *, gone=False):
 @pytest.mark.parametrize("cls", [ts.BoardStream, ts.HistoryStream])
 @pytest.mark.parametrize("answer", [
     REFUSED,
-    'd|0|{"success": false, "error_code": "%s", "message": "bad %s %s"}' % (AUTH[6:], FAKE_TOKEN, AUTH),
+    "d|0|" + json.dumps({"success": False, "error_code": AUTH[6:], "message": f"bad {FAKE_TOKEN} {AUTH}"}),
 ], ids=["refused", "refusal-repeats-the-token"])
 def test_a_refusal_on_the_librarys_connection_leaks_no_token(signed_in, monkeypatch, caplog, cls, answer):
     _log_everything(caplog)

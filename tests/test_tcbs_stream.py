@@ -1378,3 +1378,165 @@ def test_the_docstring_warns_that_a_reconnect_can_repeat_data():
     said = " ".join(ts.__doc__.split())
     assert "reconnect" in said
     assert "duplicates are not removed" in said
+
+
+# --- no token anywhere, with the library really logging (AC-30) -------------------
+
+
+def _log_everything(caplog):
+    """Every logger that exists, the library's included, at DEBUG."""
+    names = {"websockets", "websockets.client", "websockets.protocol", ts.__name__,
+             *logging.Logger.manager.loggerDict}
+    for name in names:
+        caplog.set_level(logging.DEBUG, logger=name)
+    caplog.set_level(logging.DEBUG)
+
+
+def _library_over_socketpair(monkeypatch, answer=None, *, gone=False):
+    """Make the library's ``connect`` give its own connection over a socket pair.
+
+    The server answers with ``answer``, or with ``gone`` has already hung up when
+    the client sends. Returns the failures of ``send`` and a function that closes
+    the server ends.
+    """
+    servers, failures = [], []
+
+    def library_connect(url, **kwargs):
+        ours, server = socket.socketpair()
+        servers.append(server)
+        protocol = ClientProtocol(parse_uri(url), state=OPEN, max_size=kwargs["max_size"],
+                                  logger=kwargs["logger"])
+        connection = sync_client.ClientConnection(
+            ours, protocol, ping_interval=kwargs["ping_interval"], close_timeout=0.1)
+        connection.response = Response(101, "Switching Protocols", Headers())
+        if answer:
+            server.sendall(Frame(OP_TEXT, answer.encode()).serialize(mask=False))
+        if gone:
+            server.close()
+        send = connection.send
+
+        def watched_send(message):
+            try:
+                send(message)
+            except Exception as exc:
+                failures.append(exc)
+                raise
+
+        connection.send = watched_send
+        return connection
+
+    monkeypatch.setattr(sync_client, "connect", library_connect)
+    return failures, lambda: [server.close() for server in servers]
+
+
+@pytest.mark.parametrize("cls", [ts.BoardStream, ts.HistoryStream])
+@pytest.mark.parametrize("answer", [
+    REFUSED,
+    'd|0|{"success": false, "error_code": "%s", "message": "bad %s %s"}' % (AUTH[6:], FAKE_TOKEN, AUTH),
+], ids=["refused", "refusal-repeats-the-token"])
+def test_a_refusal_on_the_librarys_connection_leaks_no_token(signed_in, monkeypatch, caplog, cls, answer):
+    _log_everything(caplog)
+    _, hang_up = _library_over_socketpair(monkeypatch, answer)
+    stream = cls(sleep=lambda seconds: None)
+    try:
+        with pytest.raises(ts.VendorNotConfiguredError) as error:
+            next(stream.records())
+    finally:
+        hang_up()
+        stream.close()
+    assert error.value.__context__ is None
+    assert error.value.__cause__ is None
+    _assert_no_token(_everything_said(error.value, stream, caplog))
+
+
+@pytest.mark.parametrize("cls", [ts.BoardStream, ts.HistoryStream])
+def test_a_loss_while_the_library_sends_the_sign_in_leaks_no_token(signed_in, monkeypatch, caplog, cls):
+    _log_everything(caplog)
+    failures, hang_up = _library_over_socketpair(monkeypatch, gone=True)
+    stream = cls(sleep=lambda seconds: None)
+    try:
+        with pytest.raises(ts.VendorUnavailableError) as error:
+            next(stream.records())
+    finally:
+        hang_up()
+        stream.close()
+    assert len(failures) == 11  # every attempt was lost at the sign-in itself
+    assert error.value.__context__ is None
+    assert "reconnecting" in caplog.text  # the client's own log was captured
+    _assert_no_token(_everything_said(error.value, stream, caplog))
+
+
+@pytest.mark.parametrize("cls", [ts.BoardStream, ts.HistoryStream])
+def test_a_connection_the_library_cannot_open_leaks_no_token(signed_in, monkeypatch, caplog, cls):
+    _log_everything(caplog)
+    library_connect = sync_client.connect
+
+    def to_a_server_that_hung_up(url, **kwargs):
+        ours, server = socket.socketpair()
+        server.close()
+        return library_connect(url, sock=ours, proxy=None, **kwargs)
+
+    monkeypatch.setattr(sync_client, "connect", to_a_server_that_hung_up)
+    stream = cls(sleep=lambda seconds: None)
+    with pytest.raises(ts.VendorUnavailableError) as error:
+        next(stream.records())
+    assert error.value.__context__ is None
+    _assert_no_token(_everything_said(error.value, stream, caplog))
+
+
+def test_the_logger_given_to_the_library_is_off_at_debug(signed_in, monkeypatch, caplog):
+    given = []
+
+    def library_connect(url, **kwargs):
+        given.append(kwargs["logger"])
+        return FakeConnection(Clock(), ACCEPTED, BID)
+
+    monkeypatch.setattr(sync_client, "connect", library_connect)
+    _log_everything(caplog)
+    with ts.BoardStream() as stream:
+        next(stream.records())
+    (wire,) = given
+    assert not wire.isEnabledFor(logging.DEBUG)
+    assert not wire.isEnabledFor(logging.CRITICAL)
+
+
+# --- each stream on its own (AC-36) -----------------------------------------------
+
+
+def _two_streams(board_script, history_script):
+    """Both clients behind one ``connect``; an exception script cannot be opened."""
+    clock, dialled = Clock(), []
+    scripts = {ts.BOARD_URL: board_script, ts.HISTORY_URL: history_script}
+
+    def connect(url):
+        dialled.append(url)
+        if isinstance(scripts[url], BaseException):
+            raise scripts[url]
+        return FakeConnection(clock, *scripts[url])
+
+    options = {"connect": connect, "now": lambda: NOW, "monotonic": clock.monotonic, "sleep": clock.sleep}
+    return ts.BoardStream(**options), ts.HistoryStream(**options), dialled
+
+
+@pytest.mark.parametrize("read, url", [(0, ts.BOARD_URL), (1, ts.HISTORY_URL)])
+def test_reading_one_stream_opens_no_connection_to_the_other(signed_in, read, url):
+    *streams, dialled = _two_streams([ACCEPTED, BID], [ACCEPTED, C001])
+    next(streams[read].records())
+    assert dialled == [url]
+
+
+@pytest.mark.parametrize("broken", [0, 1], ids=["board-fails", "history-fails"])
+@pytest.mark.parametrize("failure, error", [
+    (OSError("unreachable"), ts.VendorUnavailableError),
+    ([REFUSED], ts.VendorNotConfiguredError),
+], ids=["unreachable", "refused"])
+def test_a_failure_of_one_stream_leaves_the_other_reading(signed_in, broken, failure, error):
+    scripts = [[ACCEPTED, BID, BID], [ACCEPTED, C001, C001]]
+    scripts[broken] = failure
+    *streams, _ = _two_streams(*scripts)
+    healthy = streams[1 - broken].records()
+    first = next(healthy)
+    with pytest.raises(error):
+        next(streams[broken].records())
+    assert next(healthy).raw == first.raw
+    assert streams[1 - broken].reconnects == 0

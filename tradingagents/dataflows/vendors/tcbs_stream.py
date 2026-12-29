@@ -6,9 +6,10 @@
 * **history** (:data:`HISTORY_URL`, docs section 5.10): price per match or
   minute (``C001``) and supply and demand (``C002S60``, ``C002S900``).
 
-Live check, 2026-12-29 10:05 Hanoi time: the stored token had expired and TCBS
-refused it on both streams (error ``211110``), so none of these is verified
-(evidence in ``docs/office/t414/live-check.md``):
+Live check, 2026-12-29 10:05 and 10:30 Hanoi time (the second time with this
+client, asking for FPT and VCB): the stored token had expired and TCBS refused it
+on both streams (error ``211110``), so no data frame was received and none of
+these is verified (evidence in ``docs/office/t414/live-check.md``):
 
 1. Whether both streams can be open at once with one token: not verified.
 2. What ``C002S900`` means (foreign trading or 15-minute supply and demand):

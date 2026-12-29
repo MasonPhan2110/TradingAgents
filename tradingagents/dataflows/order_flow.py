@@ -97,7 +97,7 @@ def _stored(path: Path, symbol: str, until: str) -> _Data:
                              WHERE symbol = ? AND day < ? AND foreign_room IS NOT NULL ORDER BY day DESC LIMIT 1""",
                              (symbol, oldest))
                 data.summaries.extend(dict(row, source="day_summary") for row in room)
-            days_with_windows = {row["day"] for row in data.windows}
+            days_with_windows = {row["day"] for row in data.windows if row["investor_group"] == "all"}
             stream_days = [date for date in sessions if date not in days_with_windows]
             if "stream_1m" in tables and stream_days:
                 placeholders = ", ".join("?" for _ in stream_days)
@@ -133,9 +133,9 @@ def _window_start(clock: time) -> str:
 
 
 def _window_rows(data: _Data, day: str) -> tuple[list[dict], dict]:
-    stored = [row for row in data.windows if row["day"] == day]
+    stored = [row for row in data.windows if row["day"] == day and row["investor_group"] == "all"]
     if stored:
-        return [row for row in stored if row["investor_group"] == "all"], {"day": day, "source": stored[0]["source"]}
+        return stored, {"day": day, "source": stored[0]["source"]}
 
     buckets = defaultdict(list)
     for row in data.minutes:
@@ -208,7 +208,7 @@ def _active_and_groups(data: _Data, day: str, closed: list[str], now: datetime, 
         for wanted in _RANGES:
             groups[group][f"net_{wanted}"] = _over_sessions(closed, wanted, entries, "net_volume", sum,
                                                           "No matched volumes for this group in the closed sessions")
-    if not any(daily[group] for group in _GROUPS):
+    if daily.get("all", {}).get(day, {}).get("source") == "stream" or not any(daily[group] for group in _GROUPS):
         return active, intraday, _missing("No matched volumes by investor group")
     return active, intraday, dict(day=day, source="bsa-ext", **groups)
 

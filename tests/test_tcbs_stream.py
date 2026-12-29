@@ -17,6 +17,7 @@ import inspect
 import json
 import logging
 import re
+import socket
 import subprocess
 import sys
 import threading
@@ -30,10 +31,14 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from websockets.client import ClientProtocol
+from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosedError, InvalidURI
-from websockets.frames import OP_TEXT, Frame
+from websockets.frames import OP_BINARY, OP_TEXT, Frame
+from websockets.http11 import Response
 from websockets.protocol import OPEN, Protocol, Side
 from websockets.sync import client as sync_client
+from websockets.uri import parse_uri
 
 from tradingagents.dataflows.vendors import tcbs, tcbs_stream
 
@@ -822,3 +827,48 @@ def test_reading_can_stop_and_go_on_on_the_same_connection(signed_in):
     assert next(stream.records()).channel == "1"
     assert next(stream.records()).channel == "2"
     assert len(urls) == 1
+
+
+@pytest.mark.parametrize("cls, url, ping, frame", BOTH_STREAMS)
+def test_keepalives_go_out_between_data_frames_arriving_every_tenth_of_a_second(
+        signed_in, cls, url, ping, frame):
+    stream, connection, _ = fake_stream(cls, *[(0.1, frame)] * 200)
+    reader = stream.records()
+    for _ in range(200):
+        next(reader)
+    assert set(connection.sent[1:]) == {ping}
+    times = connection.sent_at + [connection.clock.time]
+    assert times[-1] >= 20 - 1e-6
+    assert max(later - earlier for earlier, later in pairwise(times)) <= 2
+
+
+# --- the library's own connection, over a local socket pair (no network) ----------
+
+
+@pytest.mark.parametrize("opcode", [OP_TEXT, OP_BINARY])
+def test_bytes_that_are_not_utf8_are_skipped_on_the_same_real_connection(
+        signed_in, monkeypatch, opcode):
+    ours, server = socket.socketpair()
+    connections = []
+
+    def library_connect(url, **kwargs):
+        protocol = ClientProtocol(parse_uri(url), state=OPEN, max_size=kwargs["max_size"],
+                                  logger=kwargs["logger"])
+        connections.append(sync_client.ClientConnection(
+            ours, protocol, ping_interval=kwargs["ping_interval"], close_timeout=0.1))
+        # There is no handshake here; without a response the library rejects every frame.
+        connections[-1].response = Response(101, "Switching Protocols", Headers())
+        for frame in (Frame(OP_TEXT, ACCEPTED.encode()), Frame(opcode, b"s|1|\xff"),
+                      Frame(OP_TEXT, BID.encode())):
+            server.sendall(frame.serialize(mask=False))
+        return connections[-1]
+
+    monkeypatch.setattr(sync_client, "connect", library_connect)
+    stream = ts.BoardStream()
+    try:
+        assert next(stream.records()).symbol == "TCB"
+        assert (stream.unknown_frames, stream.malformed_frames) == (0, 1)
+        assert len(connections) == 1
+    finally:
+        server.close()
+        stream.close()

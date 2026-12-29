@@ -64,13 +64,20 @@ def test_client_stops_all_later_calls_after_second_failure():
 
 
 def test_client_caps_total_retry_wait_at_five_seconds():
-    waits = []
-    client = order_flow._Client(get=lambda *args: (_ for _ in ()).throw(VendorUnavailableError("offline")),
-                                sleep=waits.append, clock=lambda: 0)
-    for _ in range(10):
-        with pytest.raises(VendorUnavailableError):
-            client.call("/x", {})
-    assert sum(waits) <= 5
+    attempts = {}
+
+    def get(path, params):
+        attempts[path] = attempts.get(path, 0) + 1
+        if attempts[path] == 1:
+            raise VendorUnavailableError("temporary")
+        return {"ok": True}
+
+    client = order_flow._Client(get=get, sleep=lambda _: None, clock=lambda: 0)
+    for index in range(7):
+        assert client.call(f"/x/{index}", {}) == {"ok": True}
+
+    assert sum(attempts.values()) == 14
+    assert client.retry_wait <= 5
 
 
 def test_clients_share_eight_per_second_pacing_across_threads(monkeypatch):

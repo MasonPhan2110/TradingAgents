@@ -432,14 +432,14 @@ class SessionState:
         given out whose streams turn out to have been both dead comes again with every figure None."""
         if not self.dated_today or self._changed_from is None:
             return [], []
-        times = sorted(time for time in self._finished if self._start(time) + 60 > self._changed_from)
+        changed = sorted(minute for minute in self._finished if self._start(minute) + 60 > self._changed_from)
         self._changed_from = None
         rows, index_rows = [], []
-        for time in times:
-            start = self._start(time)
+        for minute in changed:
+            start = self._start(minute)
             end = start + 60
             board_up, history_up = self._alive_at("board", end), self._alive_at("history", end)
-            listings, indices = self._frozen[time]
+            listings, indices = self._frozen[minute]
             for symbol, since in self.followed.items():
                 if since.timestamp() >= end:
                     continue
@@ -448,9 +448,9 @@ class SessionState:
                     complete = since.timestamp() <= start and self._covered("history", start, end)
                     values = self._minute_values(symbol, int(start), listings.get(symbol, {}) if board_up else {},
                                                  history_up, complete)
-                self._give(rows, "stream_1m", symbol, time, values)
+                self._give(rows, "stream_1m", symbol, minute, values)
             for code in _INDEX_CODES.values():
-                self._give(index_rows, "stream_index_1m", code, time, indices.get(code) if board_up else None)
+                self._give(index_rows, "stream_index_1m", code, minute, indices.get(code) if board_up else None)
         return rows, index_rows
 
     def _minute_values(self, symbol: str, start: int, board: dict, history_up: bool, complete: bool) -> dict:

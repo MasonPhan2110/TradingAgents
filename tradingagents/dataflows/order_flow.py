@@ -38,10 +38,15 @@ class _Client:
         self.sleep = sleep or _time.sleep
         self.clock = clock or _time.monotonic
         self.requests = 0
+        self.failed = False
+        self.retry_wait = 0.0
 
     def call(self, path, params):
         global _PACE_LAST
         from tradingagents import collect
+
+        if self.failed:
+            raise VendorUnavailableError("TCBS request failed")
 
         for attempt in range(2):
             with _PACE_LOCK:
@@ -54,15 +59,20 @@ class _Client:
                 try:
                     return self.get(path, params)
                 except VendorNotConfiguredError:
+                    self.failed = True
                     raise
                 except collect.Refused:
+                    self.failed = True
                     raise VendorUnavailableError("TCBS request failed") from None
                 except VendorError:
                     error = VendorUnavailableError("TCBS request failed")
             if attempt:
+                self.failed = True
                 raise error
             logger.warning("TCBS order-flow request failed (%s); retrying once", type(error).__name__)
-            self.sleep(1.0)
+            delay = min(1.0, max(0.0, 5.0 - self.retry_wait))
+            self.retry_wait += delay
+            self.sleep(delay)
         raise VendorUnavailableError("TCBS request failed")
 
 
@@ -80,6 +90,7 @@ class _Data:
     floor_statuses: dict[str, str] = field(default_factory=dict)
     floor_status_day: str | None = None
     missing: dict[str, str] = field(default_factory=dict)
+    session_status: str | None = None
 
 
 def _code(symbol: str) -> str:
@@ -397,12 +408,38 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
     pre_open_or_weekend = now.hour < 9 or now.weekday() >= 5
     live_session = stored_today and now.weekday() < 5 and rank.session_open(today, now)
     preceding_weekday = (now.date() - timedelta(days=1 if now.weekday() < 5 else now.weekday() - 4)).isoformat()
+    if pre_open_or_weekend:
+        data.session_status = "not_yet" if now.weekday() < 5 else "no_session"
     if stored_today and not live_session and not probe_unknown_bare or (
             pre_open_or_weekend and data.sessions and data.sessions[0] == preceding_weekday and not probe_unknown_bare):
         return
 
+    # A fresh stream row is local evidence and remains useful even when REST is
+    # disabled or TCBS cannot be reached.
+    latest = None
+    if now.weekday() < 5 and rank.session_open(today, now):
+        try:
+            from tradingagents import market_stream
+
+            latest = market_stream.latest(collect.db_path(config), [code], now=now, max_age=60).get(code)
+        except (sqlite3.Error, OSError, ValueError):
+            latest = None
+        if latest and latest.get("day") == today:
+            if not any(row.get("source") == "stream_latest" and row.get("day") == today for row in data.summaries):
+                data.summaries.append(dict(latest, day=today, source="stream_latest"))
+            data.sessions = sorted(set(data.sessions + [today]), reverse=True)
+            data.session_status = "today"
+            stored_today = True
+            live_session = True
+
+    if pre_open_or_weekend:
+        data.session_status = "not_yet" if now.weekday() < 5 else "no_session"
     bars = [] if stored_today else collect.bars_page(client, code, int(now.timestamp()))
-    bar_days = sorted({row[2] for row in bars if len(row) > 7 and row[2] <= today}, reverse=True)
+    bar_days = sorted({row[2] for row in bars if len(row) > 7 and
+                       (row[2] < today if pre_open_or_weekend else row[2] <= today)}, reverse=True)
+    if today in bar_days:
+        data.sessions = sorted(set(data.sessions + [today]), reverse=True)
+        data.session_status = "today"
     session = today if stored_today else None
     quote = None
     # Prior bars do not prove today's in-session date. Ask the board once and
@@ -415,13 +452,18 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
                 raise
         if quote and quote.get("rows") and quote.get("trading_date"):
             quote_day = quote["trading_date"]
-            if quote_day <= today:
+            if quote_day <= today and not (pre_open_or_weekend and quote_day == today):
                 session = quote_day
+                data.sessions = sorted(set(data.sessions + [session]), reverse=True)
+                if quote_day < today:
+                    data.session_status = "no_session"
                 for row in quote["rows"]:
                     if row.get("symbol") == code:
                         data.summaries.append(_board_summary(row, quote_day))
     if session is None:
         session = bar_days[0] if bar_days else None
+    if session == today:
+        data.session_status = "today"
     if session is None:
         return
     data.sessions = sorted(set(data.sessions + [session]), reverse=True)
@@ -429,14 +471,9 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
         data.floor_statuses = {}
         data.floor_status_day = None
     if session == today and now.weekday() < 5 and rank.session_open(today, now):
-        try:
-            from tradingagents import market_stream
-
-            latest = market_stream.latest(collect.db_path(config), [code], now=now, max_age=60).get(code)
-        except (sqlite3.Error, OSError, ValueError):
-            latest = None
         if latest and latest.get("day") == today:
-            data.summaries.append(dict(latest, day=today, source="stream_latest"))
+            if not any(row.get("source") == "stream_latest" and row.get("day") == today for row in data.summaries):
+                data.summaries.append(dict(latest, day=today, source="stream_latest"))
         else:
             try:
                 quote = quote or tcbs_market.board(tickers=[code], get=client.call)
@@ -491,6 +528,19 @@ def _build(symbol, as_of, *, config=None, now=None, get=None, fetch=True, large_
         until = (now.date() - timedelta(days=1 if now.weekday() < 5 else now.weekday() - 4)).isoformat()
     config = get_config() if config is None else config
     data = _stored(collect.db_path(config), code, until)
+    if live and (now.hour < 9 or now.weekday() >= 5):
+        data.session_status = "not_yet" if now.weekday() < 5 else "no_session"
+    if live and now.weekday() < 5 and rank.session_open(today, now):
+        try:
+            from tradingagents import market_stream
+
+            latest = market_stream.latest(collect.db_path(config), [code], now=now, max_age=60).get(code)
+            if latest and latest.get("day") == today:
+                data.summaries.append(dict(latest, day=today, source="stream_latest"))
+                data.sessions = sorted(set(data.sessions + [today]), reverse=True)
+                data.session_status = "today"
+        except (sqlite3.Error, OSError, ValueError):
+            pass
     if live and fetch:
         client = _Client(get=get)
         try:
@@ -504,9 +554,14 @@ def _build(symbol, as_of, *, config=None, now=None, get=None, fetch=True, large_
             logger.warning("TCBS order-flow data unavailable (%s)", type(exc).__name__)
             data.missing["rest"] = "TCBS returned an unexpected answer"
     day = data.sessions[0] if data.sessions else None
+    if live and day and day != today and data.session_status is None:
+        if now.weekday() >= 5:
+            data.session_status = "no_session"
+        elif now.hour < 9:
+            data.session_status = "not_yet"
     provisional = live and day is not None and rank.session_open(day, now)
     result = dict(symbol=code, as_of=as_of, session_day=day, provisional=provisional,
-                  taken_at=now.isoformat() if live else None)
+                  taken_at=now.isoformat() if live else None, session_status=data.session_status)
     if day is None:
         reason = data.missing.get("store", "No data stored on or before the requested day")
         result.update((part, _missing(reason)) for part in ("active", "intraday", "groups", "foreign", *_UNIMPLEMENTED))
@@ -591,7 +646,13 @@ def render(flow: dict) -> str:
     if flow.get("provisional"):
         lines.append(f"Reading taken at {flow.get('taken_at')}; these in-session figures are provisional, not final.")
     elif flow.get("taken_at") and flow.get("as_of") != day:
-        lines.append(f"{flow.get('as_of')} had not yet had a session; figures below use {day}.")
+        status = flow.get("session_status")
+        if status == "not_yet":
+            lines.append(f"{flow.get('as_of')} had not yet had a session; figures below use {day}.")
+        elif status == "no_session":
+            lines.append(f"{flow.get('as_of')} had no session; figures below use {day}.")
+        else:
+            lines.append(f"Today's session could not be read; figures below use the latest available session, {day}.")
 
     active = flow.get("active", {})
     if _is_missing(active):

@@ -104,6 +104,86 @@ def test_live_intraday_day_comes_from_dated_bars_and_board(monkeypatch, tmp_path
     assert flow["foreign"]["buy_volume"] == 2
 
 
+def test_live_intraday_prefers_fresh_today_stream_row(monkeypatch, tmp_path):
+    config = {"market_db_path": str(tmp_path / "absent.db"), "results_dir": str(tmp_path)}
+    monkeypatch.setattr(order_flow, "_stored", lambda *args: order_flow._Data())
+    from tradingagents import collect, market_stream
+    from tradingagents.dataflows.vendors import tcbs_market
+
+    monkeypatch.setattr(collect, "bars_page", lambda *args: [
+        ("FPT", "2026-11-06 10:00", "2026-11-06", 1, 1, 1, 1, 100),
+    ])
+    row = {"day": "2026-11-06", "price": 100, "average": 99, "volume_total": 100,
+           "foreign_buy": 8, "foreign_sell": 3, "foreign_room": 40,
+           "bid1_price": 99, "bid1_volume": 4, "ask1_price": 101, "ask1_volume": 2}
+    monkeypatch.setattr(market_stream, "latest", lambda *args, **kwargs: {"FPT": row})
+    monkeypatch.setattr(tcbs_market, "board", lambda **kwargs: pytest.fail("fresh stream row should avoid board REST"))
+
+    flow = order_flow.build("FPT.VN", "2026-11-06", config=config,
+                            now=datetime.fromisoformat("2026-11-06T10:30:00+07:00"),
+                            get=lambda *args: {}, fetch=True)
+
+    assert flow["foreign"]["source"] == "stream_latest"
+    assert flow["foreign"]["buy_volume"] == 8
+    assert flow["order_book"]["source"] == "stream_latest"
+
+
+def test_live_stored_session_still_fetches_missing_book_and_foreign(monkeypatch, tmp_path):
+    config = {"market_db_path": str(tmp_path / "absent.db"), "results_dir": str(tmp_path)}
+    monkeypatch.setattr(order_flow, "_stored", lambda *args: order_flow._Data(sessions=["2026-11-06"]))
+    from tradingagents.dataflows.vendors import tcbs_market
+
+    board_calls = []
+    monkeypatch.setattr(tcbs_market, "board", lambda **kwargs: (
+        board_calls.append(kwargs["tickers"]) or {
+            "trading_date": "2026-11-06", "rows": [{"symbol": "FPT", "foreign_buy": 4,
+                "foreign_sell": 1, "foreign_room": 25, "bids": [], "asks": []}],
+        }
+    ))
+    flow = order_flow.build("FPT.VN", "2026-11-06", config=config,
+                            now=datetime.fromisoformat("2026-11-06T10:30:00+07:00"),
+                            get=lambda *args: {}, fetch=True)
+
+    assert board_calls == [["FPT"]]
+    assert flow["foreign"]["buy_volume"] == 4
+
+
+@pytest.mark.parametrize("day, clock, expected", [
+    ("2026-11-06", "2026-11-06T08:30:00+07:00", "2026-11-05"),
+    ("2026-11-07", "2026-11-07T10:30:00+07:00", "2026-11-06"),
+])
+def test_live_preopen_and_weekend_text_identifies_latest_session(monkeypatch, tmp_path, day, clock, expected):
+    config = {"market_db_path": str(tmp_path / "absent.db"), "results_dir": str(tmp_path)}
+    monkeypatch.setattr(order_flow, "_stored", lambda *args: order_flow._Data(sessions=[expected]))
+
+    flow = order_flow.build("FPT.VN", day, config=config,
+                            now=datetime.fromisoformat(clock), get=lambda *args: pytest.fail("must not fetch"))
+    text = order_flow.render(flow)
+
+    assert flow["session_day"] == expected
+    assert flow["provisional"] is False
+    assert f"{day} had not yet had a session" in text
+    assert f"{day};" not in text
+
+
+def test_live_in_session_text_puts_provisional_notice_before_figures(monkeypatch, tmp_path):
+    config = {"market_db_path": str(tmp_path / "absent.db"), "results_dir": str(tmp_path)}
+    monkeypatch.setattr(order_flow, "_stored", lambda *args: order_flow._Data(sessions=["2026-11-06"]))
+    from tradingagents import collect
+
+    monkeypatch.setattr(collect, "bars_page", lambda *args: [
+        ("FPT", "2026-11-06 10:00", "2026-11-06", 1, 1, 1, 1, 100),
+    ])
+    flow = order_flow.build("FPT.VN", "2026-11-06", config=config,
+                            now=datetime.fromisoformat("2026-11-06T10:30:00+07:00"),
+                            get=lambda *args: {}, fetch=True)
+    text = order_flow.render(flow)
+
+    assert flow["provisional"] is True
+    assert text.index("Reading taken at 2026-11-06T10:30:00+07:00") < text.index("Active flow")
+    assert "provisional, not final" in text
+
+
 def test_unknown_bare_share_stays_no_market_data_after_bars_and_board(monkeypatch, tmp_path):
     config = {"market_db_path": str(tmp_path / "absent.db"), "results_dir": str(tmp_path)}
     monkeypatch.setattr(order_flow, "_stored", lambda *args: order_flow._Data())

@@ -434,7 +434,17 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
 
     if pre_open_or_weekend:
         data.session_status = "not_yet" if now.weekday() < 5 else "no_session"
-    bars = [] if stored_today else collect.bars_page(client, code, int(now.timestamp()))
+    try:
+        bars = [] if stored_today else collect.bars_page(client, code, int(now.timestamp()))
+    except VendorError:
+        raise
+    except Exception:
+        # A malformed bars payload should not prevent the independently dated
+        # board quote from proving today's session.
+        bars = []
+    if not isinstance(bars, list):
+        bars = []
+    bars = [row for row in bars if isinstance(row, (tuple, list)) and len(row) > 7]
     bar_days = sorted({row[2] for row in bars if len(row) > 7 and
                        (row[2] < today if pre_open_or_weekend else row[2] <= today)}, reverse=True)
     if today in bar_days:
@@ -652,7 +662,7 @@ def render(flow: dict) -> str:
                 lines.append(_missing_line(name, part))
         return "\n".join(lines)
 
-    if day < flow.get("as_of", day):
+    if day < flow.get("as_of", day) and flow.get("taken_at") is None:
         lines.append(f"The requested date {flow.get('as_of')} had no stored session data; latest stored session used: {day}.")
     if flow.get("provisional"):
         lines.append(f"Reading taken at {flow.get('taken_at')}; these in-session figures are provisional, not final.")

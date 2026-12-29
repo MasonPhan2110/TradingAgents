@@ -97,8 +97,12 @@ def _stored(path: Path, symbol: str, until: str) -> _Data:
                              WHERE symbol = ? AND day < ? AND foreign_room IS NOT NULL ORDER BY day DESC LIMIT 1""",
                              (symbol, oldest))
                 data.summaries.extend(dict(row, source="day_summary") for row in room)
-            if "stream_1m" in tables and not any(row["day"] == day for row in data.windows):
-                rows = _read(conn, "SELECT * FROM stream_1m WHERE symbol = ? AND day = ?", (symbol, day))
+            days_with_windows = {row["day"] for row in data.windows}
+            stream_days = [date for date in sessions if date not in days_with_windows]
+            if "stream_1m" in tables and stream_days:
+                placeholders = ", ".join("?" for _ in stream_days)
+                rows = _read(conn, f"SELECT * FROM stream_1m WHERE symbol = ? AND day IN ({placeholders})",
+                             (symbol, *stream_days))
                 data.minutes = [dict(row, source="stream") for row in rows]
             return data
     except (sqlite3.Error, OSError):
@@ -171,6 +175,13 @@ def _active_and_groups(data: _Data, day: str, closed: list[str], now: datetime, 
             for row in sorted(windows, key=lambda row: row["time"])
         ])
         daily["all"][day] = today
+
+    for date in closed:
+        if date == day or date in daily["all"]:
+            continue
+        stream_windows, stream_metadata = _window_rows(data, date)
+        if stream_windows:
+            daily["all"][date] = dict(**stream_metadata, **_sum_volumes(stream_windows))
 
     ratios = {row["day"]: row for row in data.ratios if row["investor_group"] == "all"}
     for date, row in daily["all"].items():

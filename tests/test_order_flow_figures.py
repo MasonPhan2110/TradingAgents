@@ -42,6 +42,8 @@ def test_active_uses_window_volumes_and_marks_only_the_current_window(store):
     config, conn = store
     window(conn, "2026-11-06", 300, 400, "10:15:00")
     window(conn, "2026-11-06", 100, 200)
+    window(conn, "2026-11-06", 7_000, 1, group="shark")
+    window(conn, "2026-11-05", 2_000, 100, "09:30:00")
     day = build(config)["active"]["day"]
     assert day == dict(day="2026-11-06", source="bsa-ext", buy_volume=400, sell_volume=600,
                        net_volume=-200, buy_ratio=0.4)
@@ -51,6 +53,23 @@ def test_active_uses_window_volumes_and_marks_only_the_current_window(store):
         ("09:15:00", False), ("10:15:00", True),
     ]
     json.dumps(result, allow_nan=False)
+
+
+@pytest.mark.parametrize(("clock", "unfinished"), [
+    ("10:14:59", [True, False]),
+    ("10:15:00", [False, True]),
+    ("10:30:00", [False, False]),
+    ("15:00:00", [False, False]),
+])
+def test_intraday_flags_the_quarter_hour_containing_the_clock(store, clock, unfinished):
+    config, conn = store
+    window(conn, "2026-11-06", 10, 0, "10:15:00")
+    window(conn, "2026-11-06", 0, 20, "10:00:00")
+    windows = build(config, clock=f"2026-11-06T{clock}")["intraday"]["windows"]
+    assert [(row["time"], row["net_volume"], row["buy_ratio"]) for row in windows] == [
+        ("10:00:00", -20, 0), ("10:15:00", 10, 1),
+    ]
+    assert [row["unfinished"] for row in windows] == unfinished
 
 
 def test_closed_ratios_and_group_nets_use_global_sessions(store):
@@ -107,11 +126,95 @@ def test_foreign_keeps_partial_day_and_last_room_with_own_date(store):
     assert build(config, day="2026-11-04")["foreign"]["room"]["volume"] == -10
 
 
+def test_foreign_lookbacks_keep_a_known_zero_and_room_older_than_twenty_sessions(store):
+    config, conn = store
+    today = date(2026, 11, 6)
+    days = [(today - timedelta(days=offset)).isoformat() for offset in range(23)]
+    for day in days:
+        insert(conn, "bars_1m", day, "VCB", ts=f"{day}T09:15")
+    insert(conn, "day_summary", days[1], foreign_buy=0, foreign_sell=0)
+    insert(conn, "day_summary", days[5], foreign_buy=5, foreign_sell=25)
+    insert(conn, "day_summary", days[20], foreign_buy=75, foreign_sell=25)
+    insert(conn, "day_summary", days[21], foreign_buy=250, foreign_sell=50)
+    insert(conn, "day_summary", days[22], foreign_room=-25)
+
+    foreign = build(config)["foreign"]
+    assert foreign["net_5"] == dict(net_volume=-20, sessions=2, wanted=5, missing=3,
+                                    first_day=days[5], last_day=days[1], source="day_summary")
+    assert foreign["net_20"] == dict(net_volume=30, sessions=3, wanted=20, missing=17,
+                                     first_day=days[20], last_day=days[1], source="day_summary")
+    assert foreign["room"] == dict(day=days[22], volume=-25, source="day_summary")
+
+
+@pytest.mark.parametrize(("clock", "sessions", "ratio", "group_net", "foreign_net"), [
+    ("14:59:59", 1, 0.25, -20, -30),
+    ("15:00:00", 2, 0.5, 20, 20),
+])
+def test_all_lookbacks_include_today_only_from_the_close(store, clock, sessions, ratio, group_net, foreign_net):
+    config, conn = store
+    for day, buy, sell, foreign_buy, foreign_sell in [
+        ("2026-11-05", 10, 30, 5, 35), ("2026-11-06", 60, 20, 60, 10),
+    ]:
+        window(conn, day, buy, sell)
+        window(conn, day, buy, sell, group="sheep")
+        insert(conn, "day_summary", day, foreign_buy=foreign_buy, foreign_sell=foreign_sell)
+    result = build(config, clock=f"2026-11-06T{clock}")
+    assert result["active"]["day"]["buy_ratio"] == 0.75
+    assert result["groups"]["sheep"]["net_volume"] == 40
+    assert result["foreign"]["net_volume"] == 50
+    for wanted in (5, 20):
+        active = result["active"][f"avg_{wanted}"]
+        group = result["groups"]["sheep"][f"net_{wanted}"]
+        foreign = result["foreign"][f"net_{wanted}"]
+        assert (active["buy_ratio"], group["net_volume"], foreign["net_volume"]) == (ratio, group_net, foreign_net)
+        for figure in (active, group, foreign):
+            assert (figure["sessions"], figure["wanted"], figure["missing"]) == (sessions, wanted, 0)
+            assert figure["last_day"] == ("2026-11-05" if sessions == 1 else "2026-11-06")
+
+
+def test_each_group_counts_only_real_volumes_within_both_lookbacks(store):
+    config, conn = store
+    days = ["2026-11-06", "2026-11-05", "2026-11-04", "2026-11-03",
+            "2026-11-02", "2026-10-30", "2026-10-29"]
+    for i, day in enumerate(days):
+        window(conn, day, 500, 200)
+        for group, multiplier in [("sheep", 1), ("wolf", 2), ("shark", -1)]:
+            insert(conn, "flow_ratio_1d", day, investor_group=group, buy_ratio=0.9)
+            if i == 2:
+                window(conn, day, None, 40, group=group)
+            elif i != 4:
+                window(conn, day, 100 + multiplier * (i + 1), 100, group=group)
+
+    groups = build(config)["groups"]
+    for group, multiplier in [("sheep", 1), ("wolf", 2), ("shark", -1)]:
+        assert groups[group]["net_volume"] == multiplier
+        assert groups[group]["net_5"] == dict(net_volume=12 * multiplier, sessions=3, wanted=5, missing=2,
+                                              first_day=days[5], last_day=days[1], source="bsa-ext")
+        assert groups[group]["net_20"] == dict(net_volume=19 * multiplier, sessions=4, wanted=20, missing=2,
+                                               first_day=days[6], last_day=days[1], source="bsa-ext")
+
+
+def test_closed_stream_volumes_take_precedence_over_monthly_ratio(store):
+    config, conn = store
+    window(conn, "2026-11-06", 10, 10)
+    insert(conn, "stream_1m", "2026-11-05", time="09:15", volume=100, buy_volume=80, sell_volume=20)
+    insert(conn, "stream_1m", "2026-11-04", time="09:15", volume=50, buy_volume=20, sell_volume=30)
+    insert(conn, "flow_ratio_1d", "2026-11-05", investor_group="all", buy_ratio=0.2)
+
+    active = build(config)["active"]
+    for wanted in (5, 20):
+        average = active[f"avg_{wanted}"]
+        assert average.pop("buy_ratio") == pytest.approx(0.6)
+        assert average == dict(sessions=2, wanted=wanted, missing=0,
+                               first_day="2026-11-04", last_day="2026-11-05", source="stream")
+
+
 def test_stream_fallback_skips_lost_minutes_and_preserves_unknown_sides(store):
     config, conn = store
     for time, volume, buy, sell in [
-        ("09:15:00", 30, 20, 10), ("09:16:00", None, 30, 70),
-        ("09:17:00", 0, 0, 0), ("10:16:00", 40, None, 20),
+        ("09:15", 30, 20, 10), ("09:16", None, 30, 70),
+        ("09:17", 0, 0, 0), ("09:32", None, None, None),
+        ("10:16", 40, None, 20),
     ]:
         insert(conn, "stream_1m", "2026-11-06", time=time, volume=volume, buy_volume=buy, sell_volume=sell)
     result = build(config, fetch=False)
@@ -119,6 +222,7 @@ def test_stream_fallback_skips_lost_minutes_and_preserves_unknown_sides(store):
     assert result["active"]["day"]["sell_volume"] == 30
     assert result["active"]["day"]["minutes"] == result["intraday"]["minutes"] == 3
     assert result["active"]["day"]["source"] == result["intraday"]["source"] == "stream"
+    assert [row["time"] for row in result["intraday"]["windows"]] == ["09:15:00", "10:15:00"]
     assert result["intraday"]["windows"][0]["buy_volume"] == 20
     assert result["intraday"]["windows"][1]["time"] == "10:15:00"
     assert result["intraday"]["windows"][1]["unfinished"] is True

@@ -518,8 +518,9 @@ def _collected(config: dict, day: str) -> list[tuple[datetime, str]]:
     conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=0.5)
     try:
         # ``at`` is this machine's time: a day of margin, then told apart in Hanoi
-        rows = conn.execute("SELECT at, symbol FROM collect_runs WHERE status = 'ok' AND at >= date(?, '-1 day')",
-                            (day,)).fetchall()
+        # a put-through record holds a floor, not a listing
+        rows = conn.execute("SELECT at, symbol FROM collect_runs WHERE status = 'ok' AND kind != 'put_through' "
+                            "AND at >= date(?, '-1 day')", (day,)).fetchall()
     except sqlite3.Error:
         rows = []
     finally:

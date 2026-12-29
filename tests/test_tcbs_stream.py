@@ -33,7 +33,7 @@ from types import SimpleNamespace
 import pytest
 from websockets.client import ClientProtocol
 from websockets.datastructures import Headers
-from websockets.exceptions import ConnectionClosedError, InvalidURI
+from websockets.exceptions import ConnectionClosedError, InvalidStatus, InvalidURI
 from websockets.frames import OP_BINARY, OP_TEXT, Frame
 from websockets.http11 import Response
 from websockets.protocol import OPEN, Protocol, Side
@@ -668,15 +668,15 @@ def test_a_lost_connection_is_unavailable_and_does_not_repeat_the_token(signed_i
     if broken == "send":
         connection.send_error = loss
     elif broken == "sign-in":
-        connection.script = [[0.0, loss]]
+        connection.script = [[0.0, loss]] * 11
     elif broken == "reading":
-        connection.script.append([0.0, ConnectionClosedError(None, None)])
+        connection.script += [[0.0, ConnectionClosedError(None, None)], [0.0, loss]] * 11
     elif broken == "keepalive":
         connection.script.append([0.0, lambda: setattr(connection, "send_error", loss)])
     with pytest.raises(ts.VendorUnavailableError) as error:
         next(stream.records())
     assert error.value.__context__ is None
-    assert connection.closes == (0 if broken == "connect" else 1)
+    assert connection.closes == (0 if broken == "connect" else 11)
     _assert_no_token(_everything_said(error.value, stream, caplog))
 
 
@@ -684,8 +684,9 @@ def test_no_answer_to_the_sign_in_within_ten_seconds_is_a_lost_connection(signed
     stream, connection, _ = fake_stream(sign_in=("d|33|15",))
     with pytest.raises(ts.VendorUnavailableError):
         next(stream.records())
-    assert connection.clock.time == pytest.approx(10)
-    assert connection.sent == [AUTH]
+    # eleven attempts of ten seconds each, and the waits between them
+    assert connection.clock.time == pytest.approx(11 * 10 + sum(WAITS))
+    assert connection.sent == [AUTH] * 11
 
 
 # --- keeping the connection alive (AC-13 to AC-15) --------------------------------
@@ -915,7 +916,7 @@ def test_nothing_requested_is_sent_before_the_sign_in_is_accepted(signed_in, not
     stream.request_snapshot(["FPT"])
     with pytest.raises(ts.VendorUnavailableError):  # no answer in ten seconds
         next(stream.records())
-    assert connection.sent == [AUTH]
+    assert set(connection.sent) == {AUTH}
 
 
 def test_nothing_requested_is_sent_when_the_token_is_refused(signed_in):
@@ -1135,3 +1136,245 @@ def test_bytes_that_are_not_utf8_are_skipped_on_the_same_real_connection(
     finally:
         server.close()
         stream.close()
+
+
+# --- reconnecting (AC-3 to AC-5, AC-17 to AC-21) ----------------------------------
+
+
+WAITS = [1, 2, 4, 8, 16, 30, 30, 30, 30, 30]
+DROPPED = ConnectionClosedError(None, None)
+
+
+def http_answer(status):
+    return InvalidStatus(Response(status, "no", Headers()))
+
+
+def dialled_stream(*attempts, cls=ts.BoardStream):
+    """``(stream, clock, connections)``: one entry of ``attempts`` per connection.
+
+    An entry is a script for a :class:`FakeConnection`, or an exception that
+    opening it raises. After the last entry every attempt is refused by the network.
+    ``connections`` holds the ones opened, ``None`` for a failed attempt.
+    """
+    clock, left, connections = Clock(), list(attempts), []
+
+    def connect(url):
+        entry = left.pop(0) if left else OSError("unreachable")
+        if connections and connections[-1] is not None:
+            assert connections[-1].closes == 1, "the old connection is still open"
+        if isinstance(entry, BaseException):
+            connections.append(None)
+            raise entry
+        connections.append(FakeConnection(clock, *entry))
+        return connections[-1]
+
+    stream = cls(connect=connect, now=lambda: NOW, monotonic=clock.monotonic, sleep=clock.sleep)
+    return stream, clock, connections
+
+
+@pytest.mark.parametrize("cls, url, ping, frame", BOTH_STREAMS)
+def test_a_connection_that_never_opens_is_retried_ten_times(signed_in, cls, url, ping, frame):
+    stream, clock, connections = dialled_stream(cls=cls)
+    with pytest.raises(ts.VendorUnavailableError) as error:
+        next(stream.records())
+    assert clock.sleeps == WAITS
+    assert len(connections) == 11
+    assert error.value.__context__ is None
+    assert stream.reconnects == 0
+
+
+def test_the_first_connection_is_retried_and_is_not_counted_as_a_reconnect(signed_in):
+    stream, clock, _ = dialled_stream(OSError("no"), http_answer(503), [ACCEPTED, BID])
+    assert next(stream.records()).channel == "1"
+    assert clock.sleeps == [1, 2]
+    assert stream.reconnects == 0
+
+
+@pytest.mark.parametrize("loss", [
+    [ACCEPTED, BID, DROPPED],
+    [ACCEPTED, BID, OSError("reset")],
+    [ACCEPTED, BID, lambda: None],  # replaced below: sending the keepalive fails
+])
+def test_reading_goes_on_in_the_same_loop_after_a_loss(signed_in, loss):
+    stream, clock, connections = dialled_stream(loss, [ACCEPTED, ASK])
+    reader = stream.records()
+    assert next(reader).channel == "1"
+    if callable(loss[-1]):
+        connections[0].send_error = OSError("broken pipe")
+    assert next(reader).channel == "2"
+    assert clock.sleeps == [1]
+    assert connections[0].closes == 1
+    assert stream.reconnects == 1
+
+
+@pytest.mark.parametrize("first", [
+    [DROPPED],  # while waiting for the answer to the sign-in
+    [],  # no answer within ten seconds
+    ["d|33|15"],
+])
+def test_a_failed_sign_in_is_retried_and_not_reported_as_a_refused_token(signed_in, first):
+    stream, clock, connections = dialled_stream(first, [ACCEPTED, BID])
+    assert next(stream.records()).channel == "1"
+    assert clock.sleeps == [1]
+    assert connections[0].closes == 1
+    assert connections[0].sent == [AUTH]
+
+
+def test_no_answer_to_the_sign_in_is_given_up_after_exactly_ten_seconds(signed_in):
+    stream, clock, _ = dialled_stream([], [ACCEPTED, BID])
+    next(stream.records())
+    assert clock.time == pytest.approx(10 + 1)
+
+
+def test_a_server_that_accepts_the_token_and_drops_the_connection_is_given_up_on(signed_in):
+    # a control frame and a bad frame are not data, so they do not restore the attempts
+    stream, clock, connections = dialled_stream(*[[ACCEPTED, "d|34|1", "junk", DROPPED]] * 20)
+    with pytest.raises(ts.VendorUnavailableError):
+        next(stream.records())
+    assert clock.sleeps == WAITS
+    assert len(connections) == 11
+    assert [c.closes for c in connections] == [1] * 11
+    assert stream.reconnects == 10
+
+
+def test_a_data_frame_on_a_new_connection_restores_the_ten_attempts(signed_in):
+    stream, clock, connections = dialled_stream(
+        OSError("no"), OSError("no"), [ACCEPTED, DROPPED], [ACCEPTED, BID, DROPPED])
+    reader = stream.records()
+    next(reader)
+    assert clock.sleeps == [1, 2, 4]
+    clock.sleeps.clear()
+    with pytest.raises(ts.VendorUnavailableError):
+        next(reader)
+    assert clock.sleeps == WAITS
+    assert len(connections) == 4 + 10
+    assert stream.reconnects == 1  # the one after the first accepted sign-in
+
+
+def test_the_token_is_read_again_for_every_connection(monkeypatch):
+    tokens = iter(["first", "renewed"])
+    monkeypatch.setattr(tcbs, "token", lambda: next(tokens))
+    stream, _, connections = dialled_stream([ACCEPTED, DROPPED], [ACCEPTED, BID])
+    next(stream.records())
+    assert [c.sent[0] for c in connections] == ["d|a|||Zmlyc3Q=", "d|a|||cmVuZXdlZA=="]
+
+
+def test_a_token_that_is_gone_at_a_reconnect_ends_the_session(monkeypatch):
+    tokens = iter(["first", None])
+    monkeypatch.setattr(tcbs, "token", lambda: next(tokens))
+    stream, clock, connections = dialled_stream([ACCEPTED, DROPPED])
+    with pytest.raises(ts.VendorNotConfiguredError) as error:
+        next(stream.records())
+    assert str(error.value) == tcbs.LOGIN_HINT
+    assert len(connections) == 1
+    assert clock.sleeps == [1]
+
+
+def test_a_token_refused_on_a_reconnection_is_not_retried(signed_in):
+    stream, clock, connections = dialled_stream([ACCEPTED, DROPPED], [REFUSED], [ACCEPTED, BID])
+    with pytest.raises(ts.VendorNotConfiguredError, match="tradingagents login tcbs"):
+        next(stream.records())
+    assert clock.sleeps == [1]
+    assert len(connections) == 2
+    assert connections[1].closes == 1
+    assert stream.reconnects == 0
+
+
+@pytest.mark.parametrize("status", [401, 403])
+@pytest.mark.parametrize("before", [[], [[ACCEPTED, DROPPED]]])
+def test_an_unauthorised_handshake_is_a_refused_token(signed_in, caplog, status, before):
+    caplog.set_level("DEBUG")
+    stream, clock, connections = dialled_stream(*before, http_answer(status), [ACCEPTED, BID])
+    with pytest.raises(ts.VendorNotConfiguredError, match="tradingagents login tcbs") as error:
+        next(stream.records())
+    assert str(status) in str(error.value)
+    assert error.value.__context__ is None
+    assert len(connections) == len(before) + 1
+    assert clock.sleeps == [1] * len(before)
+    _assert_no_token(_everything_said(error.value, stream, caplog))
+
+
+def test_what_is_still_subscribed_is_sent_again_after_a_reconnect(signed_in):
+    stream, _, connections = dialled_stream([ACCEPTED, BID, DROPPED], [ACCEPTED, ASK])
+    stream.subscribe(["FPT", "VCB"], ["tm", "bp"])
+    stream.subscribe_indices([1])
+    stream.request_snapshot(["TCB"])
+    reader = stream.records()
+    next(reader)
+    stream.unsubscribe(["FPT"], ["tm", "bp"])
+    next(reader)
+    assert connections[1].sent == [AUTH, "d|s|tk|tm+bp|VCB", "d|s|si|rt|1"]
+
+
+def test_put_through_floors_are_sent_again_after_a_reconnect(signed_in):
+    stream, _, connections = dialled_stream([ACCEPTED, BID, DROPPED], [ACCEPTED, ASK])
+    stream.subscribe_put_through([1, 2, 3])
+    reader = stream.records()
+    next(reader)
+    next(reader)
+    assert connections[1].sent == [AUTH, "d|s|pt|ptm+ptb+pts|1,2,3"]
+
+
+def test_history_subscriptions_still_active_are_sent_again_after_a_reconnect(signed_in):
+    stream, _, connections = dialled_stream(
+        [ACCEPTED, C001, DROPPED], [ACCEPTED, C001], cls=ts.HistoryStream)
+    stream.subscribe(["FPT", "VCB"])
+    reader = stream.records()
+    next(reader)
+    stream.unsubscribe(["VCB"], ["C002S60"])
+    next(reader)
+    assert connections[1].sent == [AUTH, "d|st|C001|FPT,VCB", "d|st|C002S60|FPT"]
+
+
+def test_a_reconnect_forgets_the_tmh_symbols_no_longer_subscribed(signed_in):
+    stream, _, connections = dialled_stream([ACCEPTED, BID, DROPPED], [ACCEPTED, TMH_UNNAMED])
+    stream.subscribe(["TCB", "VCB"], ["tmh"])
+    reader = stream.records()
+    next(reader)
+    stream.unsubscribe(["TCB"], ["tmh"])
+    assert next(reader).symbol == "VCB"
+
+
+def test_requests_made_while_waiting_to_reconnect_go_out_after_the_sign_in(signed_in):
+    stream, clock, connections = dialled_stream([ACCEPTED, DROPPED], [ACCEPTED, BID])
+
+    def sleep(seconds):
+        stream.subscribe(["FPT"], ["tm"])
+        stream.request_snapshot(["TCB"])
+
+    stream._sleep = sleep
+    next(stream.records())
+    assert connections[0].sent == [AUTH]
+    assert connections[1].sent == [AUTH, "d|s|tk|tm|FPT", "d|r|tk||TCB"]
+
+
+def test_a_subscription_that_cannot_be_sent_is_sent_again_on_the_next_connection(signed_in):
+    stream, _, connections = dialled_stream([ACCEPTED, BID], [ACCEPTED, ASK])
+    reader = stream.records()
+    next(reader)
+    connections[0].send_error = OSError("broken pipe")
+    stream.subscribe(["FPT"], ["tm"])
+    assert next(reader).channel == "2"
+    assert connections[1].sent == [AUTH, "d|s|tk|tm|FPT"]
+
+
+def test_the_keepalive_deadline_starts_again_on_a_new_connection(signed_in):
+    stream, _, connections = dialled_stream([ACCEPTED, DROPPED], [ACCEPTED, (5.0, BID)])
+    next(stream.records())
+    pings = connections[1].sent_at
+    assert connections[1].sent[1:] == ["d|p|||"] * (len(pings) - 1)
+    assert max(later - earlier for earlier, later in pairwise(pings)) <= 2
+
+
+def test_closing_during_a_wait_ends_the_loop_without_another_connection(signed_in):
+    stream, _, connections = dialled_stream([ACCEPTED, DROPPED], [ACCEPTED, BID])
+    stream._sleep = lambda seconds: stream.close()
+    assert list(stream.records()) == []
+    assert len(connections) == 1
+    assert connections[0].closes == 1
+
+
+def test_the_docstring_warns_that_a_reconnect_can_repeat_data():
+    said = " ".join(ts.__doc__.split())
+    assert "reconnect" in said
+    assert "duplicates are not removed" in said

@@ -37,6 +37,8 @@ class FakeStream:
         self.requests = []
         self.closed = threading.Event()
         self.thread = None
+        self.read_token = lambda: None
+        self.sent_token = None  # as the real client: read once per connection
 
     def subscribe(self, symbols, channels):
         self.requests.append(("subscribe", tuple(symbols), tuple(channels)))
@@ -49,6 +51,7 @@ class FakeStream:
 
     def records(self):
         self.thread = threading.current_thread()
+        self.sent_token = self.read_token()
         while True:
             item = self.inbox.get()
             try:
@@ -103,7 +106,7 @@ class World:
         self.said, self.listed = [], []
         self.db = tmp_path / "market.db"
         self.symbols = list(symbols)
-        options.setdefault("token", lambda: "test-token")  # tests have no sign-in of their own
+        self.token = options.setdefault("token", lambda: "test-token")  # tests have no sign-in of their own
         self.loop = market_stream.MarketStream(
             {"market_db_path": str(self.db)}, now=lambda: self.clock, say=self.said.append,
             board=lambda **kw: self._new("board", kw), history=lambda **kw: self._new("history", kw),
@@ -115,6 +118,7 @@ class World:
 
     def _new(self, kind, options):
         self.streams[kind].append(FakeStream(kind, **options))
+        self.streams[kind][-1].read_token = self.token
         return self.streams[kind][-1]
 
     @property

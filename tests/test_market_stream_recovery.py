@@ -2,6 +2,7 @@
 AC-27, AC-36, AC-39), on fake streams and a fake clock."""
 
 import base64
+import json
 import logging
 import sqlite3
 import threading
@@ -15,6 +16,8 @@ from tests.test_market_stream_loop import _CLOSE, DAY, World, _when
 from tests.test_market_stream_state import _snapshot
 from tradingagents import market_stream
 from tradingagents.dataflows.errors import VendorNotConfiguredError, VendorUnavailableError
+from tradingagents.dataflows.vendors import tcbs
+from tradingagents.dataflows.vendors import tcbs_stream as ts
 
 pytestmark = pytest.mark.unit
 
@@ -517,3 +520,82 @@ def _raise(error):
         raise error
 
     return fail
+
+
+# --- a sign-in while connected (AC-25, AC-26) -----------------------------------------------------
+
+
+@pytest.mark.parametrize("refusing", ["board", "history"])
+@pytest.mark.parametrize("signed_in", [True, False], ids=["connected", "handshaking"])
+def test_only_the_token_a_refused_connection_used_is_not_sent_again(world, refusing, signed_in):
+    token = SignIn()
+    w = world(token=token)
+    if not signed_in:
+        w.online = {"board": False, "history": False}
+    w.step()
+    old = (w.board, w.history)
+    deadline = time.monotonic() + 3
+    while any(stream.sent_token is None for stream in old) and time.monotonic() < deadline:
+        time.sleep(0.01)
+
+    token.value = NEW_TOKEN  # the user signs in again, the old token not yet refused
+    w.until("13:30:20")
+
+    assert w.opened() == {"board": 1, "history": 1}
+
+    w.online = {"board": True, "history": True}
+    getattr(w, refusing).fail(VendorNotConfiguredError("refused"))
+    w.until("13:30:50")
+
+    assert all(stream.closed.is_set() for stream in old)
+    assert w.opened() == {"board": 2, "history": 2}
+    for stream in (w.board, w.history):
+        assert stream.sent_token == NEW_TOKEN and stream.signed_in
+    assert w.told("tradingagents login tcbs") == []
+
+    token.value = TOKEN  # the refused one is not sent again in this session
+    w.board.fail(VendorNotConfiguredError("refused"))
+    w.until("13:31:30")
+
+    assert w.opened() == {"board": 2, "history": 2}
+    assert len(w.told("tradingagents login tcbs")) == 1
+
+
+class _Socket:
+    """Accepts the sign-in, then answers each ``recv`` with the next of ``after``."""
+
+    def __init__(self, *after):
+        self.frames = ['d|0|{"success": true}', *after]
+
+    def send(self, message):
+        pass
+
+    def recv(self, timeout):
+        frame = self.frames.pop(0)
+        if isinstance(frame, BaseException):
+            raise frame
+        return frame
+
+    def close(self):
+        pass
+
+
+def test_the_client_names_the_token_its_connection_signed_in_with(monkeypatch):
+    token = SignIn()
+    monkeypatch.setattr(tcbs, "token", token)
+    refusal = "d|0|" + json.dumps({"success": False})
+    sockets = [_Socket(OSError("reset")), _Socket(refusal)]
+    sent = []
+
+    def connected(up, at):
+        if up:
+            sent.append(client.sent_token)
+            token.value = NEW_TOKEN if len(sent) == 1 else OTHER_TOKEN
+
+    client = ts.BoardStream(connect=lambda url: sockets.pop(0), sleep=lambda _seconds: None, on_connection=connected)
+    assert client.sent_token is None
+
+    with pytest.raises(VendorNotConfiguredError):
+        list(client.records())
+
+    assert sent == [TOKEN, NEW_TOKEN] and client.sent_token == NEW_TOKEN

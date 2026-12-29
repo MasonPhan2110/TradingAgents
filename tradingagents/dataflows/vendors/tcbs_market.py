@@ -73,7 +73,8 @@ def _usable(rows: list[dict], ticker: str, code: str) -> list[dict]:
 
 # --- supply and demand ------------------------------------------------------------
 
-def _supply_demand(ticker: str, endpoint: str, group: str, params: dict, get) -> tuple[str, list[dict]]:
+def _supply_demand(ticker: str, endpoint: str, group: str, params: dict,
+                   get) -> tuple[str, list[dict]]:
     kind = group.lower()
     if kind not in GROUPS:
         raise ValueError(f"Unknown group {group!r}; one of {', '.join(GROUPS)}")
@@ -115,7 +116,8 @@ def _oldest_first(rows: list[dict]) -> list[dict]:
     return sorted(rows, key=lambda r: (r["time"] is None, r["time"] or ""))
 
 
-def supply_demand_windows(ticker: str, window: int = 15, group: str = "all", *, get=None) -> list[dict]:
+def supply_demand_windows(ticker: str, window: int = 15, group: str = "all", *,
+                          get=None) -> list[dict]:
     """Today's active buying and selling per ``window`` of 15 or 60 minutes, oldest first:
     ``time``, ``at``, ``buy_volume``, ``sell_volume``, ``buy_total``, ``sell_total``
     (cumulative), ``buy_ratio``, ``sell_ratio``, ``buy_sell_ratio``."""
@@ -186,7 +188,8 @@ def trades(ticker: str, *, get=None) -> list[dict]:
         data = body.get("data") if isinstance(body, dict) else None
         if not isinstance(data, list) or not data:
             if total is not None and len(served) < total:
-                logger.warning("TCBS %s: the trades ended at %d rows of %d", code, len(served), total)
+                logger.warning("TCBS %s: the trades ended at %d rows of %d",
+                               code, len(served), total)
             break
         served.extend(data)  # counted as served, unreadable ones included
         stated = _num(body.get("total"))

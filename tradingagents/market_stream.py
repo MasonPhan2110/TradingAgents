@@ -432,14 +432,14 @@ class SessionState:
         given out whose streams turn out to have been both dead comes again with every figure None."""
         if not self.dated_today or self._changed_from is None:
             return [], []
-        times = sorted(time for time in self._finished if self._start(time) + 60 > self._changed_from)
+        changed = sorted(minute for minute in self._finished if self._start(minute) + 60 > self._changed_from)
         self._changed_from = None
         rows, index_rows = [], []
-        for time in times:
-            start = self._start(time)
+        for minute in changed:
+            start = self._start(minute)
             end = start + 60
             board_up, history_up = self._alive_at("board", end), self._alive_at("history", end)
-            listings, indices = self._frozen[time]
+            listings, indices = self._frozen[minute]
             for symbol, since in self.followed.items():
                 if since.timestamp() >= end:
                     continue
@@ -448,9 +448,9 @@ class SessionState:
                     complete = since.timestamp() <= start and self._covered("history", start, end)
                     values = self._minute_values(symbol, int(start), listings.get(symbol, {}) if board_up else {},
                                                  history_up, complete)
-                self._give(rows, "stream_1m", symbol, time, values)
+                self._give(rows, "stream_1m", symbol, minute, values)
             for code in _INDEX_CODES.values():
-                self._give(index_rows, "stream_index_1m", code, time, indices.get(code) if board_up else None)
+                self._give(index_rows, "stream_index_1m", code, minute, indices.get(code) if board_up else None)
         return rows, index_rows
 
     def _minute_values(self, symbol: str, start: int, board: dict, history_up: bool, complete: bool) -> dict:
@@ -670,6 +670,7 @@ class MarketStream:
         self._say = say or print
         self._events: queue.SimpleQueue = queue.SimpleQueue()
         self._links: dict[str, _Link] = {}
+        self._unread: dict[str, tuple[int, int]] = {}  # unknown and malformed frames of closed clients
         self._state: SessionState | None = None  # of the session being followed
         self._symbols: list[str] = []
         # Listings are read on helper threads, which answer through their own queue.
@@ -777,6 +778,15 @@ class MarketStream:
         self._close_links(list(self._links))
         self._write(now)
         self._store.close()
+        self._say_unread()
+
+    def _say_unread(self) -> None:
+        """How many frames the clients could not read; nothing when none was opened."""
+        if not self._unread:
+            return
+        counts = ", ".join(f"{name} {'/'.join(map(str, self._unread.get(kind, (0, 0))))}"
+                           for kind, name in _KINDS.items())
+        self._say(f"Khung tin lạ/hỏng: {counts}.")
 
     def _pause(self) -> float:
         if self._state is not None or self._minutes or self._index_minutes:
@@ -1073,6 +1083,11 @@ class MarketStream:
                                             name="market-stream-close", daemon=True))
             closers[-1].start()
         _within(closers + [link.thread for link in links])
+        for link in links:
+            unknown, malformed = self._unread.get(link.kind, (0, 0))
+            sent = vars(link.client)
+            self._unread[link.kind] = (unknown + sent.get("unknown_frames", 0),
+                                       malformed + sent.get("malformed_frames", 0))
 
     # Storing.
 

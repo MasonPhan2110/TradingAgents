@@ -7,6 +7,11 @@ from tradingagents.dataflows import order_flow
 from tradingagents.dataflows.errors import NoMarketDataError, VendorNotConfiguredError, VendorUnavailableError
 
 
+@pytest.fixture(autouse=True)
+def reset_request_pacer(monkeypatch):
+    monkeypatch.setattr(order_flow, "_PACE_LAST", None)
+
+
 def test_client_retries_a_vendor_failure_once_with_injected_waits():
     calls = []
     waits = []
@@ -102,6 +107,39 @@ def test_live_intraday_day_comes_from_dated_bars_and_board(monkeypatch, tmp_path
     assert flow["session_day"] == "2026-11-06"
     assert board_calls == [["FPT"]]
     assert flow["foreign"]["buy_volume"] == 2
+    assert flow["order_book"]["bids"] == [
+        {"price": 99, "volume": 4}, {"price": 99, "volume": 4}, {"price": 99, "volume": 4}
+    ]
+    assert flow["order_book"]["asks"] == [
+        {"price": 101, "volume": 2}, {"price": 101, "volume": 2}, {"price": 101, "volume": 2}
+    ]
+    assert flow["order_book"]["imbalance"] == pytest.approx(1 / 3)
+
+
+def test_live_intraday_uses_board_day_when_bars_only_cover_prior_sessions(monkeypatch, tmp_path):
+    config = {"market_db_path": str(tmp_path / "absent.db"), "results_dir": str(tmp_path)}
+    monkeypatch.setattr(order_flow, "_stored", lambda *args: order_flow._Data(sessions=["2026-11-05"]))
+    from tradingagents import collect
+    from tradingagents.dataflows.vendors import tcbs_market
+
+    monkeypatch.setattr(collect, "bars_page", lambda *args: [
+        ("FPT", "2026-11-05 14:59", "2026-11-05", 1, 1, 1, 1, 100),
+    ])
+    board_calls = []
+    monkeypatch.setattr(tcbs_market, "board", lambda **kwargs: (
+        board_calls.append(kwargs["tickers"]) or {"trading_date": "2026-11-06", "rows": [{
+            "symbol": "FPT", "foreign_buy": 5, "foreign_sell": 2, "foreign_room": 40,
+            "bids": [{"price": 99, "volume": 4}], "asks": [{"price": 101, "volume": 2}],
+        }]}
+    ))
+    flow = order_flow.build("FPT.VN", "2026-11-06", config=config,
+                            now=datetime.fromisoformat("2026-11-06T10:30:00+07:00"),
+                            get=lambda *args: {}, fetch=True)
+
+    assert flow["session_day"] == "2026-11-06"
+    assert flow["provisional"] is True
+    assert flow["foreign"]["day"] == "2026-11-06"
+    assert board_calls == [["FPT"]]
 
 
 def test_live_intraday_prefers_fresh_today_stream_row(monkeypatch, tmp_path):
@@ -190,6 +228,56 @@ def test_live_preopen_and_weekend_text_identifies_latest_session(monkeypatch, tm
     assert f"{day};" not in text
 
 
+def test_weekend_with_old_store_fetches_minutes_to_find_latest_weekday(monkeypatch, tmp_path):
+    config = {"market_db_path": str(tmp_path / "absent.db"), "results_dir": str(tmp_path)}
+    monkeypatch.setattr(order_flow, "_stored", lambda *args: order_flow._Data(sessions=["2026-11-02"]))
+    from tradingagents import collect
+
+    calls = []
+    monkeypatch.setattr(collect, "bars_page", lambda *args: (
+        calls.append("bars") or [("FPT", "2026-11-06 14:59", "2026-11-06", 1, 1, 1, 1, 100)]
+    ))
+    from tradingagents.dataflows.vendors import tcbs_market
+    monkeypatch.setattr(tcbs_market, "board", lambda **kwargs: {
+        "trading_date": "2026-11-06", "rows": [{"symbol": "FPT", "foreign_buy": 1,
+            "foreign_sell": 1, "foreign_room": 1, "average": 100, "bids": [], "asks": []}],
+    })
+    flow = order_flow.build("FPT.VN", "2026-11-07", config=config,
+                            now=datetime.fromisoformat("2026-11-07T10:30:00+07:00"),
+                            get=lambda *args: {}, fetch=True)
+    assert calls == ["bars"]
+    assert flow["session_day"] == "2026-11-06"
+
+
+def test_newer_stored_session_wins_over_older_bar_date(monkeypatch, tmp_path):
+    config = {"market_db_path": str(tmp_path / "absent.db"), "results_dir": str(tmp_path)}
+    monkeypatch.setattr(order_flow, "_stored", lambda *args: order_flow._Data(sessions=["2026-11-06"]))
+    from tradingagents import collect
+    from tradingagents.dataflows.vendors import tcbs_market
+
+    monkeypatch.setattr(collect, "bars_page", lambda *args: [
+        ("FPT", "2026-11-05 14:59", "2026-11-05", 1, 1, 1, 1, 100),
+    ])
+    monkeypatch.setattr(tcbs_market, "board", lambda **kwargs: {
+        "trading_date": "2026-11-05", "rows": [{"symbol": "FPT", "foreign_buy": 5,
+            "foreign_sell": 2, "foreign_room": 40, "average": 99, "bids": [], "asks": []}],
+    })
+    flow = order_flow.build("FPT.VN", "2026-11-06", config=config,
+                            now=datetime.fromisoformat("2026-11-06T10:30:00+07:00"),
+                            get=lambda *args: {}, fetch=True)
+    assert flow["session_day"] == "2026-11-06"
+
+
+def test_put_through_status_from_prior_day_does_not_prove_zero_today():
+    from tradingagents.dataflows.vendors.tcbs_market import FLOORS
+
+    statuses = {floor: "ok" for floor in FLOORS}
+    data = order_flow._Data(sessions=["2026-11-06"], floor_statuses=statuses, floor_status_day="2026-11-05")
+    part = order_flow._put_through(data, "2026-11-06")
+    assert "missing" in part
+    assert "floor responses" in part["missing"]
+
+
 def test_live_weekday_holiday_uses_prior_dated_board_session(monkeypatch, tmp_path):
     config = {"market_db_path": str(tmp_path / "absent.db"), "results_dir": str(tmp_path)}
     monkeypatch.setattr(order_flow, "_stored", lambda *args: order_flow._Data(sessions=["2026-11-05"]))
@@ -272,4 +360,62 @@ def test_unknown_bare_share_stays_no_market_data_after_bars_and_board(monkeypatc
                          now=datetime.fromisoformat("2026-11-06T10:30:00+07:00"),
                          get=lambda path, params: {"data": []}, fetch=True)
     assert calls == ["board"]
+
+
+def test_unknown_bare_share_with_other_listing_session_still_probes_board(monkeypatch, tmp_path):
+    config = {"market_db_path": str(tmp_path / "absent.db"), "results_dir": str(tmp_path)}
+    monkeypatch.setattr(order_flow, "_stored", lambda *args: order_flow._Data(sessions=["2026-11-06"]))
+    from tradingagents.dataflows.vendors import tcbs_market
+
+    calls = []
+    def missing_board(**kwargs):
+        calls.append("board")
+        raise NoMarketDataError("IBM", "IBM", "not listed")
+    monkeypatch.setattr(tcbs_market, "board", missing_board)
+    with pytest.raises(NoMarketDataError):
+        order_flow.build("IBM", "2026-11-06", config=config,
+                         now=datetime.fromisoformat("2026-11-06T15:00:00+07:00"),
+                         get=lambda *args: {}, fetch=True)
+    assert calls == ["board"]
+
+
+def test_unknown_bare_share_on_weekend_is_checked_within_two_requests(monkeypatch, tmp_path):
+    config = {"market_db_path": str(tmp_path / "absent.db"), "results_dir": str(tmp_path)}
+    monkeypatch.setattr(order_flow, "_stored", lambda *args: order_flow._Data(sessions=["2026-11-06"]))
+    from tradingagents import collect
+    from tradingagents.dataflows.vendors import tcbs_market
+
+    requests = []
+    monkeypatch.setattr(collect, "bars_page", lambda *args: (requests.append("bars") or []))
+    monkeypatch.setattr(tcbs_market, "board", lambda **kwargs: (
+        requests.append("board"), (_ for _ in ()).throw(NoMarketDataError("IBM", "IBM", "not listed"))
+    )[1])
+    with pytest.raises(NoMarketDataError):
+        order_flow.build("IBM", "2026-11-07", config=config,
+                         now=datetime.fromisoformat("2026-11-07T10:30:00+07:00"),
+                         get=lambda *args: {}, fetch=True)
+    assert requests == ["bars", "board"]
+
+
+def test_get_order_flow_safely_wraps_unexpected_computation_error(monkeypatch):
+    monkeypatch.setattr(order_flow, "_build", lambda *args, **kwargs: (_ for _ in ()).throw(
+        ValueError("token=secret account=123456")))
+    with pytest.raises(VendorUnavailableError, match="TCBS order-flow data is unavailable") as error:
+        order_flow.get_order_flow("FPT.VN", "2026-11-06")
+    assert "secret" not in str(error.value)
+    assert "123456" not in str(error.value)
+
+
+def test_client_turns_collect_refused_into_safe_vendor_error(monkeypatch):
+    from tradingagents import collect
+
+    calls = []
+    client = order_flow._Client(get=lambda *args: (
+        calls.append(args), (_ for _ in ()).throw(collect.Refused("token=secret account=123456"))
+    )[1], sleep=lambda _: None, clock=lambda: 0)
+    with pytest.raises(VendorUnavailableError) as error:
+        client.call("/board", {})
+    assert len(calls) == 1
+    assert "secret" not in str(error.value)
+    assert "123456" not in str(error.value)
 

@@ -55,10 +55,10 @@ class _Client:
                     return self.get(path, params)
                 except VendorNotConfiguredError:
                     raise
-                except collect.Refused as exc:
-                    error = VendorUnavailableError(f"TCBS request failed: {type(exc).__name__}")
-                except VendorError as exc:
-                    error = exc
+                except collect.Refused:
+                    raise VendorUnavailableError("TCBS request failed") from None
+                except VendorError:
+                    error = VendorUnavailableError("TCBS request failed")
             if attempt:
                 raise error
             logger.warning("TCBS order-flow request failed (%s); retrying once", type(error).__name__)
@@ -78,6 +78,7 @@ class _Data:
     trades: list[dict] = field(default_factory=list)
     put_through: list[dict] = field(default_factory=list)
     floor_statuses: dict[str, str] = field(default_factory=dict)
+    floor_status_day: str | None = None
     missing: dict[str, str] = field(default_factory=dict)
 
 
@@ -157,6 +158,7 @@ def _stored(path: Path, symbol: str, until: str) -> _Data:
                 rows = _read(conn, "SELECT symbol, status FROM collect_runs WHERE kind = 'put_through' AND day = ?",
                              (day,))
                 data.floor_statuses = {row["symbol"]: row["status"] for row in rows}
+                data.floor_status_day = day
             days_with_windows = {row["day"] for row in data.windows if row["investor_group"] == "all"}
             stream_days = [date for date in sessions if date not in days_with_windows]
             if "stream_1m" in tables and stream_days:
@@ -370,7 +372,8 @@ def _put_through(data: _Data, day: str) -> dict:
     deals = [row for row in data.put_through if row.get("day") == day]
     if not deals:
         from tradingagents.dataflows.vendors.tcbs_market import FLOORS
-        missing = [floor for floor in FLOORS if data.floor_statuses.get(floor) not in ("ok", "empty")]
+        statuses = data.floor_statuses if data.floor_status_day in (None, day) else {}
+        missing = [floor for floor in FLOORS if statuses.get(floor) not in ("ok", "empty")]
         if missing:
             return _missing("No put-through deals; missing floor responses: " + ", ".join(missing))
     values = [row.get("value") for row in deals]
@@ -381,29 +384,50 @@ def _put_through(data: _Data, day: str) -> dict:
                 largest=sorted((dict(row) for row in deals), key=lambda row: -(row.get("value") or 0))[:5])
 
 
-def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: datetime, today: str):
+def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: datetime, today: str,
+                   bare_symbol: bool = False):
     """Resolve today's proven session and attach current-session quote data when needed."""
     from tradingagents import collect, rank
     from tradingagents.dataflows.vendors import tcbs_market
 
     stored_today = today in data.sessions
+    has_listing_data = any(row.get("symbol") == code for rows in
+                           (data.windows, data.ratios, data.summaries, data.trades) for row in rows)
+    probe_unknown_bare = bare_symbol and re.fullmatch(r"[A-Z0-9]{3}", code) is not None and not has_listing_data
     pre_open_or_weekend = now.hour < 9 or now.weekday() >= 5
     live_session = stored_today and now.weekday() < 5 and rank.session_open(today, now)
-    if stored_today and not live_session or pre_open_or_weekend and data.sessions:
+    preceding_weekday = (now.date() - timedelta(days=1 if now.weekday() < 5 else now.weekday() - 4)).isoformat()
+    if stored_today and not live_session and not probe_unknown_bare or (
+            pre_open_or_weekend and data.sessions and data.sessions[0] == preceding_weekday and not probe_unknown_bare):
         return
 
     bars = [] if stored_today else collect.bars_page(client, code, int(now.timestamp()))
     bar_days = sorted({row[2] for row in bars if len(row) > 7 and row[2] <= today}, reverse=True)
-    session = today if stored_today else bar_days[0] if bar_days else None
-    if session is None and not pre_open_or_weekend:
-        quote = tcbs_market.board(tickers=[code], get=client.call)
-        if quote.get("rows") and quote.get("trading_date") == today:
-            session = today
-            data.summaries.extend(dict(row, day=today, source="board") for row in quote["rows"])
+    session = today if stored_today else None
+    quote = None
+    # Prior bars do not prove today's in-session date. Ask the board once and
+    # use its dated row when available, retaining bars as fallback evidence.
+    if (not pre_open_or_weekend or probe_unknown_bare) and not stored_today and today not in bar_days:
+        try:
+            quote = tcbs_market.board(tickers=[code], get=client.call)
+        except NoMarketDataError:
+            if not bar_days:
+                raise
+        if quote and quote.get("rows") and quote.get("trading_date"):
+            quote_day = quote["trading_date"]
+            if quote_day <= today:
+                session = quote_day
+                for row in quote["rows"]:
+                    if row.get("symbol") == code:
+                        data.summaries.append(_board_summary(row, quote_day))
+    if session is None:
+        session = bar_days[0] if bar_days else None
     if session is None:
         return
-    if session not in data.sessions:
-        data.sessions.insert(0, session)
+    data.sessions = sorted(set(data.sessions + [session]), reverse=True)
+    if data.floor_status_day != session:
+        data.floor_statuses = {}
+        data.floor_status_day = None
     if session == today and now.weekday() < 5 and rank.session_open(today, now):
         try:
             from tradingagents import market_stream
@@ -415,19 +439,20 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
             data.summaries.append(dict(latest, day=today, source="stream_latest"))
         else:
             try:
-                quote = tcbs_market.board(tickers=[code], get=client.call)
+                quote = quote or tcbs_market.board(tickers=[code], get=client.call)
             except NoMarketDataError:
-                if not stored_today:
+                if not bar_days and probe_unknown_bare:
                     raise
                 return
             row = next((row for row in quote.get("rows", []) if row.get("symbol") == code), None)
             if row and quote.get("trading_date") == today:
-                data.summaries.append(dict(row, day=today, source="board"))
+                data.summaries.append(_board_summary(row, today))
     elif rank.session_closed(session, now):
-        quote = tcbs_market.board(tickers=[code], get=client.call)
+        quote = quote or tcbs_market.board(tickers=[code], get=client.call)
         row = next((row for row in quote.get("rows", []) if row.get("symbol") == code), None)
         if row and quote.get("trading_date") == session:
-            item = collect.summary_item(code, session, row, quote["trading_date"], len(bars),
+            session_bars = [r for r in bars if len(r) > 7 and r[2] == session]
+            item = collect.summary_item(code, session, row, quote["trading_date"], len(session_bars),
                                         sum((r[7] or 0) for r in bars if r[2] == session), now)
             if item.status == "ok" and item.rows:
                 values = item.rows[0]
@@ -435,6 +460,19 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
                         " bid1_price bid1_volume bid2_price bid2_volume bid3_price bid3_volume"
                         " ask1_price ask1_volume ask2_price ask2_volume ask3_price ask3_volume").split()
                 data.summaries.append(dict(zip(keys, values), source="board"))
+
+
+def _board_summary(row: dict, day: str) -> dict:
+    """Normalize the vendor board's nested book to stored summary fields."""
+    result = dict(row, day=day, source="board")
+    for side in ("bid", "ask"):
+        levels = row.get("bids" if side == "bid" else "asks", [])
+        if isinstance(levels, list):
+            for index, level in enumerate(levels[:3], 1):
+                if isinstance(level, dict):
+                    result[f"{side}{index}_price"] = level.get("price")
+                    result[f"{side}{index}_volume"] = level.get("volume")
+    return result
 
 
 def _build(symbol, as_of, *, config=None, now=None, get=None, fetch=True, large_trade_value=200_000_000):
@@ -456,7 +494,7 @@ def _build(symbol, as_of, *, config=None, now=None, get=None, fetch=True, large_
     if live and fetch:
         client = _Client(get=get)
         try:
-            _populate_rest(data, code, client, config, now, today)
+            _populate_rest(data, code, client, config, now, today, bare_symbol="." not in symbol)
         except NoMarketDataError:
             raise
         except VendorError as exc:
@@ -687,7 +725,13 @@ def render(flow: dict) -> str:
 
 def get_order_flow(symbol, curr_date) -> str:
     """Router entry point; typed vendor failures are handled by the router."""
-    result, error = _build(symbol, curr_date)
-    if error is not None:
-        raise error
-    return render(result)
+    try:
+        result, error = _build(symbol, curr_date)
+        if error is not None:
+            raise error
+        return render(result)
+    except (NoMarketDataError, VendorError):
+        raise
+    except Exception as exc:
+        logger.warning("Order-flow computation unavailable (%s)", type(exc).__name__)
+        raise VendorUnavailableError("TCBS order-flow data is unavailable") from None

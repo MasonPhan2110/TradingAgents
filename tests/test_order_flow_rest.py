@@ -52,6 +52,27 @@ def test_client_does_not_retry_missing_tcbs_sign_in():
     assert len(calls) == 1
 
 
+def test_client_stops_all_later_calls_after_second_failure():
+    calls = []
+    client = order_flow._Client(get=lambda *args: (calls.append(args), (_ for _ in ()).throw(
+        VendorUnavailableError("offline")))[1], sleep=lambda _: None, clock=lambda: 0)
+    with pytest.raises(VendorUnavailableError):
+        client.call("/x", {})
+    with pytest.raises(VendorUnavailableError):
+        client.call("/y", {})
+    assert len(calls) == 2
+
+
+def test_client_caps_total_retry_wait_at_five_seconds():
+    waits = []
+    client = order_flow._Client(get=lambda *args: (_ for _ in ()).throw(VendorUnavailableError("offline")),
+                                sleep=waits.append, clock=lambda: 0)
+    for _ in range(10):
+        with pytest.raises(VendorUnavailableError):
+            client.call("/x", {})
+    assert sum(waits) <= 5
+
+
 def test_clients_share_eight_per_second_pacing_across_threads(monkeypatch):
     monkeypatch.setattr(order_flow, "_PACE_LAST", None)
     clock_value = [0.0]
@@ -224,8 +245,70 @@ def test_live_preopen_and_weekend_text_identifies_latest_session(monkeypatch, tm
 
     assert flow["session_day"] == expected
     assert flow["provisional"] is False
-    assert f"{day} had not yet had a session" in text
+    assert (f"{day} had not yet had a session" if day == "2026-11-06"
+            else f"{day} had no session") in text
     assert f"{day};" not in text
+
+
+def test_preopen_bare_code_probe_does_not_accept_board_date_today(monkeypatch, tmp_path):
+    config = {"market_db_path": str(tmp_path / "absent.db"), "results_dir": str(tmp_path)}
+    monkeypatch.setattr(order_flow, "_stored", lambda *args: order_flow._Data(sessions=["2026-11-05"]))
+    from tradingagents.dataflows.vendors import tcbs_market
+    monkeypatch.setattr(tcbs_market, "board", lambda **kwargs: {
+        "trading_date": "2026-11-06", "rows": [{"symbol": "FPT", "foreign_buy": 9,
+            "foreign_sell": 2, "foreign_room": 30, "average": 99, "bids": [], "asks": []}],
+    })
+    flow = order_flow.build("FPT", "2026-11-06", config=config,
+                            now=datetime.fromisoformat("2026-11-06T08:30:00+07:00"), get=lambda *args: {})
+    assert flow["session_day"] == "2026-11-05"
+    assert flow["foreign"].get("day") != "2026-11-06"
+
+
+def test_fresh_stream_is_used_without_fetch_or_stored_session(monkeypatch, tmp_path):
+    config = {"market_db_path": str(tmp_path / "absent.db"), "results_dir": str(tmp_path)}
+    monkeypatch.setattr(order_flow, "_stored", lambda *args: order_flow._Data())
+    from tradingagents import market_stream
+    row = {"day": "2026-11-06", "price": 100, "average": 99, "volume_total": 100,
+           "foreign_buy": 8, "foreign_sell": 3, "foreign_room": 40,
+           "bid1_price": 99, "bid1_volume": 4, "ask1_price": 101, "ask1_volume": 2}
+    monkeypatch.setattr(market_stream, "latest", lambda *args, **kwargs: {"FPT": row})
+    flow = order_flow.build("FPT.VN", "2026-11-06", config=config,
+                            now=datetime.fromisoformat("2026-11-06T10:30:00+07:00"), fetch=False)
+    assert flow["session_day"] == "2026-11-06"
+    assert flow["foreign"]["source"] == "stream_latest"
+
+
+def test_fresh_stream_proves_session_when_tcbs_is_signed_out(monkeypatch, tmp_path):
+    config = {"market_db_path": str(tmp_path / "absent.db"), "results_dir": str(tmp_path)}
+    monkeypatch.setattr(order_flow, "_stored", lambda *args: order_flow._Data(sessions=["2026-11-05"]))
+    from tradingagents import market_stream
+    from tradingagents.dataflows.errors import VendorNotConfiguredError
+    row = {"day": "2026-11-06", "price": 100, "average": 99, "volume_total": 100,
+           "foreign_buy": 8, "foreign_sell": 3, "foreign_room": 40,
+           "bid1_price": 99, "bid1_volume": 4, "ask1_price": 101, "ask1_volume": 2}
+    monkeypatch.setattr(market_stream, "latest", lambda *args, **kwargs: {"FPT": row})
+    from tradingagents import collect
+    monkeypatch.setattr(collect, "bars_page", lambda *args: pytest.fail("stream should prove today's session"))
+    flow = order_flow.build("FPT.VN", "2026-11-06", config=config,
+                            now=datetime.fromisoformat("2026-11-06T10:30:00+07:00"),
+                            get=lambda *args: (_ for _ in ()).throw(VendorNotConfiguredError("signed out")))
+    assert flow["session_day"] == "2026-11-06"
+    assert flow["foreign"]["source"] == "stream_latest"
+
+
+def test_served_bars_keep_session_day_when_board_request_fails(monkeypatch, tmp_path):
+    config = {"market_db_path": str(tmp_path / "absent.db"), "results_dir": str(tmp_path)}
+    monkeypatch.setattr(order_flow, "_stored", lambda *args: order_flow._Data(sessions=["2026-11-05"]))
+    from tradingagents import collect
+    from tradingagents.dataflows.vendors import tcbs_market
+    monkeypatch.setattr(collect, "bars_page", lambda *args: [
+        ("FPT", "2026-11-06 10:00", "2026-11-06", 1, 1, 1, 1, 100)])
+    monkeypatch.setattr(tcbs_market, "board", lambda **kwargs: (_ for _ in ()).throw(
+        VendorUnavailableError("offline")))
+    flow = order_flow.build("FPT.VN", "2026-11-06", config=config,
+                            now=datetime.fromisoformat("2026-11-06T10:30:00+07:00"),
+                            get=lambda *args: {})
+    assert flow["session_day"] == "2026-11-06"
 
 
 def test_weekend_with_old_store_fetches_minutes_to_find_latest_weekday(monkeypatch, tmp_path):
@@ -296,7 +379,7 @@ def test_live_weekday_holiday_uses_prior_dated_board_session(monkeypatch, tmp_pa
 
     assert flow["session_day"] == "2026-11-05"
     assert flow["provisional"] is False
-    assert "2026-11-06" in text and "had not yet had a session" in text
+    assert "2026-11-06" in text and "had no session" in text
 
 
 def test_live_read_failure_still_uses_rest_board(monkeypatch, tmp_path):

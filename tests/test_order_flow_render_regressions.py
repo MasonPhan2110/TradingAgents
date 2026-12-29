@@ -58,8 +58,20 @@ def test_get_order_flow_raises_vendor_errors_and_router_formats_them(monkeypatch
 
 
 def test_render_only_says_not_yet_had_a_session_for_live_data():
-    flow = _flow(as_of="2026-11-07", session_day="2026-11-06", taken_at="2026-11-07T08:30:00+07:00")
+    flow = _flow(as_of="2026-11-07", session_day="2026-11-06", taken_at="2026-11-07T08:30:00+07:00",
+                 session_status="not_yet")
     assert "2026-11-07 had not yet had a session" in order_flow.render(flow)
+
+
+@pytest.mark.parametrize("day, session, status, expected", [
+    ("2026-11-06", "2026-11-05", None, "Today's session could not be read"),
+    ("2026-11-07", "2026-11-06", "no_session", "2026-11-07 had no session"),
+    ("2026-11-06", "2026-11-05", "no_session", "2026-11-06 had no session"),
+])
+def test_render_distinguishes_unread_weekday_weekend_and_holiday(day, session, status, expected):
+    flow = _flow(as_of=day, session_day=session,
+                 taken_at=f"{day}T10:30:00+07:00", session_status=status)
+    assert expected in order_flow.render(flow)
 
 
 def test_render_uses_fallback_for_missing_large_trade_and_deal_times():

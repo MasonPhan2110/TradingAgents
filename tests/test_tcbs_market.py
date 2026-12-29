@@ -486,6 +486,13 @@ def test_an_unreadable_board_number_is_none():
     assert [row[k] for k in ("price", "volume", "value", "reference", "change")] == [None] * 5
 
 
+def test_every_number_a_board_row_leaves_out_is_none_not_zero():
+    board = tcbs_market.board(get=Get({"data": [{"symbol": "FPT"}]}))
+    row = board["rows"][0]
+    assert board["trading_date"] is None
+    assert {k for k, v in row.items() if v is not None} == {"symbol", "bids", "asks"}
+
+
 def test_board_rows_that_are_no_object_or_have_no_symbol_are_skipped():
     data = [None, "x", {"matchPrice": 1}, {"symbol": ""}, BOARD_ROW]
     rows = tcbs_market.board(get=Get({"data": data}))["rows"]

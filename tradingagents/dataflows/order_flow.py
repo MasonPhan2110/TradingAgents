@@ -456,8 +456,10 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
         if row[2] < today if pre_open_or_weekend else row[2] <= today:
             bar_days.append(row[2])
     bar_days = sorted(set(bar_days), reverse=True)
+    # Minute bars prove every dated session they contain. Keep all of them in
+    # the known-session set before any optional board request can fail.
+    data.sessions = sorted(set(data.sessions + bar_days), reverse=True)
     if today in bar_days:
-        data.sessions = sorted(set(data.sessions + [today]), reverse=True)
         data.session_status = "today"
     session = max(data.sessions + bar_days, default=None)
     quote = None

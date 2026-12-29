@@ -27,6 +27,7 @@ collected.
 from __future__ import annotations
 
 import logging
+import re
 import sqlite3
 import time
 from collections.abc import Callable
@@ -416,6 +417,71 @@ def collect_summaries(conn: sqlite3.Connection, client: Client, symbols: list[st
     return out
 
 
+def _deal_day(stamp) -> str | None:
+    """The day a put-through ``time`` names, written first as ``YYYYMMDD`` or ``YYYY-MM-DD``; None for a
+    clock time alone, which is all a match carried when seen live (``tcbs_market.put_through``)."""
+    found = re.match(r"(\d{4})(-?)(\d{2})\2(\d{2})(?!\d)", str(stamp or "").strip())
+    if not found:
+        return None
+    try:
+        return date(int(found[1]), int(found[3]), int(found[4])).isoformat()
+    except ValueError:
+        return None
+
+
+def _check_deals(conn: sqlite3.Connection, floor: str, day: str, rows: list[tuple], dates: list[str | None],
+                 now: datetime) -> tuple[str, str]:
+    """``(status, detail)`` of a floor's matched deals (symbol, price, volume, value, time,
+    accumulated_value), dated ``dates``, as ``day``'s."""
+    others = sorted({d for d in dates if d} - {day})
+    if others:
+        return "mismatch", f"deals dated {', '.join(others)}, bars {day}"
+    if rows and all(dates):
+        return "ok", ""
+    # Nothing in the answer dates it: only today's, once closed, can be taken for the session's.
+    if day != now.date().isoformat() or not rank.session_closed(day, now):
+        return "undated", f"no date in the answer, and {day} is not today after its close"
+    if not rows:
+        return "empty", ""
+    before = conn.execute(
+        "SELECT symbol, price, volume, value, time, accumulated_value FROM put_through WHERE floor = ? AND day = "
+        "(SELECT MAX(day) FROM put_through WHERE floor = ? AND day < ?) ORDER BY seq", (floor, floor, day)).fetchall()
+    if rows == before:
+        return "mismatch", "the same list as an earlier day's"
+    return "ok", ""
+
+
+def collect_deals(conn: sqlite3.Connection, client: Client, floor: str, day: str, now: datetime) -> tuple[str, int]:
+    """Keep every matched put-through deal of the floor, in TCBS's order, as ``day``'s when the deals
+    are that day's. Returns ``(status, rows stored)``: ok, already (kept before), empty, undated or
+    mismatch."""
+    from tradingagents.dataflows.errors import NoMarketDataError
+    from tradingagents.dataflows.vendors import tcbs_market
+
+    done = conn.execute("SELECT status FROM collect_runs WHERE symbol = ? AND day = ? AND kind = 'put_through'",
+                        (floor, day)).fetchone()
+    if done and done[0] == "ok":
+        return "already", 0
+    start = client.requests
+    try:
+        matches = tcbs_market.put_through(floor, get=client.call)["matches"]
+    except NoMarketDataError:
+        matches = []
+    deals = [(r["symbol"], r["price"], r["volume"], r["value"], r["time"], r["accumulated_value"]) for r in matches]
+    status, detail = _check_deals(conn, floor, day, deals, [_deal_day(r["time"]) for r in matches], now)
+    rows, write = [], None
+    if status == "ok":
+        rows = [(floor, day, seq, *deal) for seq, deal in enumerate(deals)]
+
+        def write(c):
+            c.execute("DELETE FROM put_through WHERE floor = ? AND day = ?", (floor, day))
+            c.executemany("INSERT INTO put_through VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+
+    stored = _store(conn, floor, day, "put_through", status, client.requests - start, detail, write, len(rows))
+    _warn(floor, day, "put-through deals", status, detail, stored)
+    return status, len(rows) if stored else 0
+
+
 def daily_bars(db_path_or_conn: str | Path | sqlite3.Connection, symbols: list[str]) -> list[dict]:
     """Aggregate 1-minute bars into daily OHLCV candles, sorted by (symbol, day).
 
@@ -661,6 +727,17 @@ def run(config: dict, symbols: list[str], backfill: bool = False, rate: float = 
                     _tally(result, "day_summary", symbol, *summary)
             except Refused as exc:
                 result.stopped = str(exc)    # it names the listing already
+        if result.stopped is None and session_days:
+            from tradingagents.dataflows.vendors import tcbs_market
+
+            for floor in tcbs_market.FLOORS:
+                say(f"thỏa thuận {floor}")
+                try:
+                    _tally(result, "put_through", floor, *_counted(
+                        result, client, collect_deals, conn, client, floor, max(session_days.values()), now))
+                except Refused as exc:
+                    result.stopped = f"{floor}: {exc}"
+                    break
     finally:
         conn.close()
     result.requests, result.retries, result.seconds = client.requests, client.retries, time.monotonic() - started

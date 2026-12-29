@@ -11,7 +11,7 @@ import pytest
 
 from tests.test_collect import DAY, Tcbs, _bar, _rows, _run, _ticks, config  # noqa: F401
 from tradingagents import collect, rank
-from tradingagents.dataflows.errors import VendorNotConfiguredError
+from tradingagents.dataflows.errors import VendorNotConfiguredError, VendorUnavailableError
 
 pytestmark = pytest.mark.unit
 
@@ -56,7 +56,7 @@ def test_the_four_groups_are_stored_under_the_session_day(config):  # noqa: F811
     assert len(_stored(config)) == 8
     assert _record(config)[:4] == (TODAY, "ok", 8, 4)
     assert result.new_statuses["flow_15m"] == {"ok": ["HDB"]} and result.new_rows["flow_15m"] == 8
-    assert result.new_requests == 4 + 4 + 1                                     # with the month and the board
+    assert result.new_requests == 4 + 4 + 1 + 3                                 # with the month, board and floors
     assert _rows(config, "SELECT kind FROM collect_runs WHERE symbol = 'HDB' ORDER BY rowid")[0] == ("ticks",)
     # What speaks of the tape and bars is as before.
     assert result.statuses == {"ok": ["HDB"]} and result.tick_rows == 2 and result.bars_added == 2
@@ -68,7 +68,7 @@ def test_an_ok_item_is_not_asked_again(config):  # noqa: F811
     before = _rows(config, "SELECT * FROM flow_15m"), _record(config)
     tcbs.calls.clear()
     result = _run(config, tcbs)
-    assert _flow_calls(tcbs) == [] and result.new_requests == 4 + 1              # the month and board were empty
+    assert _flow_calls(tcbs) == [] and result.new_requests == 4 + 1 + 3          # month, board, floors were empty
     assert result.new_statuses["flow_15m"] == {"already": ["HDB"]} and result.new_rows["flow_15m"] == 0
     assert (_rows(config, "SELECT * FROM flow_15m"), _record(config)) == before
 
@@ -277,7 +277,7 @@ def test_the_listings_are_read_together_and_stored_one_row_each(config):  # noqa
     assert result.new_statuses["day_summary"] == {"ok": ["HDB", "FPT", "SHS"]} and result.new_rows["day_summary"] == 3
     assert result.new_requests == result.requests - sum(
         1 for path, _p in tcbs.calls if path.endswith(("/bars", "/paging")))
-    assert len(said) == 4 and [m for m in said if re.search(r"\(\d+/\d+\)", m)] == ["HDB (1/3)", "FPT (2/3)", "SHS (3/3)"]
+    assert len(said) == 3 + 1 + 3 and [m for m in said if re.search(r"\(\d+/\d+\)", m)] == ["HDB (1/3)", "FPT (2/3)", "SHS (3/3)"]
 
 
 def test_an_unreadable_room_is_null(config):  # noqa: F811
@@ -475,3 +475,239 @@ def test_the_board_s_volume_may_not_fall_short_of_the_bars_either(config, volume
     result = _run(config, _boarded(_quote(volume=volume), pages={"HDB": DAY}))       # the bars say 250
     assert result.new_statuses["day_summary"] == {status: ["HDB"]}
     assert bool(_summaries(config)) == (status == "ok")
+
+
+# --- put-through deals ------------------------------------------------------------
+
+FLOOR_NUMBERS = [1, 2, 3]                                                      # HOSE, HNX, UPCOM
+
+
+def _match(symbol="HDB", volume=1_000, **more):
+    return {"symbol": symbol, "price": 21_800, "vol": volume, "val": 21_800 * volume, "time": "14:05:00",
+            "accumulatedValue": 21_800 * volume, **more}
+
+
+def _dealing(deals=None, pages=None):
+    """Bars of 250 shares, and each floor number of ``deals`` with its matches."""
+    tcbs = Tcbs(pages or {"HDB": DAY}, _ticks(2, 125))
+    tcbs.deals = {number: {"match": rows} for number, rows in (deals or {}).items()}
+    return tcbs
+
+
+def _floor_calls(tcbs):
+    return [p["floor"] for path, p in tcbs.calls if path.endswith("/putThroughSnaps")]
+
+
+def _deals(config, what="floor, day, seq, symbol, volume"):  # noqa: F811
+    return _rows(config, f"SELECT {what} FROM put_through ORDER BY day, floor, seq")
+
+
+def _floors(config, what="symbol, day, status, rows, requests"):  # noqa: F811
+    return _records(config, "put_through", what)
+
+
+def _at(monkeypatch, day, hour=15):
+    monkeypatch.setattr(rank, "hanoi_now", lambda: datetime(2026, 11, day, hour, 30, tzinfo=rank.HANOI))
+
+
+def test_every_match_of_the_three_floors_is_stored_in_tcbs_s_order(config):  # noqa: F811
+    tcbs = _dealing({1: [_match("VIC", 500), _match("HDB", 300)], 2: [_match("SHS")], 3: [_match("BSR")]})
+    tcbs.deals[1]["buyAdv"] = [{"symbol": "FPT", "price": 1, "vol": 1, "time": "20261104-03:00:00.000"}]
+    said = []
+    result = _run(config, tcbs, progress=said.append)
+    assert _floor_calls(tcbs) == FLOOR_NUMBERS
+    assert _deals(config) == [("HNX", TODAY, 0, "SHS", 1_000.0), ("HOSE", TODAY, 0, "VIC", 500.0),
+                              ("HOSE", TODAY, 1, "HDB", 300.0), ("UPCOM", TODAY, 0, "BSR", 1_000.0)]
+    assert _deals(config, "price, value, time, accumulated_value")[0] == (21_800.0, 21_800_000.0, "14:05:00",
+                                                                         21_800_000.0)
+    assert _floors(config) == [("HNX", TODAY, "ok", 1, 1), ("HOSE", TODAY, "ok", 2, 1), ("UPCOM", TODAY, "ok", 1, 1)]
+    assert result.new_statuses["put_through"] == {"ok": ["HOSE", "HNX", "UPCOM"]}
+    assert result.new_rows["put_through"] == 4
+    # A floor is not counted as a listing on the web page.
+    assert [m for m in said if re.fullmatch(r"\S+ \(\d+/\d+\)", m)] == ["HDB (1/1)"]
+
+
+@pytest.mark.parametrize("answer", [{"match": []}, {}])                        # {}: no lists at all
+def test_a_floor_without_deals_is_empty_and_the_others_are_stored(config, caplog, answer):  # noqa: F811
+    tcbs = _dealing({1: [_match()], 3: [_match("BSR")]})
+    tcbs.deals[2] = answer
+    with caplog.at_level(logging.WARNING):
+        result = _run(config, tcbs)
+    assert result.new_statuses["put_through"] == {"ok": ["HOSE", "UPCOM"], "empty": ["HNX"]}
+    assert [r[0] for r in _deals(config)] == ["HOSE", "UPCOM"] and caplog.records == []
+
+
+def test_no_floor_is_asked_without_bars(config):  # noqa: F811
+    tcbs = Tcbs()
+    result = _run(config, tcbs)
+    assert _floor_calls(tcbs) == [] and "put_through" not in result.new_statuses
+
+
+@pytest.mark.parametrize("stamp,status", [
+    ("20261104-07:05:00.000", "ok"), ("2026-11-04T14:05:00", "ok"), ("20261103-07:05:00.000", "mismatch")])
+def test_deals_that_carry_a_date_must_all_be_the_session_day_s(config, monkeypatch, stamp, status):  # noqa: F811
+    _at(monkeypatch, 5, 8)                                                     # a dated deal proves itself
+    tcbs = _dealing({1: [_match(time="20261104-02:30:00.000"), _match(time=stamp)]})
+    result = _run(config, tcbs)
+    assert "HOSE" in result.new_statuses["put_through"][status]
+    assert len(_deals(config)) == (2 if status == "ok" else 0)
+
+
+@pytest.mark.parametrize("deals", [[_match()], [], [_match(time="20261104-07:05:00.000"), _match()]])
+@pytest.mark.parametrize("day,hour,no_session", [(5, 8, False), (4, 11, True)])    # another day; not closed
+def test_undated_deals_are_kept_only_on_their_own_closed_day(config, caplog, monkeypatch, deals, day, hour,  # noqa: F811
+                                                             no_session):
+    _at(monkeypatch, day, hour)
+    with caplog.at_level(logging.WARNING):
+        result = _run(config, _dealing({1: deals}), no_session=no_session)
+    assert "HOSE" in result.new_statuses["put_through"]["undated"] and _deals(config) == []
+    assert _floors(config, "status")[1] == ("undated",) and "HOSE" in caplog.text
+
+
+@pytest.mark.parametrize("change,status", [({}, "mismatch"), ({"accumulatedValue": 1}, "ok"),
+                                           ({"time": "14:06:00"}, "ok")])
+def test_an_undated_list_identical_to_the_last_stored_one_is_refused(config, monkeypatch, change, status):  # noqa: F811
+    _run(config, _dealing({1: [_match()], 2: [_match("SHS")]}))
+    _at(monkeypatch, 6)                                                        # the 5th was not collected
+    bars = {"HDB": DAY + [_bar("2026-11-06T02:15:00.000Z", 250)]}
+    result = _run(config, _dealing({1: [_match(**change)], 2: [_match("SHS"), _match("SHS")]}, pages=bars))
+    assert "HOSE" in result.new_statuses["put_through"][status]
+    assert "HNX" in result.new_statuses["put_through"]["ok"]                   # one deal more: not the same list
+    assert result.new_statuses["put_through"]["empty"] == ["UPCOM"]            # an empty list may repeat
+    assert [r[:2] for r in _deals(config) if r[0] == "HOSE"][1:] == ([("HOSE", "2026-11-06")] if status == "ok" else [])
+
+
+def test_an_empty_floor_stays_empty_when_tried_again_the_next_morning(config, caplog, monkeypatch):  # noqa: F811
+    _run(config, _dealing({1: [_match()]}))
+    _at(monkeypatch, 5, 8)
+    tcbs = _dealing({1: [_match()]})
+    with caplog.at_level(logging.WARNING):
+        _run(config, tcbs)
+    assert _floor_calls(tcbs) == [2, 3]                                        # HOSE is ok
+    assert [r[:3] for r in _floors(config)] == [("HNX", TODAY, "empty"), ("HOSE", TODAY, "ok"),
+                                                ("UPCOM", TODAY, "empty")]
+    assert "kept" in caplog.text
+
+
+# --- the pass as a whole ----------------------------------------------------------
+
+def _full(symbols=("HDB",)):
+    """A TCBS that gives every listing and floor something to store."""
+    tcbs = _boarded(*(_quote(s) for s in symbols))
+    for symbol in symbols:
+        for group in GROUPS:
+            tcbs.flow[symbol, group] = [_minute()]
+            tcbs.month[symbol, group] = [_ratio()]
+    tcbs.deals = {number: {"match": [_match()]} for number in FLOOR_NUMBERS}
+    return tcbs
+
+
+def _kept(config):  # noqa: F811
+    """Everything stored, records without their time of writing."""
+    tables = ("bars_1m", "ticks", "flow_15m", "flow_ratio_1d", "day_summary", "put_through")
+    kept = {t: sorted(_rows(config, f"SELECT * FROM {t}"), key=repr) for t in tables}
+    kept["collect_runs"] = sorted(_rows(config, "SELECT symbol, day, kind, status, rows FROM collect_runs"))
+    return kept
+
+
+def test_a_second_pass_with_everything_ok_asks_only_bars(config):  # noqa: F811
+    _run(config, _full(("HDB", "FPT")), ("HDB", "FPT"))
+    before = _kept(config)
+    tcbs = _full(("HDB", "FPT"))
+    result = _run(config, tcbs, ("HDB", "FPT"))
+    assert [path for path, _ in tcbs.calls] == ["/nyx/v2/stock/bars"] * 2
+    assert result.new_requests == 0 and _kept(config) == before
+
+
+def test_what_is_not_ok_is_asked_again(config):  # noqa: F811
+    result = _run(config, Tcbs({"HDB": DAY}, _ticks(2, 125)))
+    assert result.new_requests == 4 + 4 + 1 + 3
+    tcbs = _full()
+    result = _run(config, tcbs)
+    assert result.new_requests == 4 + 4 + 1 + 3 and _floor_calls(tcbs) == FLOOR_NUMBERS
+    assert [r[0] for r in _rows(config, "SELECT DISTINCT status FROM collect_runs")] == ["ok"]
+
+
+# Where a pass is cut: the part of the path, the parameters, what ``stopped`` starts with, the stored kinds.
+STAGES = {
+    "bars": ("bars", {"ticker": "FPT"}, "FPT", {"ticks", "flow_15m", "flow_ratio_1d"}),
+    "tape": ("FPT/his/paging", {}, "FPT", {"ticks", "flow_15m", "flow_ratio_1d"}),
+    "flow": ("FPT/bsa-ext", {"type": "shark"}, "FPT", {"ticks", "flow_15m", "flow_ratio_1d"}),
+    "month": ("FPT/bsa-month", {"type": "shark"}, "FPT", {"ticks", "flow_15m", "flow_ratio_1d"}),
+    "board": ("tickerCommons", {}, "HDB", {"ticks", "flow_15m", "flow_ratio_1d"}),
+    "floor": ("putThroughSnaps", {"floor": 2}, "HNX",
+              {"ticks", "flow_15m", "flow_ratio_1d", "day_summary", "put_through"}),
+}
+
+
+@pytest.mark.parametrize("error", [VendorNotConfiguredError("run login"), VendorUnavailableError("429")])
+@pytest.mark.parametrize("stage", STAGES)
+def test_a_pass_stopped_at_any_stage_keeps_what_it_has_and_the_next_carries_on(config, stage, error):  # noqa: F811
+    part, wanted, name, kinds = STAGES[stage]
+    tcbs = _full(("HDB", "FPT"))
+
+    def cut(path, params):
+        if part in path and wanted.items() <= params.items():
+            raise error
+        return tcbs(path, params)
+
+    result = _run(config, cut, ("HDB", "FPT"))
+    assert result.stopped.startswith(f"{name}:")
+    assert {r[0] for r in _rows(config, "SELECT kind FROM collect_runs")} == kinds
+    before = _kept(config)
+
+    tcbs = _full(("HDB", "FPT"))
+    assert _run(config, tcbs, ("HDB", "FPT")).stopped is None
+    after = _kept(config)
+    for table, rows in before.items():
+        assert [r for r in rows if r not in after[table]] == []
+    assert len(after["put_through"]) == 3 and len(after["day_summary"]) == 2 and len(after["flow_15m"]) == 8
+    assert {r[3] for r in after["collect_runs"]} == {"ok"}
+
+
+@pytest.mark.parametrize("spoil", ["empty", "undated", "mismatch", "partial"])
+def test_bad_new_data_changes_neither_bars_nor_the_tape(config, monkeypatch, spoil):  # noqa: F811
+    tcbs = _full()
+    if spoil == "empty":
+        tcbs.flow, tcbs.month, tcbs.deals, tcbs.board = {}, {}, {}, {}
+    elif spoil == "undated":
+        tcbs.flow = {key: [{"t": "09:15", "bu": 1, "sd": 1}] for key in tcbs.flow}
+        del tcbs.board["tradingDate"]
+        _at(monkeypatch, 5, 8)
+    elif spoil == "mismatch":
+        tcbs.flow = {key: [_minute(day="2026-11-03")] for key in tcbs.flow}
+        tcbs.board["tradingDate"] = "03/11/2026"
+        tcbs.deals = {n: {"match": [_match(time="20261103-07:05:00.000")]} for n in FLOOR_NUMBERS}
+    else:
+        del tcbs.flow["HDB", "wolf"], tcbs.month["HDB", "wolf"]
+    result = _run(config, tcbs)
+    assert result.stopped is None and spoil in result.new_statuses["flow_15m"]
+    assert result.statuses == {"ok": ["HDB"]} and result.bars_added == 2 and result.tick_rows == 2
+    assert len(_rows(config, "SELECT * FROM bars_1m")) == 2 and len(_rows(config, "SELECT * FROM ticks")) == 2
+
+
+def test_no_listings_send_no_request(config):  # noqa: F811
+    tcbs = _full()
+    said = []
+    result = _run(config, tcbs, (), progress=said.append)
+    assert tcbs.calls == [] and said == [] and result.requests == 0 and result.new_statuses == {}
+
+
+@pytest.mark.parametrize("month_held,added", [(True, 124), (False, 244)])
+def test_thirty_listings_add_these_requests(config, month_held, added):  # noqa: F811
+    symbols = [f"A{i:02d}" for i in range(30)]
+    if month_held:
+        conn = collect.connect(config)
+        for symbol in symbols:
+            collect._store(conn, symbol, "2026-11-03", "flow_ratio_1d", "ok", 0)
+        conn.close()
+    tcbs = _full(symbols)
+    said = []
+    result = _run(config, tcbs, symbols, progress=said.append)
+    assert result.new_requests == added
+    paths = [path for path, _ in tcbs.calls]
+    assert result.requests == len(paths) == added + 30 + 30                    # bars and one tape page each
+    stored = _rows(config, "SELECT TOTAL(requests) FROM collect_runs "
+                           f"WHERE kind IN ({', '.join(repr(k) for k in collect.NEW_KINDS)})")
+    assert stored == [(added,)]
+    assert [m for m in said if re.fullmatch(r"\S+ \(\d+/\d+\)", m)] == [f"{s} ({i}/30)" for i, s in enumerate(symbols, 1)]

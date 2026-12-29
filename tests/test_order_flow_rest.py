@@ -417,6 +417,49 @@ def test_weekend_with_old_store_fetches_minutes_to_find_latest_weekday(monkeypat
     assert flow["session_day"] == "2026-11-06"
 
 
+@pytest.mark.parametrize(("symbol", "clock", "board_day", "expected", "status"), [
+    ("XYZ.VN", "2026-11-07T10:30:00+07:00", "2026-11-06", "2026-11-06", "no_session"),
+    ("XYZ.UPCOM", "2026-11-09T08:30:00+07:00", "2026-11-06", "2026-11-06", "not_yet"),
+    ("XYZ.VN", "2026-11-07T10:30:00+07:00", "2026-11-03", "2026-11-04", "no_session"),
+    ("XYZ.UPCOM", "2026-11-09T08:30:00+07:00", "2026-11-09", "2026-11-04", "not_yet"),
+])
+def test_off_hours_latest_proven_session_includes_a_later_board(
+        monkeypatch, tmp_path, symbol, clock, board_day, expected, status):
+    from tradingagents import collect
+    from tradingagents.dataflows.vendors import tcbs_market
+
+    config = {"market_db_path": str(tmp_path / "absent.db"), "results_dir": str(tmp_path)}
+    monkeypatch.setattr(order_flow, "_stored", lambda *args: order_flow._Data(sessions=["2026-11-02"]))
+    monkeypatch.setattr(collect, "bars_page", lambda *args: [
+        ("XYZ", "2026-11-04 14:59", "2026-11-04", 1, 1, 1, 1, 100),
+    ])
+    calls = []
+    row = dict(symbol="XYZ", reference=100, open=None, high=None, low=None, price=100, average=None,
+               volume=0, value=0, foreign_buy=0, foreign_sell=0, foreign_room=50,
+               bids=[dict(price=None, volume=None)] * 3, asks=[dict(price=None, volume=None)] * 3)
+
+    def board(**kwargs):
+        calls.append(kwargs["tickers"])
+        return {"trading_date": board_day, "rows": [row]}
+
+    monkeypatch.setattr(tcbs_market, "board", board)
+    flow = order_flow.build(symbol, clock[:10], config=config,
+                            now=datetime.fromisoformat(clock), get=lambda *args: {}, fetch=True)
+
+    assert calls == [["XYZ"]]
+    assert flow["session_day"] == expected
+    assert flow["provisional"] is False
+    assert flow["session_status"] == status
+    text = order_flow.render(flow)
+    assert f"figures below use {expected}" in text
+    if expected == board_day:
+        assert flow["foreign"]["day"] == board_day
+        assert flow["foreign"]["buy_volume"] == 0
+        assert flow["foreign"]["room"] == dict(day=board_day, source="board", volume=50)
+    else:
+        assert "missing" in flow["foreign"]
+
+
 def test_newer_stored_session_wins_over_older_bar_date(monkeypatch, tmp_path):
     config = {"market_db_path": str(tmp_path / "absent.db"), "results_dir": str(tmp_path)}
     monkeypatch.setattr(order_flow, "_stored", lambda *args: order_flow._Data(sessions=["2026-11-06"]))

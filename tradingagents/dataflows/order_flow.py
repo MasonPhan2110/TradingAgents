@@ -459,29 +459,30 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
     if today in bar_days:
         data.sessions = sorted(set(data.sessions + [today]), reverse=True)
         data.session_status = "today"
-    session = today if stored_today else None
+    session = max(data.sessions + bar_days, default=None)
     quote = None
-    # Prior bars do not prove today's in-session date. Ask the board once and
-    # use its dated row when available, retaining bars as fallback evidence.
-    if (not pre_open_or_weekend or probe_unknown_bare) and not stored_today and today not in bar_days:
+    asked_board = False
+    # A thinly traded listing can have no minute bars on the latest market session.
+    # Use a dated board for that listing as independent evidence, even outside trading hours.
+    if not stored_today and today not in bar_days:
+        asked_board = True
         try:
             quote = tcbs_market.board(tickers=[code], get=client.call)
         except NoMarketDataError:
-            if not bar_days and not has_listing_data:
+            if not bar_days and not has_listing_data and (probe_unknown_bare or not pre_open_or_weekend):
                 raise
-        if quote and quote.get("rows") and quote.get("trading_date"):
-            quote_day = quote["trading_date"]
-            if quote_day <= today and not (pre_open_or_weekend and quote_day == today):
-                session = quote_day
-                data.sessions = sorted(set(data.sessions + [session]), reverse=True)
-                if quote_day < today:
+        if quote:
+            quote_day = quote.get("trading_date")
+            try:
+                valid_day = date.fromisoformat(quote_day).isoformat() == quote_day
+            except (TypeError, ValueError):
+                valid_day = False
+            last_possible_day = preceding_weekday if pre_open_or_weekend else today
+            if (valid_day and quote_day <= last_possible_day
+                    and any(row.get("symbol") == code for row in quote.get("rows", []))):
+                session = max(session or quote_day, quote_day)
+                if session < today and not pre_open_or_weekend:
                     data.session_status = "no_session"
-                if quote_day == today and rank.session_open(today, now):
-                    for row in quote["rows"]:
-                        if row.get("symbol") == code:
-                            data.summaries.append(_board_summary(row, quote_day))
-    if session is None:
-        session = bar_days[0] if bar_days else None
     if session == today:
         data.session_status = "today"
     if session is None:
@@ -505,6 +506,8 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
             if row and quote.get("trading_date") == today:
                 data.summaries.append(_board_summary(row, today))
     elif rank.session_closed(session, now):
+        if asked_board and not quote:
+            return
         try:
             quote = quote or tcbs_market.board(tickers=[code], get=client.call)
         except NoMarketDataError:

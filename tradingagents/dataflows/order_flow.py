@@ -388,12 +388,13 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
 
     stored_today = today in data.sessions
     pre_open_or_weekend = now.hour < 9 or now.weekday() >= 5
-    if stored_today or pre_open_or_weekend and data.sessions:
+    live_session = stored_today and now.weekday() < 5 and rank.session_open(today, now)
+    if stored_today and not live_session or pre_open_or_weekend and data.sessions:
         return
 
-    bars = collect.bars_page(client, code, int(now.timestamp()))
+    bars = [] if stored_today else collect.bars_page(client, code, int(now.timestamp()))
     bar_days = sorted({row[2] for row in bars if len(row) > 7 and row[2] <= today}, reverse=True)
-    session = bar_days[0] if bar_days else None
+    session = today if stored_today else bar_days[0] if bar_days else None
     if session is None and not pre_open_or_weekend:
         quote = tcbs_market.board(tickers=[code], get=client.call)
         if quote.get("rows") and quote.get("trading_date") == today:
@@ -413,7 +414,12 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
         if latest and latest.get("day") == today:
             data.summaries.append(dict(latest, day=today, source="stream_latest"))
         else:
-            quote = tcbs_market.board(tickers=[code], get=client.call)
+            try:
+                quote = tcbs_market.board(tickers=[code], get=client.call)
+            except NoMarketDataError:
+                if not stored_today:
+                    raise
+                return
             row = next((row for row in quote.get("rows", []) if row.get("symbol") == code), None)
             if row and quote.get("trading_date") == today:
                 data.summaries.append(dict(row, day=today, source="board"))

@@ -4,6 +4,7 @@ Fake connections and clocks only; see ``test_tcbs_stream`` for the fakes and for
 where the sample frames come from.
 """
 
+import base64
 import json
 import logging
 import threading
@@ -341,6 +342,49 @@ def test_a_connection_closed_between_two_reads_ends_the_loop():
     thread.join(5)
     assert list(reader) == []
     assert connection.closes == 1
+
+
+def test_a_frame_at_exactly_the_silence_limit_is_in_time():
+    stream, connection, urls = fake_stream(ts.BoardStream, (30.0, BID), silence_limit=30)
+    next(stream.records())
+    assert len(urls) == 1
+    assert connection.closes == 0
+
+
+def test_silence_is_counted_from_the_last_control_frame():
+    stream, clock, connections = dialled_stream([ACCEPTED, (25.0, "d|34|1")], [ACCEPTED, BID])
+    stream._silence_limit = 30
+    next(stream.records())
+    assert connections[0].closes == 1
+    assert 25 + 30 + 1 < clock.time <= 25 + 30 + 1 + 2  # the silence, then the wait of 1
+
+
+def test_a_stream_that_stays_silent_is_given_up_after_ten_tries():
+    stream, clock, connections = dialled_stream(*[[ACCEPTED]] * 11)
+    stream._silence_limit = 30
+    events = []
+    stream._on_connection = lambda up, at: events.append(up)
+    with pytest.raises(ts.VendorUnavailableError, match="silent"):
+        next(stream.records())
+    assert clock.sleeps == [1, 2, 4, 8, 16, 30, 30, 30, 30, 30]
+    assert [connection.closes for connection in connections] == [1] * 11
+    assert events == [True, False] * 11
+
+
+def test_a_listing_left_out_of_the_snapshot_stops_nothing():
+    partial = 's|38|{"data": [{"symbol": "TCB"}], "tradingDate": "29/12/2026"}'
+    stream, _, _ = fake_stream(ts.BoardStream, partial, BID)
+    stream.request_snapshot(["TCB", "VCB"])
+    reader = stream.records()
+    assert next(reader).symbol == "TCB"
+    assert type(next(reader)) is ts.BidLevels
+
+
+def test_a_binary_tmh_frame_counts_as_malformed():
+    frame = "s|22|" + base64.b64encode(b"\x0a\x03TCB\x12\x05\x00\xff").decode("ascii")
+    stream, _, _ = fake_stream(ts.BoardStream, frame, BID)
+    assert type(next(stream.records())) is ts.BidLevels
+    assert (stream.malformed_frames, stream.unknown_frames) == (1, 0)
 
 
 def test_the_lock_is_free_while_the_client_waits():

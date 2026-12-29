@@ -103,6 +103,7 @@ class World:
         self.said, self.listed = [], []
         self.db = tmp_path / "market.db"
         self.symbols = list(symbols)
+        options.setdefault("token", lambda: "test-token")  # tests have no sign-in of their own
         self.loop = market_stream.MarketStream(
             {"market_db_path": str(self.db)}, now=lambda: self.clock, say=self.said.append,
             board=lambda **kw: self._new("board", kw), history=lambda **kw: self._new("history", kw),

@@ -11,6 +11,11 @@ collect`` is run once after the close and keeps them in their own SQLite file (`
   its volume agrees with that day's bars. Otherwise it is recorded as a mismatch and not stored.
 - ``collect_runs``: what each pass got for each listing and day, so a pass stopped midway resumes
   where it stopped, and how many requests it took.
+- ``flow_15m``, ``flow_ratio_1d``, ``day_summary``, ``put_through``: the day's supply and demand by
+  investor group (and a month of its ratios, without volumes), foreign trading, room, totals and order
+  book, and the floors' matched block deals. Prices and values in VND, volumes in shares, ratios from 0
+  to 1; an unknown number is NULL. ``flow_windows``, ``flow_days``, ``day_summaries``,
+  ``put_through_deals`` and ``flow_coverage`` read them up to a given day.
 
 Unlike the warehouse, this cannot be rebuilt: a tape not collected on its day is gone.
 
@@ -26,7 +31,7 @@ import sqlite3
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 from tradingagents import rank
@@ -52,7 +57,29 @@ CREATE TABLE IF NOT EXISTS ticks (
 CREATE TABLE IF NOT EXISTS collect_runs (
     symbol TEXT, day TEXT, kind TEXT, status TEXT, rows INTEGER, requests INTEGER, detail TEXT, at TEXT,
     PRIMARY KEY (symbol, day, kind));
+CREATE TABLE IF NOT EXISTS flow_15m (
+    symbol TEXT, day TEXT, investor_group TEXT, time TEXT, buy_volume REAL, sell_volume REAL,
+    buy_total REAL, sell_total REAL, buy_ratio REAL, sell_ratio REAL, buy_sell_ratio REAL,
+    PRIMARY KEY (symbol, day, investor_group, time));
+CREATE TABLE IF NOT EXISTS flow_ratio_1d (
+    symbol TEXT, day TEXT, investor_group TEXT, buy_ratio REAL, sell_ratio REAL, buy_sell_ratio REAL, source TEXT,
+    PRIMARY KEY (symbol, day, investor_group));
+CREATE TABLE IF NOT EXISTS day_summary (
+    symbol TEXT, day TEXT, reference REAL, open REAL, high REAL, low REAL, close REAL, average REAL,
+    volume REAL, value REAL, foreign_buy REAL, foreign_sell REAL, foreign_room REAL,
+    bid1_price REAL, bid1_volume REAL, bid2_price REAL, bid2_volume REAL, bid3_price REAL, bid3_volume REAL,
+    ask1_price REAL, ask1_volume REAL, ask2_price REAL, ask2_volume REAL, ask3_price REAL, ask3_volume REAL,
+    PRIMARY KEY (symbol, day));
+CREATE TABLE IF NOT EXISTS put_through (
+    floor TEXT, day TEXT, seq INTEGER, symbol TEXT, price REAL, volume REAL, value REAL, time TEXT,
+    accumulated_value REAL,
+    PRIMARY KEY (floor, day, seq));
 """
+
+# The kinds of ``collect_runs`` beside bars and the tape.
+NEW_KINDS = ("flow_15m", "day_summary", "put_through", "flow_ratio_1d")
+# A result never replaces a better one.
+STATUS_RANK = {"ok": 3, "partial": 2, "empty": 1, "undated": 0, "mismatch": 0}
 
 
 class Refused(Exception):
@@ -174,6 +201,22 @@ def _record(conn: sqlite3.Connection, symbol: str, day: str, kind: str, status: 
                      (symbol, day, kind, status, rows, requests, detail, datetime.now().isoformat(timespec="seconds")))
 
 
+def _store(conn: sqlite3.Connection, symbol: str, day: str, kind: str, status: str, requests: int,
+           detail: str = "", write: Callable[[sqlite3.Connection], None] | None = None, rows: int = 0) -> bool:
+    """Replace an item's rows (``write`` deletes and inserts them) and its record in one transaction,
+    unless what is recorded is better than ``status``. Returns whether it was stored."""
+    held = conn.execute("SELECT status FROM collect_runs WHERE symbol = ? AND day = ? AND kind = ?",
+                        (symbol, day, kind)).fetchone()
+    if held and STATUS_RANK[status] < STATUS_RANK[held[0]]:
+        return False
+    with conn:
+        if write:
+            write(conn)
+        conn.execute("INSERT OR REPLACE INTO collect_runs VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                     (symbol, day, kind, status, rows, requests, detail, datetime.now().isoformat(timespec="seconds")))
+    return True
+
+
 def collect_ticks(conn: sqlite3.Connection, client: Client, symbol: str, day: str, bar_volume: float) -> tuple[str, int]:
     """Keep the listing's tape as ``day``'s when its volume agrees with that day's bars. Returns
     ``(status, rows)``: ok, already (kept before), empty or mismatch."""
@@ -258,6 +301,115 @@ def daily_bars(db_path_or_conn: str | Path | sqlite3.Connection, symbols: list[s
             conn.close()
 
 
+def _iso_day(until: str) -> str:
+    try:
+        if date.fromisoformat(until).isoformat() == until:
+            return until
+    except (TypeError, ValueError):
+        pass
+    raise ValueError(f"until must be a day as YYYY-MM-DD, not {until!r}")
+
+
+def _read(db: str | Path, query: str, params: dict) -> list[dict]:
+    """``query``'s rows from the file opened read-only; none without the file or its tables."""
+    path = Path(db)
+    if not path.exists():
+        return []
+    conn = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+    try:
+        conn.row_factory = sqlite3.Row
+        return [dict(row) for row in conn.execute(query, params)]
+    except sqlite3.OperationalError as exc:
+        if "no such table" not in str(exc):
+            raise
+        return []
+    finally:
+        conn.close()
+
+
+def _listing_rows(db: str | Path, table: str, symbol: str, until: str, days: int | None, order: str) -> list[dict]:
+    """The listing's rows of ``table`` on its latest ``days`` days having data, none after ``until``."""
+    params = {"symbol": symbol.upper(), "until": _iso_day(until),
+              "days": -1 if days is None else max(days, 0)}  # to SQLite a negative limit is none
+    return _read(db, f"""
+        SELECT * FROM {table} WHERE symbol = :symbol AND day IN (
+            SELECT DISTINCT day FROM {table} WHERE symbol = :symbol AND day <= :until ORDER BY day DESC LIMIT :days)
+        ORDER BY {order}""", params)
+
+
+# In the reading functions ``until`` is included. A day's data is known only after its session closes, so
+# a run before that close passes the day before.
+
+def flow_windows(db: str | Path, symbol: str, until: str, days: int | None = None) -> list[dict]:
+    """The listing's rows of ``flow_15m``, oldest first, on its latest ``days`` days up to ``until``.
+    ``until``'s own data is known only after its close: a run before that close passes the day before."""
+    return _listing_rows(db, "flow_15m", symbol, until, days, "day, time, investor_group")
+
+
+def flow_days(db: str | Path, symbol: str, until: str, days: int | None = None) -> list[dict]:
+    """One dict per day and investor group, oldest first: ``day``, ``investor_group``, ``buy_volume``,
+    ``sell_volume``, ``buy_ratio``, ``sell_ratio``, ``source``. A day with 15-minute windows gives their
+    sums and the ratios of those (``bsa-ext``); one with only the month's ratios gives them without
+    volumes (``bsa-month``). ``days`` keeps the latest that many days up to ``until``.
+    ``until``'s own data is known only after its close: a run before that close passes the day before."""
+    until = _iso_day(until)
+    held: dict[tuple[str, str], dict] = {}
+    # The month first, so that a day's windows replace its ratios.
+    for r in _listing_rows(db, "flow_ratio_1d", symbol, until, days, "day"):
+        held[r["day"], r["investor_group"]] = {
+            "day": r["day"], "investor_group": r["investor_group"], "buy_volume": None, "sell_volume": None,
+            "buy_ratio": r["buy_ratio"], "sell_ratio": r["sell_ratio"], "source": "bsa-month"}
+    volumes: dict[tuple[str, str], tuple] = {}
+    for r in _listing_rows(db, "flow_15m", symbol, until, days, "day"):
+        key = r["day"], r["investor_group"]
+        buy, sell = volumes.get(key, (0.0, 0.0))
+        # A sum with an unknown window in it is unknown.
+        volumes[key] = (None if buy is None or r["buy_volume"] is None else buy + r["buy_volume"],
+                        None if sell is None or r["sell_volume"] is None else sell + r["sell_volume"])
+    for (day, group), (buy, sell) in volumes.items():
+        total = None if buy is None or sell is None else buy + sell
+        held[day, group] = {"day": day, "investor_group": group, "buy_volume": buy, "sell_volume": sell,
+                            "buy_ratio": buy / total if total else None,
+                            "sell_ratio": sell / total if total else None, "source": "bsa-ext"}
+    # Each table gave its own latest days: keep the latest of both together.
+    latest = sorted({day for day, _ in held}, reverse=True)
+    latest = set(latest if days is None else latest[:max(days, 0)])
+    return [held[key] for key in sorted(held) if key[0] in latest]
+
+
+def day_summaries(db: str | Path, symbol: str, until: str, days: int | None = None) -> list[dict]:
+    """The listing's rows of ``day_summary``, oldest first, on its latest ``days`` days up to ``until``.
+    ``until``'s own data is known only after its close: a run before that close passes the day before."""
+    return _listing_rows(db, "day_summary", symbol, until, days, "day")
+
+
+def put_through_deals(db: str | Path, symbol: str, until: str, days: int | None = None) -> list[dict]:
+    """The listing's rows of ``put_through`` on any floor, oldest day first and in TCBS's order within a
+    floor, on its latest ``days`` days with a deal up to ``until``.
+    ``until``'s own data is known only after its close: a run before that close passes the day before."""
+    return _listing_rows(db, "put_through", symbol, until, days, "day, floor, seq")
+
+
+def flow_coverage(db: str | Path, until: str | None = None, days: int | None = 10) -> list[dict]:
+    """What is held per day, newest first: ``day``, ``flow_symbols``, ``summary_symbols``,
+    ``put_through_floors`` (floors answered, with or without deals), ``put_through_deals``,
+    ``ratio_symbols``. ``until``'s own data is known only after its close: a run before that close
+    passes the day before."""
+    params = {"until": None if until is None else _iso_day(until), "days": -1 if days is None else max(days, 0)}
+    return _read(db, """
+        WITH held AS (
+            SELECT day FROM flow_15m UNION SELECT day FROM day_summary UNION SELECT day FROM flow_ratio_1d
+            UNION SELECT day FROM collect_runs WHERE kind = 'put_through')
+        SELECT h.day AS day,
+               (SELECT COUNT(DISTINCT symbol) FROM flow_15m f WHERE f.day = h.day) AS flow_symbols,
+               (SELECT COUNT(*) FROM day_summary s WHERE s.day = h.day) AS summary_symbols,
+               (SELECT COUNT(*) FROM collect_runs r WHERE r.day = h.day AND r.kind = 'put_through'
+                AND r.status IN ('ok', 'empty')) AS put_through_floors,
+               (SELECT COUNT(*) FROM put_through p WHERE p.day = h.day) AS put_through_deals,
+               (SELECT COUNT(DISTINCT symbol) FROM flow_ratio_1d m WHERE m.day = h.day) AS ratio_symbols
+        FROM held h WHERE :until IS NULL OR h.day <= :until ORDER BY h.day DESC LIMIT :days""", params)
+
+
 @dataclass
 class Result:
     symbols: int = 0
@@ -269,6 +421,10 @@ class Result:
     seconds: float = 0.0
     stopped: str | None = None
     days: set[str] = field(default_factory=set)
+    # The other data (``NEW_KINDS``): kind, then status, then listings or floors; kind, then rows stored.
+    new_statuses: dict[str, dict[str, list[str]]] = field(default_factory=dict)
+    new_rows: dict[str, int] = field(default_factory=dict)
+    new_requests: int = 0
 
 
 def run(config: dict, symbols: list[str], backfill: bool = False, rate: float = RATE, get: Callable | None = None,

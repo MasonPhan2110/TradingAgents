@@ -1,4 +1,5 @@
-"""TCBS's cash-market data beyond quotes and bars: supply and demand and the day's trades.
+"""TCBS's cash-market data beyond quotes and bars: supply and demand, the day's trades,
+a basket's order book with foreign room, and put-through (block) deals.
 
 Every function takes ``get``, a callable ``get(path, params) -> dict``; by default the
 signed ``tcbs._get``. TCBS asks for fewer than 10 requests a second: pass a paced
@@ -11,7 +12,8 @@ Supply and demand splits active buying and selling by investor group: ``sheep``
 Units, not verified against a live answer yet: the ratios (``buy_ratio``,
 ``sell_ratio``) are taken to be fractions from 0 to 1 (TCBS's documentation says
 percentage, its sample is 0.65), ``buy_sell_ratio`` buying over selling, volumes
-shares and prices VND.
+shares and prices VND. On the board and the put-through deals, quantities and
+``foreign_room`` are likewise taken to be shares, and prices and values VND.
 """
 
 import logging
@@ -30,6 +32,9 @@ INTRADAY_PATH = "/nyx/v1/intraday"
 GROUPS = ("sheep", "wolf", "shark", "all")
 WINDOWS = (15, 60)
 PAGE_SIZE = 100
+PUT_THROUGH_PATH = "/tartarus/v1/putThroughSnaps"
+# The put-through endpoint's ``floor`` numbers; not those of ``tcbs.BASKETS``.
+FLOORS = {"HOSE": 1, "HNX": 2, "UPCOM": 3}
 _DAY_MONTH = re.compile(r"(\d{1,2})/(\d{1,2})")
 _SIDES = {"bu": "buy", "buy up": "buy", "sd": "sell", "sell down": "sell"}
 
@@ -203,3 +208,97 @@ def trades(ticker: str, *, get=None) -> list[dict]:
              "buy_total": _num(r.get("ba")), "sell_total": _num(r.get("sa")),
              "highlight": str(r.get("hl")).lower() in ("true", "1")}
             for r in _usable(rows, ticker, code)]
+
+
+# --- the board --------------------------------------------------------------------
+
+def _price(value) -> float | None:
+    """A price; 0 (nothing there) and text such as "ATO" are None."""
+    return _num(value) or None
+
+
+def _levels(row: dict, side: str) -> list[dict]:
+    """Three ``{"price", "volume"}`` levels of ``side`` ("bid" or "offer"), best first."""
+    levels = []
+    for n in (1, 2, 3):
+        price, volume = _price(row.get(f"{side}Price0{n}")), _num(row.get(f"{side}Qtty0{n}"))
+        if price is None and not volume:
+            volume = None  # a missing level
+        levels.append({"price": price, "volume": volume})
+    return levels
+
+
+def _trading_date(value) -> str | None:
+    """``dd/MM/yyyy`` as an ISO date."""
+    try:
+        return datetime.strptime(str(value).strip(), "%d/%m/%Y").date().isoformat()
+    except ValueError:
+        return None
+
+
+def board(basket: str = "VN30", *, get=None) -> dict:
+    """A basket's quotes in one request: ``basket``, ``trading_date`` (ISO) and ``rows``
+    sorted by symbol. A row has ``symbol``, ``price`` (last match), ``match_volume``,
+    ``change``, ``change_percent``, ``reference``, ``ceiling``, ``floor``, ``open``, ``high``,
+    ``low``, ``average``, ``volume``, ``value``, ``foreign_buy``, ``foreign_sell``,
+    ``foreign_room``, and three levels each of ``bids`` and ``asks``.
+
+    Units, not verified against a live answer yet: volumes and ``foreign_room`` shares,
+    ``value`` and prices VND.
+    """
+    key = basket.strip().upper().replace("-", "").replace("_", "")
+    if key not in tcbs.BASKETS:
+        raise ValueError(f"Unknown basket {basket!r}; one of {', '.join(tcbs.BASKETS)}")
+    body = _fetch(get, tcbs.QUOTES_PATH, {"index": tcbs.BASKETS[key]})
+    rows = [
+        {"symbol": str(r["symbol"]).upper(), "price": _price(r.get("matchPrice")),
+         "match_volume": _num(r.get("matchQtty")), "change": _num(r.get("change")),
+         "change_percent": _num(r.get("changePercent")), "reference": _num(r.get("refPrice")),
+         "ceiling": _num(r.get("ceilPrice")), "floor": _num(r.get("floorPrice")),
+         "open": _price(r.get("open")), "high": _price(r.get("high")),
+         "low": _price(r.get("low")), "average": _price(r.get("avg")),
+         "volume": _num(r.get("totalVol")), "value": _num(r.get("totalVal")),
+         "foreign_buy": _num(r.get("buyForeignQtty")),
+         "foreign_sell": _num(r.get("sellForeignQtty")), "foreign_room": _num(r.get("room")),
+         "bids": _levels(r, "bid"), "asks": _levels(r, "offer")}
+        for r in _rows(body) if r.get("symbol")]
+    rows = sorted(_usable(rows, basket, key), key=lambda r: r["symbol"])
+    return {"basket": key, "trading_date": _trading_date(body.get("tradingDate")), "rows": rows}
+
+
+# --- put-through deals ------------------------------------------------------------
+
+def _deal(row: dict) -> dict:
+    return {"symbol": str(row["symbol"]).upper(), "price": _num(row.get("price")),
+            "volume": _num(row.get("vol"))}
+
+
+def _advert(row: dict) -> dict:
+    return {**_deal(row), "time": row.get("time"), "status": row.get("status")}
+
+
+def _match(row: dict) -> dict:
+    return {**_deal(row), "value": _num(row.get("val")), "time": row.get("time"),
+            "accumulated_value": _num(row.get("accumulatedValue"))}
+
+
+def put_through(floor: str = "HOSE", *, get=None) -> dict:
+    """The put-through deals of HOSE, HNX or UPCOM: ``floor``, ``buy_adverts`` and
+    ``sell_adverts`` (``symbol``, ``price``, ``volume``, ``time``, ``status``) and
+    ``matches`` (``symbol``, ``price``, ``volume``, ``value``, ``time``,
+    ``accumulated_value``), in TCBS's order.
+
+    ``time`` and ``status`` are passed on as TCBS sends them: its documentation shows two
+    time formats and explains neither them nor ``status``. Units, not verified against a
+    live answer yet: ``volume`` shares, ``price``, ``value`` and ``accumulated_value`` VND.
+    """
+    key = floor.strip().upper()
+    if key not in FLOORS:
+        raise ValueError(f"Unknown floor {floor!r}; one of {', '.join(FLOORS)}")
+    body = _fetch(get, PUT_THROUGH_PATH, {"floor": FLOORS[key]})
+    lists = (("buy_adverts", "buyAdv", _advert), ("sell_adverts", "sellAdv", _advert),
+             ("matches", "match", _match))
+    if not (isinstance(body, dict) and any(isinstance(body.get(k), list) for _, k, _ in lists)):
+        raise NoMarketDataError(floor, key, "TCBS returned no put-through lists")
+    return {"floor": key, **{name: [read(r) for r in _rows(body, k) if r.get("symbol")]
+                             for name, k, read in lists}}

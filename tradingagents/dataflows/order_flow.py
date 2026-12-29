@@ -383,3 +383,172 @@ def _build(symbol, as_of, *, config=None, now=None, get=None, fetch=True, large_
 def build(symbol, as_of, *, config=None, now=None, get=None, fetch=True, large_trade_value=200_000_000) -> dict:
     """Compute the structured order flow for a listing on or before its as-of date."""
     return _build(symbol, as_of, config=config, now=now, get=get, fetch=fetch, large_trade_value=large_trade_value)[0]
+
+
+def _number(value, unit: str, digits: int = 2) -> str | None:
+    if value is None:
+        return None
+    if unit == "share":
+        return f"{value:,.0f} shares"
+    if unit == "VND":
+        return f"{value:,.0f} VND"
+    if unit == "ratio":
+        return f"{value:.{digits}%}"
+    return f"{value:.{digits}f} {unit}"
+
+
+def _period(part: dict) -> str:
+    if part.get("first_day") and part.get("last_day"):
+        return (f"{part.get('sessions', 0)} of {part.get('wanted', part.get('sessions', 0))} sessions, "
+                f"{part['first_day']} to {part['last_day']}")
+    return part.get("day") or "date unavailable"
+
+
+def _source(part: dict) -> str:
+    return str(part.get("source") or "source unavailable")
+
+
+def _missing_line(name: str, part: dict) -> str:
+    return f"{name}: unavailable — {part.get('missing', 'No data available')}"
+
+
+def _is_missing(part: dict) -> bool:
+    return isinstance(part.get("missing"), str)
+
+
+def render(flow: dict) -> str:
+    """Render compact, dated figures for an analyst using only the result dict."""
+    lines = [f"Order flow for {flow.get('symbol', 'listing')} (as of {flow.get('as_of', 'unknown date')})."]
+    day = flow.get("session_day")
+    if not day:
+        lines.append("No session data is stored on or before the requested date.")
+        lines.append("TCBS serves only the current day; no past data was requested.")
+        for name in ("active", "intraday", "groups", "foreign", "large_trades", "price_levels",
+                     "average_price", "order_book", "put_through"):
+            part = flow.get(name, {})
+            if isinstance(part, dict) and _is_missing(part):
+                lines.append(_missing_line(name, part))
+        return "\n".join(lines)
+
+    if day < flow.get("as_of", day):
+        lines.append(f"The requested date {flow.get('as_of')} had no stored session data; latest stored session used: {day}.")
+    elif not flow.get("provisional") and day < flow.get("as_of", day):
+        lines.append(f"{flow.get('as_of')} had no session; latest session used: {day}.")
+    if flow.get("provisional"):
+        lines.append(f"Reading taken at {flow.get('taken_at')}; these in-session figures are provisional, not final.")
+    elif flow.get("as_of") != day:
+        lines.append(f"{flow.get('as_of')} had not yet had a session; figures below use {day}.")
+
+    active = flow.get("active", {})
+    if _is_missing(active):
+        lines.append(_missing_line("Active flow", active))
+    else:
+        item = active.get("day", {})
+        if _is_missing(item):
+            lines.append(_missing_line("Active flow", item))
+        else:
+            vals = [f"buy {_number(item.get('buy_volume'), 'share')}", f"sell {_number(item.get('sell_volume'), 'share')}",
+                    f"net {_number(item.get('net_volume'), 'share')}", f"buy ratio {_number(item.get('buy_ratio'), 'ratio')}"]
+            lines.append(f"Active flow ({_period(item)}; {_source(item)}): " + ", ".join(v for v in vals if "None" not in v) + ".")
+        for key in ("avg_5", "avg_20"):
+            part = active.get(key, {})
+            if _is_missing(part):
+                lines.append(_missing_line(f"{key} active buy ratio", part))
+            else:
+                lines.append(f"{key} active buy ratio ({_period(part)}; {_source(part)}): "
+                             f"{_number(part.get('buy_ratio'), 'ratio')}.")
+
+    intraday = flow.get("intraday", {})
+    if _is_missing(intraday):
+        lines.append(_missing_line("15-minute active flow", intraday))
+    else:
+        rendered = []
+        for window in intraday.get("windows", []):
+            fields = [f"buy {_number(window.get('buy_volume'), 'share')}",
+                      f"sell {_number(window.get('sell_volume'), 'share')}",
+                      f"net {_number(window.get('net_volume'), 'share')}",
+                      f"ratio {_number(window.get('buy_ratio'), 'ratio')}"]
+            rendered.append(f"{window['time']}" + (" (unfinished)" if window.get("unfinished") else "") +
+                            " " + ", ".join(value for value in fields if "None" not in value))
+        lines.append(f"15-minute active flow ({_period(intraday)}; {_source(intraday)}): " + "; ".join(rendered) + ".")
+
+    groups = flow.get("groups", {})
+    descriptions = (("sheep", "individuals"), ("wolf", "mid-sized institutions"), ("shark", "large institutions"))
+    if _is_missing(groups):
+        lines.append(_missing_line("Investor groups", groups))
+    else:
+        for key, description in descriptions:
+            group = groups.get(key, {})
+            if group.get("net_volume") is None:
+                lines.append(f"{description} ({key}) net flow: unavailable — no matched volumes for {group.get('day', day)}.")
+            else:
+                lines.append(f"{description} ({key}) net flow ({group.get('day', day)}; {_source(groups)}): "
+                             f"{_number(group['net_volume'], 'share')}.")
+            for horizon in (5, 20):
+                part = group.get(f"net_{horizon}", {})
+                if _is_missing(part):
+                    lines.append(_missing_line(f"{key} net flow over {horizon} sessions", part))
+                else:
+                    lines.append(f"{key} net flow ({_period(part)}; {_source(part)}): "
+                                 f"{_number(part.get('net_volume'), 'share')}.")
+
+    for name, part in (("Foreign flow", flow.get("foreign", {})), ("Large trades", flow.get("large_trades", {})),
+                       ("Price levels", flow.get("price_levels", {})), ("Average price", flow.get("average_price", {})),
+                       ("Order book", flow.get("order_book", {})), ("Put-through", flow.get("put_through", {}))):
+        if not isinstance(part, dict) or _is_missing(part):
+            lines.append(_missing_line(name, part if isinstance(part, dict) else {}))
+            continue
+        if name == "Foreign flow":
+            values = [f"net {_number(part.get('net_volume'), 'share')}",
+                      f"buy {_number(part.get('buy_volume'), 'share')}",
+                      f"sell {_number(part.get('sell_volume'), 'share')}"]
+            lines.append(f"Foreign flow ({_period(part)}; {_source(part)}): " + ", ".join(v for v in values if "None" not in v) + ".")
+            for horizon in (5, 20):
+                sub = part.get(f"net_{horizon}", {})
+                if _is_missing(sub):
+                    lines.append(_missing_line(f"Foreign net flow over {horizon} sessions", sub))
+                else:
+                    lines.append(f"Foreign net flow ({_period(sub)}; {_source(sub)}): {_number(sub.get('net_volume'), 'share')}.")
+            room = part.get("room", {})
+            if _is_missing(room):
+                lines.append(_missing_line("Foreign room", room))
+            else:
+                lines.append(f"Foreign room ({_period(room)}; {_source(room)}): {_number(room.get('volume'), 'share')}.")
+        elif name == "Average price":
+            lines.append(f"Average price ({_period(part)}; {_source(part)}): {_number(part.get('price'), 'VND')}.")
+        elif name == "Large trades":
+            lines.append(f"Large trades ({_period(part)}; {_source(part)}; threshold {_number(part.get('threshold'), 'VND')}): "
+                         f"{part.get('count', 0)} trades, total {_number(part.get('value'), 'VND')}.")
+        elif name == "Price levels":
+            levels = part.get("levels", [])
+            lines.append(f"Price levels ({_period(part)}; {_source(part)}): " + "; ".join(
+                f"{_number(row.get('price'), 'VND')} with {_number(row.get('volume'), 'share')}" for row in levels) + ".")
+        elif name == "Order book":
+            imbalance = _number(part.get("imbalance"), "ratio")
+            if imbalance is None:
+                lines.append(f"Order book ({_period(part)}; {_source(part)}): 3 bid and ask levels; imbalance unavailable — bid and ask volumes are both zero or incomplete.")
+            else:
+                lines.append(f"Order book ({_period(part)}; {_source(part)}): 3 bid and ask levels; imbalance {imbalance}.")
+        elif name == "Put-through":
+            lines.append(f"Put-through deals ({_period(part)}; {_source(part)}): {part.get('count', 0)} deals, "
+                         f"{_number(part.get('volume'), 'share')}, {_number(part.get('value'), 'VND')}.")
+
+    lines.append("TCBS does not publish the thresholds for sheep (individuals), wolf (mid-sized institutions), or shark (large institutions); a large order can be split into several matches.")
+    return "\n".join(lines)
+
+
+def get_order_flow(symbol, curr_date) -> str:
+    """Router entry point; keep order-flow failures non-fatal to analysis."""
+    from tradingagents.dataflows import router
+
+    try:
+        result, error = _build(symbol, curr_date)
+        if error is not None:
+            if result.get("session_day") is None:
+                return f"DATA_UNAVAILABLE: No order flow data was stored on or before {result.get('as_of')}. TCBS serves only the current day. {error}"
+            return router.vendor_unavailable("get_order_flow", error)
+        return render(result)
+    except NoMarketDataError as error:
+        return router.no_data_available(error)
+    except Exception as error:
+        return router.vendor_unavailable("get_order_flow", error)

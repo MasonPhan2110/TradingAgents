@@ -42,13 +42,17 @@ import math
 import re
 import time
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
 from websockets.exceptions import WebSocketException
 from websockets.sync import client as ws_client
 
-from tradingagents.dataflows.errors import VendorNotConfiguredError, VendorUnavailableError
+from tradingagents.dataflows.errors import (
+    NoMarketDataError,
+    VendorNotConfiguredError,
+    VendorUnavailableError,
+)
 from tradingagents.dataflows.vendors import tcbs
 
 logger = logging.getLogger(__name__)
@@ -404,6 +408,34 @@ def _error_code(reply: dict) -> str:
     return "no error code"
 
 
+def _unique(values, what: str) -> list:
+    """``values`` without repeats, in the caller's order; at least one."""
+    if isinstance(values, str):
+        raise ValueError(f"{what} must be a list, not a string")
+    unique = list(dict.fromkeys(values))
+    if not unique:
+        raise ValueError(f"no {what} given")
+    return unique
+
+
+def _stock_codes(symbols) -> list[str]:
+    codes = []
+    for symbol in _unique(symbols, "symbols"):
+        code, kind = tcbs.vn_symbol(symbol)
+        if kind != "stock":
+            raise NoMarketDataError(symbol, code, "not a stock code")
+        codes.append(code)
+    return list(dict.fromkeys(codes))  # `fpt` and `FPT.VN` are one code
+
+
+def _ids(values, what: str) -> list[str]:
+    """Index or floor numbers, as the text that goes on the wire."""
+    ids = [str(value) for value in _unique(values, what)]
+    if not all(re.fullmatch(r"\d{1,4}", value) for value in ids):
+        raise ValueError(f"{what} must be whole numbers")
+    return list(dict.fromkeys(ids))
+
+
 class _Stream:
     """One connection to one stream; use :class:`BoardStream` or :class:`HistoryStream`.
 
@@ -411,12 +443,16 @@ class _Stream:
     :meth:`records` is first read. ``connect(url)`` returns an object with
     ``send(str)``, ``recv(timeout)`` (raising ``TimeoutError``) and ``close()``;
     ``now`` gives the timezone-aware time put on records.
+
+    Requests made before the sign-in is accepted go out right after it. One that
+    cannot be sent is reported by :meth:`records` as a lost connection.
     """
 
     _NAME: str
     _URL: str
     _PING: str
     _decode: Callable[[str | bytes, datetime], list[StreamRecord]]
+    _FAMILIES: dict[str, str]  # channel -> the part of a message that precedes it
 
     def __init__(
         self,
@@ -438,6 +474,9 @@ class _Stream:
         self._signed_in = False
         self._closed = False
         self._ping_due = 0.0
+        self._broken: str | None = None  # why a request could not be sent
+        self._active: dict[tuple[str, str], None] = {}  # (channel, code), in order
+        self._once: list[str] = []  # one-time requests not yet sent
         self.unknown_frames = 0
         self.malformed_frames = 0
 
@@ -477,6 +516,7 @@ class _Stream:
     def _drop(self) -> None:
         socket, self._socket = self._socket, None
         self._signed_in = False
+        self._broken = None
         if socket is not None:
             with contextlib.suppress(*_LOSSES):  # it is being thrown away
                 socket.close()
@@ -498,11 +538,65 @@ class _Stream:
             if frame is not None and frame[:2] in ("d|", b"d|") and self._control(frame):
                 self._signed_in = True
                 self._ping_due = self._monotonic() + _PING_EVERY
+                for channels, codes in self._subscriptions():
+                    self._send_subscription(channels, codes)
+                self._send_once()
                 return
+
+    def _subscriptions(self) -> list[tuple[list[str], list[str]]]:
+        """The active subscriptions as ``(channels, codes)``, one per message:
+        channels of one family with the same codes share it."""
+        by_channel: dict[str, list[str]] = {}
+        for channel, code in self._active:
+            by_channel.setdefault(channel, []).append(code)
+        messages: dict[tuple, list[str]] = {}
+        for channel, codes in by_channel.items():
+            messages.setdefault((self._FAMILIES[channel], tuple(codes)), []).append(channel)
+        return [(channels, list(codes)) for (_, codes), channels in messages.items()]
+
+    def _add(self, channels: list[str], codes: list[str]) -> None:
+        self._active.update(dict.fromkeys((channel, code) for channel in channels for code in codes))
+        if self._signed_in:
+            self._send_subscription(channels, codes)
+
+    def _remove(self, verb: str, channels: list[str], codes: list[str]) -> None:
+        for channel in channels:
+            for code in codes:
+                self._active.pop((channel, code), None)
+        if self._signed_in:  # otherwise the server has nothing to forget
+            self._send(f"{verb}|{'+'.join(channels)}|{','.join(codes)}")
+
+    def _send_subscription(self, channels: list[str], codes: list[str]) -> None:
+        self._send(f"{self._FAMILIES[channels[0]]}|{'+'.join(channels)}|{','.join(codes)}")
+
+    def _send_once(self) -> None:
+        while self._once and self._send(self._once[0]):
+            del self._once[0]
+
+    def _send(self, message: str) -> bool:
+        """Send a request on the signed-in connection; False when it is broken."""
+        if not self._broken:
+            try:
+                _lossy(self._socket.send, message)
+            except _Lost as exc:
+                self._broken = str(exc)  # :meth:`_read` reports it
+        return not self._broken
+
+    def _named(self, record: StreamRecord) -> StreamRecord:
+        return record
+
+    def _channels(self, channels) -> list[str]:
+        wanted = _unique(channels, "channels")
+        unknown = [channel for channel in wanted if channel not in self._FAMILIES]
+        if unknown:
+            raise ValueError(f"not a channel of the {self._NAME} stream: {unknown}")
+        return wanted
 
     def _read(self) -> Iterator[StreamRecord]:
         socket = self._socket
         while not self._closed:
+            if self._broken:
+                raise _Lost(self._broken)
             if self._monotonic() >= self._ping_due:
                 _lossy(socket.send, self._PING)
                 self._ping_due = self._monotonic() + _PING_EVERY
@@ -523,7 +617,7 @@ class _Stream:
             for record in records:
                 if self._closed:
                     return
-                yield record
+                yield self._named(record)
 
     def _recv(self, socket, timeout: float) -> str | bytes | None:
         """The next frame, or None when there is none to handle."""
@@ -571,6 +665,62 @@ class BoardStream(_Stream):
     _URL = BOARD_URL
     _PING = "d|p|||"
     _decode = staticmethod(decode_board)
+    _STOCK = ("bp", "bi", "tm", "mp", "op", "fe", "tmh")
+    _PUT_THROUGH = ("ptm", "ptb", "pts")
+    _FAMILIES = {**dict.fromkeys(_STOCK, "d|s|tk"), "rt": "d|s|si",
+                 **dict.fromkeys(_PUT_THROUGH, "d|s|pt")}
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self._tmh_codes: set[str] = set()  # every one asked for on this connection
+
+    def subscribe(self, symbols, channels) -> None:
+        """Follow stocks on any of ``bp bi tm mp op fe tmh``.
+
+        A ``tmh`` record whose frame names no symbol gets the subscribed one only
+        if this connection has had exactly one ``tmh`` symbol; otherwise None.
+        """
+        channels = self._stock_channels(channels)
+        self._add(channels, _stock_codes(symbols))
+
+    def unsubscribe(self, symbols, channels) -> None:
+        """Stop following stocks on these channels."""
+        channels = self._stock_channels(channels)
+        self._remove("d|u|tk", channels, _stock_codes(symbols))
+
+    def subscribe_indices(self, ids) -> None:
+        """Follow indices by TCBS's numbers."""
+        self._add(["rt"], _ids(ids, "indices"))
+
+    def subscribe_put_through(self, floors) -> None:
+        """Follow put-through advertisements and matches by floor number."""
+        self._add(list(self._PUT_THROUGH), _ids(floors, "floors"))
+
+    def request_snapshot(self, symbols) -> None:
+        """Ask once for a :class:`Snapshot`; a reconnect does not ask again."""
+        self._once.append(f"d|r|tk||{','.join(_stock_codes(symbols))}")
+        if self._signed_in:
+            self._send_once()
+
+    def _stock_channels(self, channels) -> list[str]:
+        channels = self._channels(channels)
+        if not set(channels) <= set(self._STOCK):
+            raise ValueError(f"channels of stocks are {', '.join(self._STOCK)}")
+        return channels
+
+    def _drop(self) -> None:
+        super()._drop()
+        self._tmh_codes = set()
+
+    def _send_subscription(self, channels: list[str], codes: list[str]) -> None:
+        if "tmh" in channels:
+            self._tmh_codes.update(codes)
+        super()._send_subscription(channels, codes)
+
+    def _named(self, record: StreamRecord) -> StreamRecord:
+        if isinstance(record, HistoryMatch) and record.symbol is None and len(self._tmh_codes) == 1:
+            return replace(record, symbol=next(iter(self._tmh_codes)))
+        return record
 
 
 class HistoryStream(_Stream):
@@ -580,3 +730,14 @@ class HistoryStream(_Stream):
     _URL = HISTORY_URL
     _PING = "d|po"
     _decode = staticmethod(decode_history)
+    _FAMILIES = dict.fromkeys(("C001", "C002S60", "C002S900"), "d|st")
+
+    def subscribe(self, symbols, channels=("C001", "C002S60")) -> None:
+        """Follow stocks. ``C002S900``, whose meaning is unclear, only when named."""
+        channels = self._channels(channels)
+        self._add(channels, _stock_codes(symbols))
+
+    def unsubscribe(self, symbols, channels) -> None:
+        """Stop following stocks on these channels."""
+        channels = self._channels(channels)
+        self._remove("d|ut", channels, _stock_codes(symbols))

@@ -40,6 +40,7 @@ from websockets.protocol import OPEN, Protocol, Side
 from websockets.sync import client as sync_client
 from websockets.uri import parse_uri
 
+from tradingagents.dataflows.errors import NoMarketDataError
 from tradingagents.dataflows.vendors import tcbs, tcbs_stream
 
 ts = tcbs_stream
@@ -843,6 +844,243 @@ def test_keepalives_go_out_between_data_frames_arriving_every_tenth_of_a_second(
     times = connection.sent_at + [connection.clock.time]
     assert times[-1] >= 20 - 1e-6
     assert max(later - earlier for earlier, later in pairwise(times)) <= 2
+
+
+# --- subscribing (AC-1, AC-8 to AC-12, AC-26, AC-29) ------------------------------
+
+
+ALL_STOCK = ["bp", "bi", "tm", "mp", "op", "fe", "tmh"]
+ALL_HISTORY = ["C001", "C002S60", "C002S900"]
+TMH_UNNAMED = 's|22|{"time":"14:29:30","matchPrice":"24550","matchQtty":"5000"}'
+
+
+def sent_requests(connection):
+    """What was sent after the sign-in, keepalives aside."""
+    return [m for m in connection.sent[1:] if m not in ("d|p|||", "d|po")]
+
+
+def sign_in_stream(cls=ts.BoardStream, *frames):
+    """A stream that has signed in and read one data frame; ``frames`` come after it."""
+    first = BID if cls is ts.BoardStream else C001
+    stream, connection, _ = fake_stream(cls, first, *frames)
+    reader = stream.records()
+    next(reader)
+    return stream, connection, reader
+
+
+BOARD_REQUESTS = [
+    (lambda s: s.subscribe(["FPT", "VCB"], ALL_STOCK), "d|s|tk|bp+bi+tm+mp+op+fe+tmh|FPT,VCB"),
+    (lambda s: s.subscribe(["FPT", "VCB"], ["tm", "bp"]), "d|s|tk|tm+bp|FPT,VCB"),
+    (lambda s: s.subscribe_indices([1, 2]), "d|s|si|rt|1,2"),
+    (lambda s: s.subscribe_put_through([1, 2, 3]), "d|s|pt|ptm+ptb+pts|1,2,3"),
+    (lambda s: s.request_snapshot(["TCB", "VCB"]), "d|r|tk||TCB,VCB"),
+    # section 5.2's own unsubscribe
+    (lambda s: s.unsubscribe(["TCB", "VCB"], ["bp", "bi", "tm", "mp", "op", "fe"]),
+     "d|u|tk|bp+bi+tm+mp+op+fe|TCB,VCB"),
+]
+
+
+@pytest.mark.parametrize("request_, message", BOARD_REQUESTS)
+def test_a_board_request_on_a_signed_in_stream_is_sent_at_once(signed_in, request_, message):
+    stream, connection, _ = sign_in_stream()
+    request_(stream)
+    assert sent_requests(connection) == [message]
+
+
+def test_requests_made_before_the_sign_in_go_out_right_after_it(signed_in):
+    seen = []
+    stream, connection, _ = fake_stream(
+        ts.BoardStream, BID, sign_in=((1.0, lambda: seen.extend(connection.sent)), ACCEPTED))
+    for request_, _message in (BOARD_REQUESTS[0], *BOARD_REQUESTS[2:5]):
+        request_(stream)
+    assert connection.sent == []
+    next(stream.records())
+    assert seen == [AUTH]
+    assert connection.sent == [
+        AUTH,
+        "d|s|tk|bp+bi+tm+mp+op+fe+tmh|FPT,VCB",
+        "d|s|si|rt|1,2",
+        "d|s|pt|ptm+ptb+pts|1,2,3",
+        "d|r|tk||TCB,VCB",
+    ]
+
+
+def test_nothing_requested_is_sent_when_the_token_is_refused(signed_in):
+    stream, connection, _ = fake_stream(sign_in=(REFUSED,))
+    stream.subscribe(["FPT"], ["tm"])
+    stream.request_snapshot(["FPT"])
+    with pytest.raises(ts.VendorNotConfiguredError):
+        next(stream.records())
+    assert connection.sent == [AUTH]
+
+
+def test_history_subscribe_and_unsubscribe(signed_in):
+    stream, connection, _ = sign_in_stream(ts.HistoryStream)
+    stream.subscribe(["FPT", "VCB"], ALL_HISTORY)
+    stream.unsubscribe(["FPT", "VCB"], ALL_HISTORY)
+    stream.subscribe(["FPT"])
+    assert sent_requests(connection) == [
+        "d|st|C001+C002S60+C002S900|FPT,VCB",
+        "d|ut|C001+C002S60+C002S900|FPT,VCB",
+        "d|st|C001+C002S60|FPT",
+    ]
+
+
+def test_symbols_are_normalised_and_sent_once(signed_in):
+    stream, connection, _ = sign_in_stream()
+    stream.subscribe(["fpt", "VCB", "FPT.VN", "FPT"], ["tm", "tm"])
+    stream.request_snapshot(iter(["vcb.hm", "VCB"]))
+    stream.subscribe_indices([1, "1", 2])
+    assert sent_requests(connection) == ["d|s|tk|tm|FPT,VCB", "d|r|tk||VCB", "d|s|si|rt|1,2"]
+
+
+NOT_A_STOCK = ["AAPL.US", "VNINDEX", "^FPT", "VN30F1M", "FP|T", ""]
+
+
+@pytest.mark.parametrize("symbol", NOT_A_STOCK)
+@pytest.mark.parametrize("cls, method, channels", [
+    (ts.BoardStream, "subscribe", ["tm"]),
+    (ts.BoardStream, "unsubscribe", ["tm"]),
+    (ts.BoardStream, "request_snapshot", None),
+    (ts.HistoryStream, "subscribe", ["C001"]),
+    (ts.HistoryStream, "unsubscribe", ["C001"]),
+])
+def test_a_symbol_that_is_not_a_stock_sends_nothing(signed_in, cls, method, channels, symbol):
+    stream, connection, _ = sign_in_stream(cls)
+    arguments = [["FPT", symbol]] + ([channels] if channels else [])
+    with pytest.raises(NoMarketDataError):
+        getattr(stream, method)(*arguments)
+    assert sent_requests(connection) == []
+    assert stream._subscriptions() == []
+
+
+@pytest.mark.parametrize("cls, method, arguments", [
+    (ts.BoardStream, "subscribe", ([], ["tm"])),
+    (ts.BoardStream, "subscribe", (["FPT"], [])),
+    (ts.BoardStream, "subscribe", (["FPT"], ["tm", "nope"])),
+    (ts.BoardStream, "subscribe", (["FPT"], ["C001"])),
+    (ts.BoardStream, "subscribe", (["FPT"], ["rt"])),
+    (ts.BoardStream, "subscribe", (["FPT"], "tm")),
+    (ts.BoardStream, "subscribe", ("FPT", ["tm"])),
+    (ts.BoardStream, "unsubscribe", ([], ["tm"])),
+    (ts.BoardStream, "unsubscribe", (["FPT"], [])),
+    (ts.BoardStream, "unsubscribe", (["FPT"], ["C001"])),
+    (ts.BoardStream, "request_snapshot", ([],)),
+    (ts.BoardStream, "subscribe_indices", ([],)),
+    (ts.BoardStream, "subscribe_indices", ([1, "2|3"],)),
+    (ts.BoardStream, "subscribe_put_through", ([],)),
+    (ts.BoardStream, "subscribe_put_through", ("12",)),
+    (ts.HistoryStream, "subscribe", ([],)),
+    (ts.HistoryStream, "subscribe", (["FPT"], [])),
+    (ts.HistoryStream, "subscribe", (["FPT"], ["tm"])),
+    (ts.HistoryStream, "subscribe", (["FPT"], ["C001", "C999"])),
+    (ts.HistoryStream, "unsubscribe", (["FPT"], ["tmh"])),
+])
+def test_an_empty_list_or_a_wrong_channel_sends_nothing(signed_in, cls, method, arguments):
+    stream, connection, _ = sign_in_stream(cls)
+    with pytest.raises(ValueError):
+        getattr(stream, method)(*arguments)
+    assert sent_requests(connection) == []
+    assert stream._subscriptions() == []
+
+
+def test_the_active_subscriptions_are_what_was_not_unsubscribed(signed_in):
+    stream, _, _ = fake_stream()
+    stream.subscribe(["FPT", "VCB"], ["bp", "tm", "tmh"])
+    stream.subscribe_indices([1])
+    stream.subscribe_put_through([1])
+    stream.request_snapshot(["TCB"])
+    stream.unsubscribe(["FPT"], ["tm"])
+    assert stream._subscriptions() == [
+        (["bp", "tmh"], ["FPT", "VCB"]),
+        (["tm"], ["VCB"]),
+        (["rt"], ["1"]),
+        (["ptm", "ptb", "pts"], ["1"]),
+    ]
+
+
+def test_what_was_unsubscribed_before_the_sign_in_is_not_sent(signed_in):
+    stream, connection, _ = fake_stream(ts.HistoryStream, C001)
+    stream.subscribe(["FPT", "VCB"])
+    stream.unsubscribe(["FPT"], ["C001", "C002S60"])
+    next(stream.records())
+    assert sent_requests(connection) == ["d|st|C001+C002S60|VCB"]
+
+
+def test_a_snapshot_is_sent_only_once(signed_in):
+    stream, connection, _ = fake_stream(ts.BoardStream, BID)
+    stream.subscribe(["FPT"], ["tm"])
+    stream.request_snapshot(["TCB"])
+    next(stream.records())
+    stream._drop()  # the next read opens a new connection and signs in again
+    connection.script = [[0.0, ACCEPTED], [0.0, BID]]
+    connection.sent.clear()
+    next(stream.records())
+    assert connection.sent == [AUTH, "d|s|tk|tm|FPT"]
+
+
+def test_a_request_that_cannot_be_sent_ends_as_a_lost_connection(signed_in):
+    stream, connection, reader = sign_in_stream()
+    connection.send_error = OSError(f"broke while sending for {FAKE_TOKEN}")
+    stream.subscribe(["FPT"], ["tm"])  # no error here: it is the reading that reports it
+    with pytest.raises(ts.VendorUnavailableError) as error:
+        next(reader)
+    assert FAKE_TOKEN not in str(error.value)
+    assert stream._subscriptions() == [(["tm"], ["FPT"])]
+
+
+@pytest.mark.parametrize("before_sign_in", [True, False])
+def test_tmh_without_a_symbol_takes_the_only_one_subscribed(signed_in, before_sign_in):
+    if before_sign_in:
+        stream, _, _ = fake_stream(ts.BoardStream, TMH_UNNAMED)
+        stream.subscribe(["tcb"], ["tmh"])
+        reader = stream.records()
+    else:
+        stream, _, reader = sign_in_stream(ts.BoardStream, TMH_UNNAMED)
+        stream.subscribe(["tcb"], ["tmh"])
+    record = next(reader)
+    assert (record.channel, record.symbol) == ("22", "TCB")
+    assert "symbol" not in record.raw
+
+
+@pytest.mark.parametrize("requests", [
+    [],
+    [("subscribe", ["TCB"], ["tm"])],
+    [("subscribe", ["TCB", "VCB"], ["tmh"])],
+    [("subscribe", ["TCB"], ["tmh"]), ("subscribe", ["VCB"], ["tmh"])],
+    [("subscribe", ["TCB"], ["tmh"]), ("unsubscribe", ["TCB"], ["tmh"]),
+     ("subscribe", ["VCB"], ["tmh"])],
+])
+def test_tmh_without_a_symbol_is_not_guessed(signed_in, requests):
+    stream, _, reader = sign_in_stream(ts.BoardStream, TMH_UNNAMED)
+    for method, symbols, channels in requests:
+        getattr(stream, method)(symbols, channels)
+    assert next(reader).symbol is None
+
+
+def test_a_new_connection_forgets_the_tmh_symbols_of_the_old_one(signed_in):
+    stream, connection, reader = sign_in_stream()
+    stream.subscribe(["TCB"], ["tmh"])
+    stream.unsubscribe(["TCB"], ["tmh"])
+    stream.subscribe(["VCB"], ["tmh"])
+    stream._drop()
+    connection.script = [[0.0, ACCEPTED], [0.0, TMH_UNNAMED]]
+    assert next(stream.records()).symbol == "VCB"
+
+
+def test_tmh_that_names_its_symbol_keeps_it(signed_in):
+    stream, _, reader = sign_in_stream(ts.BoardStream, HISTORY_MATCH)
+    stream.subscribe(["VCB"], ["tmh"])
+    assert next(reader).symbol == "TCB"
+
+
+def test_a_refused_subscription_warns_and_reading_goes_on(signed_in, caplog):
+    stream, connection, reader = sign_in_stream(ts.BoardStream, 'd|34|{"success": false}', ASK)
+    stream.subscribe(["FPT"], ["tm"])
+    assert next(reader).channel == "2"
+    assert [r.levelname for r in caplog.records] == ["WARNING"]
+    assert connection.closes == 0
+    assert (stream.unknown_frames, stream.malformed_frames) == (0, 0)
 
 
 # --- the library's own connection, over a local socket pair (no network) ----------

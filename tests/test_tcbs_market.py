@@ -329,6 +329,33 @@ def test_the_docstrings_state_what_is_not_published_or_covered():
         assert said in doc
 
 
+@pytest.mark.parametrize("point", [
+    "``bup`` and ``sdp`` are fractions", "add up to 1", "``bsr`` is buying over selling",
+    "``timeWindow=60``", "``s`` is in milliseconds", "same clock time as ``t``",
+    "``bu``, ``sd``, the board's quantities, ``room`` and put-through ``vol``",
+    "the board's total value", "``vol`` equals ``val``", "``a`` reads", "newest first",
+    "time format and zone of put-through ``time``",
+])
+def test_each_point_of_the_live_check_is_marked_seen_or_not(point):
+    # No live answer has been seen (HTTP 401), so every point says why it is not verified.
+    module = tcbs_market.__doc__
+    assert "2026-12-29" in module and "HTTP 401" in module
+    items = [" ".join(item.split()) for item in module.split("\n- ")[1:]]
+    matching = [item for item in items if point in item]
+    assert matching
+    assert all("not verified, not signed in" in item for item in matching)
+
+
+@pytest.mark.parametrize("function", [
+    tcbs_market.supply_demand_windows, tcbs_market.supply_demand_day,
+    tcbs_market.supply_demand_month, tcbs_market.trades, tcbs_market.board,
+    tcbs_market.put_through,
+])
+def test_each_function_says_what_was_not_verified_and_why(function):
+    doc = " ".join(function.__doc__.split())
+    assert "Not verified (the live run of 2026-12-29 was refused, HTTP 401)" in doc
+
+
 # --- the board and put-through deals ------------------------------------------------
 
 BOARD_ROW = {

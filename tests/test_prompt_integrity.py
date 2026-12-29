@@ -45,6 +45,21 @@ def test_an_analyst_is_not_asked_for_a_trade_call_nothing_reads(name):
 
 
 @pytest.mark.unit
+def test_market_analyst_prompt_uses_order_flow_as_dated_context():
+    import inspect
+
+    from tradingagents.agents.analysts import market_analyst
+
+    prompt = inspect.getsource(market_analyst)
+    for instruction in (
+        "call get_order_flow once", "confirm or contradict", "specific numbers with their dates",
+        "one session of flow as a trend", "provisional", "data is unavailable",
+        "without estimating it", "get_verified_market_snapshot", "ANALYST_STYLE", "get_language_instruction()",
+    ):
+        assert instruction in prompt
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize("module, factory", [
     ("tradingagents.agents.researchers.bull_researcher", "create_bull_researcher"),
     ("tradingagents.agents.researchers.bear_researcher", "create_bear_researcher"),

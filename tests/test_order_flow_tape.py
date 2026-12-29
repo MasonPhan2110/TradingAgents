@@ -136,6 +136,21 @@ def test_stored_reader_loads_tape_and_floor_coverage_read_only(tmp_path):
     assert data.floor_statuses == {"HOSE": "ok", "HNX": "empty", "UPCOM": "empty"}
 
 
+def test_stored_reader_loads_only_session_day_trades(tmp_path):
+    config = {"market_db_path": str(tmp_path / "market.db")}
+    conn = collect.connect(config)
+    try:
+        with conn:
+            for day, seq in (("2026-11-05", 1), ("2026-11-06", 2)):
+                conn.execute("INSERT INTO collect_runs VALUES ('FPT', ?, 'ticks', 'ok', 1, 1, '', 'then')", (day,))
+                conn.execute("INSERT INTO ticks VALUES ('FPT', ?, ?, '10:00:00', 20, 3, 'BU', NULL, NULL)",
+                             (day, seq))
+    finally:
+        conn.close()
+    data = _stored(collect.db_path(config), "FPT", "2026-11-06")
+    assert [trade["day"] for trade in data.trades] == ["2026-11-06"]
+
+
 def test_build_wires_stored_tape_figures_and_filters_put_through_rows(tmp_path):
     config = {"market_db_path": str(tmp_path / "market.db")}
     conn = collect.connect(config)
@@ -201,6 +216,37 @@ def test_build_with_only_ticks_returns_figures_without_vendor_error(tmp_path):
     assert result["price_levels"]["levels"][0]["volume"] == 3000
     assert result["average_price"]["price"] == 100000
     assert "missing" in result["put_through"]
+
+
+def test_build_with_only_put_through_deals_returns_figures_without_vendor_error(tmp_path):
+    config = {"market_db_path": str(tmp_path / "market.db")}
+    conn = collect.connect(config)
+    try:
+        with conn:
+            conn.execute("INSERT INTO put_through VALUES ('HOSE', '2026-11-06', 1, 'FPT', 100000, 3, 300000, '10:00:00', NULL)")
+    finally:
+        conn.close()
+    result, error = _build("FPT", "2026-11-06", config=config,
+                           now=__import__("datetime").datetime(2026, 11, 7, 12))
+    assert result["put_through"]["count"] == 1
+    assert error is None
+
+
+def test_build_with_only_proven_zero_put_through_returns_figures_without_vendor_error(tmp_path):
+    config = {"market_db_path": str(tmp_path / "market.db")}
+    conn = collect.connect(config)
+    try:
+        with conn:
+            conn.execute("INSERT INTO collect_runs VALUES ('FPT', '2026-11-06', 'ticks', 'ok', 0, 1, '', 'then')")
+            for floor, status in (("HOSE", "empty"), ("HNX", "ok"), ("UPCOM", "empty")):
+                conn.execute("INSERT INTO collect_runs VALUES (?, '2026-11-06', 'put_through', ?, 0, 1, '', 'then')",
+                             (floor, status))
+    finally:
+        conn.close()
+    result, error = _build("FPT", "2026-11-06", config=config,
+                           now=__import__("datetime").datetime(2026, 11, 7, 12))
+    assert result["put_through"]["count"] == 0
+    assert error is None
 
 
 def test_build_never_uses_day_summary_book_as_live_order_book(tmp_path):

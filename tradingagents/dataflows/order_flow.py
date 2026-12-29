@@ -101,8 +101,8 @@ def _stored(path: Path, symbol: str, until: str) -> _Data:
                              (symbol, oldest))
                 data.summaries.extend(dict(row, source="day_summary") for row in room)
             if "ticks" in tables:
-                rows = _read(conn, "SELECT day, time, price, volume, side FROM ticks WHERE symbol = ? AND day BETWEEN ? AND ? ORDER BY day, seq",
-                             (symbol, oldest, day))
+                rows = _read(conn, "SELECT day, time, price, volume, side FROM ticks WHERE symbol = ? AND day = ? ORDER BY seq",
+                             (symbol, day))
                 data.trades = [dict(row, source="ticks") for row in rows]
             if "put_through" in tables:
                 rows = _read(conn, "SELECT day, floor, seq, price, volume, value, time FROM put_through WHERE symbol = ? AND day = ? ORDER BY floor, seq",
@@ -371,7 +371,7 @@ def _build(symbol, as_of, *, config=None, now=None, get=None, fetch=True, large_
         result["put_through"] = _put_through(data, day)
     if any("missing" not in result[part] for part in
            ("active", "intraday", "groups", "foreign", "large_trades", "price_levels", "average_price",
-            "order_book")):
+            "order_book", "put_through")):
         return result, None
 
     reason = data.missing.get("store", "No order flow figures were stored for this listing on or before the requested day")

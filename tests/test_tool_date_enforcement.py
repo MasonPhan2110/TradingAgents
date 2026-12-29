@@ -115,6 +115,20 @@ def test_order_flow_defaults_an_omitted_date_to_the_run_date():
 
 
 @pytest.mark.unit
+def test_order_flow_tool_sanitizes_unexpected_errors(monkeypatch, caplog):
+    def fail(*args):
+        raise RuntimeError("secret-token 123456789 account")
+
+    monkeypatch.setattr(tools, "route_to_vendor", fail)
+    result = _run_tool_result(tools.get_order_flow, {}, tools)
+
+    assert "DATA_UNAVAILABLE" in result
+    assert "secret-token" not in result and "123456789" not in result
+    assert "RuntimeError" in result
+    assert "secret-token" not in caplog.text and "123456789" not in caplog.text
+
+
+@pytest.mark.unit
 def test_order_flow_is_an_optional_tcbs_category_and_has_a_default():
     from tradingagents.dataflows import router
     from tradingagents.default_config import DEFAULT_CONFIG
@@ -123,6 +137,16 @@ def test_order_flow_is_an_optional_tcbs_category_and_has_a_default():
     assert "order_flow" in router.OPTIONAL_CATEGORIES
     assert set(router.VENDOR_METHODS["get_order_flow"]) == {"tcbs"}
     assert DEFAULT_CONFIG["data_vendors"]["order_flow"] == "tcbs"
+
+
+@pytest.mark.unit
+def test_order_flow_routes_tcbs_when_saved_config_has_no_category(monkeypatch):
+    from tradingagents.dataflows import router
+
+    monkeypatch.setattr(router, "get_config", lambda: {"data_vendors": {"core_stock_apis": "yfinance"}})
+    monkeypatch.setitem(router.VENDOR_METHODS["get_order_flow"], "tcbs", lambda *args: "flow")
+
+    assert router.route_to_vendor("get_order_flow", "FPT.VN", TRADE_DATE) == "flow"
 
 
 class _State(MessagesState):
@@ -143,6 +167,19 @@ def _run(tool, args, module):
             "company_of_interest": "NVDA",
         })
     return routed.call_args.args
+
+
+def _run_tool_result(tool, args, module):
+    graph = StateGraph(_State)
+    graph.add_node("tools", ToolNode([tool]))
+    graph.add_edge(START, "tools")
+    graph.add_edge("tools", END)
+    output = graph.compile().invoke({
+        "messages": [AIMessage("", tool_calls=[{"name": tool.name, "args": args, "id": "safe-error"}])],
+        "trade_date": TRADE_DATE,
+        "company_of_interest": "NVDA",
+    })
+    return output["messages"][-1].content
 
 
 @pytest.mark.unit

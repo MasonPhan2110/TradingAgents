@@ -732,3 +732,89 @@ def test_close_does_not_wait_for_a_connection_that_will_not_close(world):
     release.set()
     for stream in (w.board, w.history):
         stream.inbox.put(_CLOSE)
+
+
+# --- further boundaries (AC-7, AC-19, AC-20, AC-21, AC-38) ----------------------------------------
+
+
+def test_every_minute_gets_a_row_per_listing_and_per_index_within_fifteen_seconds(world):
+    w = world(symbols=("FPT", "VCB"))
+    w.step()
+    w.dated()
+    w.give(_index, 1)
+    w.give(_index, 2)
+
+    def times():
+        return ([sorted(w.minutes(symbol=symbol)) for symbol in ("FPT", "VCB")]
+                + [[row["time"] for row in market_stream.index_minutes(w.db, code, DAY)]
+                   for code in ("VNINDEX", "VN30")])
+
+    w.until("13:31:04")
+    assert times() == [[], [], [], []]
+
+    w.until("13:31:15")
+    assert times() == [["13:30"]] * 4
+
+    w.until("13:32:15")
+    assert times() == [["13:30", "13:31"]] * 4
+
+
+def test_the_latest_state_is_written_at_least_every_five_seconds_without_new_records(world):
+    w = world()
+    w.step()
+    w.dated()
+    written = []
+    write = w.loop._store.write
+
+    def spy(*rows):
+        written.append(w.clock)
+        write(*rows)
+
+    w.loop._store.write = spy
+
+    w.until("13:31:00")
+
+    moments = [_when("13:30:00"), *written, w.clock]
+    assert max((later - earlier).total_seconds() for earlier, later in zip(moments, moments[1:], strict=False)) <= 5
+
+
+def test_a_board_that_gave_up_is_started_again_and_asks_for_the_snapshot(world):
+    w = world()
+    w.step()
+    w.online["board"] = False
+    history = w.history
+    w.board.fail(VendorUnavailableError("gave up"))
+    w.until("13:30:59")
+
+    assert w.opened() == {"board": 1, "history": 1}
+
+    w.online["board"] = True
+    w.until("13:31:05")
+
+    assert w.opened() == {"board": 2, "history": 1} and w.history is history and not history.closed.is_set()
+    assert ("snapshot", ("FPT",), True) in w.board.requests
+    assert w.told("Mất kết nối") == ["Mất kết nối bảng giá lúc 13:30:00, đang nối lại."]
+    assert len(w.told("Đã nối lại bảng giá lúc 13:31:0")) == 1
+
+
+def test_a_stream_that_gave_up_over_lunch_is_signed_in_again_before_one(world):
+    w = world("11:59:00")
+    w.step()
+    w.online["history"] = False
+    w.history.fail(VendorUnavailableError("gave up"))
+    w.online["history"] = True
+
+    w.until("12:01:00")
+
+    assert w.opened() == {"board": 1, "history": 2} and w.history.signed_in
+    assert not w.board.closed.is_set()
+
+
+def test_after_fridays_close_the_loop_sleeps_until_monday(world):
+    w = world("14:59:00", day="2027-01-01")
+    w.step()
+
+    w.until("15:00:30")
+
+    assert w.board.closed.is_set() and w.history.closed.is_set()
+    assert w.told("ngủ đến") == ["Ngoài phiên, ngủ đến 09:00 ngày 04/01/2027."]

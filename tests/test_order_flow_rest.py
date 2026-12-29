@@ -1,0 +1,120 @@
+from datetime import datetime
+import threading
+
+import pytest
+
+from tradingagents.dataflows import order_flow
+from tradingagents.dataflows.errors import NoMarketDataError, VendorNotConfiguredError, VendorUnavailableError
+
+
+def test_client_retries_a_vendor_failure_once_with_injected_waits():
+    calls = []
+    waits = []
+
+    def get(path, params):
+        calls.append((path, params))
+        if len(calls) == 1:
+            raise VendorUnavailableError("temporary")
+        return {"ok": True}
+
+    client = order_flow._Client(get=get, sleep=waits.append, clock=lambda: 0)
+    assert client.call("/x", {"a": 1}) == {"ok": True}
+    assert len(calls) == 2
+    assert sum(waits) <= 5
+
+
+def test_client_stops_after_its_second_vendor_failure():
+    calls = []
+    waits = []
+
+    def get(*args):
+        calls.append(args)
+        raise VendorUnavailableError("offline")
+
+    client = order_flow._Client(get=get, sleep=waits.append, clock=lambda: 0)
+    with pytest.raises(VendorUnavailableError):
+        client.call("/x", {})
+    assert len(calls) == 2
+    assert sum(waits) <= 5
+
+
+def test_client_does_not_retry_missing_tcbs_sign_in():
+    calls = []
+    client = order_flow._Client(get=lambda *args: (calls.append(args), (_ for _ in ()).throw(
+        VendorNotConfiguredError("sign in")))[1], sleep=lambda _: None, clock=lambda: 0)
+    with pytest.raises(VendorNotConfiguredError):
+        client.call("/x", {})
+    assert len(calls) == 1
+
+
+def test_clients_share_eight_per_second_pacing_across_threads(monkeypatch):
+    monkeypatch.setattr(order_flow, "_PACE_LAST", None)
+    clock_value = [0.0]
+    sent = []
+    clock_lock = threading.Lock()
+
+    def clock():
+        with clock_lock:
+            return clock_value[0]
+
+    def sleep(delay):
+        with clock_lock:
+            clock_value[0] += delay
+
+    def get(path, params):
+        sent.append(clock())
+        return {}
+
+    clients = [order_flow._Client(get=get, sleep=sleep, clock=clock) for _ in range(2)]
+    threads = [threading.Thread(target=client.call, args=("/x", {})) for client in clients for _ in range(5)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert len(sent) == 10
+    assert all(later - earlier >= 0.125 for earlier, later in zip(sorted(sent), sorted(sent)[1:]))
+
+
+def test_live_intraday_day_comes_from_dated_bars_and_board(monkeypatch, tmp_path):
+    config = {"market_db_path": str(tmp_path / "absent.db"), "results_dir": str(tmp_path)}
+    monkeypatch.setattr(order_flow, "_stored", lambda *args: order_flow._Data(sessions=["2026-11-05"]))
+    from tradingagents import collect
+    from tradingagents.dataflows.vendors import tcbs_market
+
+    monkeypatch.setattr(collect, "bars_page", lambda client, symbol, to: [
+        (symbol, "2026-11-06 10:00", "2026-11-06", 1, 1, 1, 1, 100),
+    ])
+    board_calls = []
+
+    def board(*, tickers, get):
+        board_calls.append(tickers)
+        return {"trading_date": "2026-11-06", "rows": [{
+            "symbol": "FPT", "price": 100, "average": 99, "volume": 100,
+            "foreign_buy": 2, "foreign_sell": 1, "foreign_room": 50,
+            "bids": [{"price": 99, "volume": 4}] * 3,
+            "asks": [{"price": 101, "volume": 2}] * 3,
+        }]}
+
+    monkeypatch.setattr(tcbs_market, "board", board)
+    flow = order_flow.build("FPT.VN", "2026-11-06", config=config,
+                            now=datetime.fromisoformat("2026-11-06T10:30:00+07:00"),
+                            get=lambda *args: {}, fetch=True)
+    assert flow["session_day"] == "2026-11-06"
+    assert board_calls == [["FPT"]]
+    assert flow["foreign"]["buy_volume"] == 2
+
+
+def test_unknown_bare_share_stays_no_market_data_after_bars_and_board(monkeypatch, tmp_path):
+    config = {"market_db_path": str(tmp_path / "absent.db"), "results_dir": str(tmp_path)}
+    monkeypatch.setattr(order_flow, "_stored", lambda *args: order_flow._Data())
+    from tradingagents.dataflows.vendors import tcbs_market
+
+    calls = []
+    monkeypatch.setattr(tcbs_market, "board", lambda **kwargs: (_ for _ in ()).throw(
+        (calls.append("board"), NoMarketDataError("IBM", "IBM", "not listed"))[1]))
+    with pytest.raises(NoMarketDataError):
+        order_flow.build("IBM", "2026-11-06", config=config,
+                         now=datetime.fromisoformat("2026-11-06T10:30:00+07:00"),
+                         get=lambda path, params: {"data": []}, fetch=True)
+    assert calls == ["board"]
+

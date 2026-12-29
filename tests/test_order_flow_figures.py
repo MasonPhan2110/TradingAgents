@@ -146,6 +146,20 @@ def test_foreign_lookbacks_keep_a_known_zero_and_room_older_than_twenty_sessions
     assert foreign["room"] == dict(day=days[22], volume=-25, source="day_summary")
 
 
+def test_foreign_reports_missing_nets_when_no_closed_session_has_both_sides(store):
+    config, conn = store
+    insert(conn, "day_summary", "2026-11-04", foreign_buy=25)
+    insert(conn, "day_summary", "2026-11-05", foreign_sell=20, foreign_room=0)
+    insert(conn, "day_summary", "2026-11-06", foreign_buy=100, foreign_sell=50)
+
+    foreign = build(config)["foreign"]
+    assert foreign["net_volume"] == 50
+    assert foreign["sessions"] == []
+    assert foreign["room"] == dict(day="2026-11-05", volume=0, source="day_summary")
+    for wanted in (5, 20):
+        assert foreign[f"net_{wanted}"]["missing"]
+
+
 @pytest.mark.parametrize(("clock", "sessions", "ratio", "group_net", "foreign_net"), [
     ("14:59:59", 1, 0.25, -20, -30),
     ("15:00:00", 2, 0.5, 20, 20),
@@ -194,6 +208,16 @@ def test_each_group_counts_only_real_volumes_within_both_lookbacks(store):
                                                first_day=days[6], last_day=days[1], source="bsa-ext")
 
 
+def test_groups_are_missing_when_the_store_has_only_monthly_ratios(store):
+    config, conn = store
+    for group in ("all", "sheep", "wolf", "shark"):
+        insert(conn, "flow_ratio_1d", "2026-11-05", investor_group=group, buy_ratio=0.5)
+
+    result = build(config)
+    assert result["active"]["avg_5"]["buy_ratio"] == 0.5
+    assert result["groups"]["missing"]
+
+
 def test_closed_stream_volumes_take_precedence_over_monthly_ratio(store):
     config, conn = store
     window(conn, "2026-11-06", 10, 10)
@@ -207,6 +231,19 @@ def test_closed_stream_volumes_take_precedence_over_monthly_ratio(store):
         assert average.pop("buy_ratio") == pytest.approx(0.6)
         assert average == dict(sessions=2, wanted=wanted, missing=0,
                                first_day="2026-11-04", last_day="2026-11-05", source="stream")
+
+
+def test_closed_ratio_uses_stream_when_only_investor_group_windows_are_stored(store):
+    config, conn = store
+    window(conn, "2026-11-06", 10, 10)
+    window(conn, "2026-11-05", 5, 45, group="sheep")
+    insert(conn, "stream_1m", "2026-11-05", time="09:15", volume=100, buy_volume=80, sell_volume=20)
+    insert(conn, "flow_ratio_1d", "2026-11-05", investor_group="all", buy_ratio=0.2)
+
+    active = build(config)["active"]
+    for wanted in (5, 20):
+        assert active[f"avg_{wanted}"] == dict(buy_ratio=0.8, sessions=1, wanted=wanted, missing=0,
+                                               first_day="2026-11-05", last_day="2026-11-05", source="stream")
 
 
 def test_stream_fallback_skips_lost_minutes_and_preserves_unknown_sides(store):
@@ -227,6 +264,17 @@ def test_stream_fallback_skips_lost_minutes_and_preserves_unknown_sides(store):
     assert result["intraday"]["windows"][1]["time"] == "10:15:00"
     assert result["intraday"]["windows"][1]["unfinished"] is True
     assert isinstance(result["groups"]["missing"], str)
+
+
+def test_stream_fallback_leaves_groups_missing_even_with_older_group_rows(store):
+    config, conn = store
+    window(conn, "2026-11-05", 70, 30, group="sheep")
+    insert(conn, "stream_1m", "2026-11-06", time="09:15", volume=100, buy_volume=80, sell_volume=20)
+
+    result = build(config, fetch=False)
+    assert result["active"]["day"]["source"] == result["intraday"]["source"] == "stream"
+    assert result["active"]["day"]["buy_ratio"] == 0.8
+    assert result["groups"].get("missing")
 
 
 def test_past_uses_latest_global_date_without_substituting_listing_data(store):

@@ -28,10 +28,12 @@ import re
 import sqlite3
 import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 
 from tradingagents import collect, rank
+from tradingagents.dataflows import files
 from tradingagents.dataflows.errors import VendorNotConfiguredError, VendorUnavailableError
 from tradingagents.dataflows.vendors import tcbs, tcbs_stream
 from tradingagents.settings_store import redact_ids
@@ -1111,3 +1113,70 @@ class MarketStream:
         self._write_failed = False
         for rows in pending:
             rows.clear()
+
+
+# --- one process at a time -------------------------------------------------------------------------
+
+LOCK_HELD = "Một tiến trình khác đang giữ kết nối TCBS (mỗi token chỉ một kết nối)."
+_LOCK_RETRY = 30  # seconds between two tries for a lock another process holds
+_STOP_WAIT = 4.0  # seconds a background thread is given to end
+
+
+@contextmanager
+def connection_lock() -> Iterator[bool]:
+    """Hold ``tcbs-stream.lock`` beside the TCBS sign-in, the limit being per token; yields whether it
+    is held, without waiting. The operating system frees it when its process dies, killed or not."""
+    path = tcbs.AUTH_FILE.with_name("tcbs-stream")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with files.locked(path, wait=False) as held:
+        yield held
+
+
+class Background:
+    """A ``MarketStream`` on a daemon thread of its own, holding the connection's lock. While another
+    process holds it, says so once and tries again every 30 seconds."""
+
+    def __init__(self, config: dict, basket: str, read_book: Callable | None, say: Callable[[str], None]):
+        self._args, self._say = (config, basket, read_book), say
+        self._stop = threading.Event()
+        self._loop: MarketStream | None = None
+        self.thread = threading.Thread(target=self._run, name="market-stream", daemon=True)
+        self.thread.start()
+
+    def stop(self) -> None:
+        """End the wait or the loop, giving the thread 4 seconds."""
+        self._stop.set()
+        if self._loop is not None:
+            self._loop.stop()
+        self.thread.join(_STOP_WAIT)
+
+    def _run(self) -> None:
+        try:
+            told = False
+            while not self._stop.is_set():
+                with connection_lock() as held:
+                    if held:
+                        self._follow()
+                        return
+                if not told:
+                    told = True
+                    self._say(f"{LOCK_HELD} Sẽ tự nối khi tiến trình đó dừng.")
+                self._stop.wait(_LOCK_RETRY)
+        except Exception as exc:  # noqa: BLE001 — whoever runs beside it goes on
+            why = " ".join(f"{type(exc).__name__}: {redact_ids(_JWT.sub('***', str(exc)))}".split())
+            logger.error("The background stream ended: %s", why)
+            self._say(f"Luồng dữ liệu TCBS đã dừng: {why}")
+
+    def _follow(self) -> None:
+        self._loop = MarketStream(*self._args, say=self._say)
+        try:
+            if not self._stop.is_set():  # else ``stop`` may have found no loop to end
+                self._loop.run()
+        finally:
+            self._loop.close()
+
+
+def start_background(config: dict, basket: str, read_book: Callable | None,
+                     say: Callable[[str], None]) -> Background:
+    """Follow the sessions beside whatever else this process does, until ``stop()``."""
+    return Background(config, basket, read_book, say)

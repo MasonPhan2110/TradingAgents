@@ -137,6 +137,65 @@ def test_live_intraday_day_comes_from_dated_bars_and_board(monkeypatch, tmp_path
     assert flow["order_book"]["imbalance"] == pytest.approx(1 / 3)
 
 
+def test_malformed_live_bars_still_fall_back_to_board(monkeypatch, tmp_path):
+    config = {"market_db_path": str(tmp_path / "absent.db"), "results_dir": str(tmp_path)}
+    monkeypatch.setattr(order_flow, "_stored", lambda *args: order_flow._Data())
+    from tradingagents import collect
+    from tradingagents.dataflows.vendors import tcbs_market
+
+    calls = []
+    monkeypatch.setattr(collect, "bars_page", lambda *args: None)
+    monkeypatch.setattr(tcbs_market, "board", lambda **kwargs: (
+        calls.append(kwargs["tickers"]) or {"trading_date": "2026-11-06", "rows": [{
+            "symbol": "FPT", "price": 100, "average": 99, "volume": 100,
+            "foreign_buy": 4, "foreign_sell": 1, "foreign_room": 50,
+            "bids": [], "asks": [],
+        }]}
+    ))
+
+    flow = order_flow.build("FPT.VN", "2026-11-06", config=config,
+                            now=datetime.fromisoformat("2026-11-06T10:30:00+07:00"),
+                            get=lambda *args: {}, fetch=True)
+
+    assert calls == [["FPT"]]
+    assert flow["session_day"] == "2026-11-06"
+    assert flow["foreign"]["net_volume"] == 3
+    assert flow["average_price"]["price"] == 99
+
+
+def test_malformed_bar_date_still_falls_back_to_board(monkeypatch, tmp_path):
+    config = {"market_db_path": str(tmp_path / "absent.db"), "results_dir": str(tmp_path)}
+    monkeypatch.setattr(order_flow, "_stored", lambda *args: order_flow._Data())
+    from tradingagents import collect
+    from tradingagents.dataflows.vendors import tcbs_market
+
+    calls = []
+    monkeypatch.setattr(collect, "bars_page", lambda *args: [("FPT", "bad", [], 1, 1, 1, 1, 100)])
+    monkeypatch.setattr(tcbs_market, "board", lambda **kwargs: (
+        calls.append(kwargs["tickers"]) or {"trading_date": "2026-11-06", "rows": [{
+            "symbol": "FPT", "price": 100, "average": 99, "volume": 100,
+            "foreign_buy": 4, "foreign_sell": 1, "foreign_room": 50,
+            "bids": [], "asks": [],
+        }]}
+    ))
+
+    flow = order_flow.build("FPT.VN", "2026-11-06", config=config,
+                            now=datetime.fromisoformat("2026-11-06T10:30:00+07:00"),
+                            get=lambda *args: {}, fetch=True)
+
+    assert calls == [["FPT"]]
+    assert flow["session_day"] == "2026-11-06"
+    assert flow["foreign"]["net_volume"] == 3
+
+
+def test_live_render_does_not_claim_session_data_was_stored():
+    rendered = order_flow.render({"symbol": "FPT", "as_of": "2026-11-07", "session_day": "2026-11-06",
+                                  "taken_at": "2026-11-07T10:30:00+07:00", "provisional": False,
+                                  "session_status": "no_session"})
+    assert "had no session" in rendered
+    assert "no stored session data" not in rendered
+
+
 def test_live_intraday_uses_board_day_when_bars_only_cover_prior_sessions(monkeypatch, tmp_path):
     config = {"market_db_path": str(tmp_path / "absent.db"), "results_dir": str(tmp_path)}
     monkeypatch.setattr(order_flow, "_stored", lambda *args: order_flow._Data(sessions=["2026-11-05"]))

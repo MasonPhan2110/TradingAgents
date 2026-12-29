@@ -62,6 +62,7 @@ DATED_TOOLS = [
     tools.get_indicators,
     tools.get_macro_indicators,
     tools.get_verified_market_snapshot,
+    tools.get_order_flow,
 ]
 
 
@@ -75,6 +76,7 @@ INSTRUMENT_TOOLS = [
     tools.get_stock_data, tools.get_indicators, tools.get_verified_market_snapshot,
     tools.get_fundamentals, tools.get_balance_sheet, tools.get_cashflow,
     tools.get_income_statement, tools.get_news, tools.get_insider_transactions,
+    tools.get_order_flow,
 ]
 
 
@@ -91,6 +93,36 @@ def test_the_instrument_is_hidden_from_the_model(tool):
 def test_a_tool_serves_the_run_instrument_whatever_the_model_passes():
     args = _run(tools.get_indicators, {"symbol": "RSI", "indicator": "rsi", "curr_date": TRADE_DATE}, tools)
     assert args[1] == "NVDA"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("requested", ["2026-09-14", "unknown"])
+def test_order_flow_uses_the_injected_symbol_and_clamps_its_date(monkeypatch, requested):
+    args = _run(
+        tools.get_order_flow,
+        {"symbol": "FPT.VN", "curr_date": requested},
+        tools,
+    )
+
+    assert args == ("get_order_flow", "NVDA", TRADE_DATE)
+
+
+@pytest.mark.unit
+def test_order_flow_defaults_an_omitted_date_to_the_run_date():
+    args = _run(tools.get_order_flow, {}, tools)
+
+    assert args == ("get_order_flow", "NVDA", TRADE_DATE)
+
+
+@pytest.mark.unit
+def test_order_flow_is_an_optional_tcbs_category_and_has_a_default():
+    from tradingagents.dataflows import router
+    from tradingagents.default_config import DEFAULT_CONFIG
+
+    assert router.TOOLS_CATEGORIES["order_flow"]["tools"] == ["get_order_flow"]
+    assert "order_flow" in router.OPTIONAL_CATEGORIES
+    assert set(router.VENDOR_METHODS["get_order_flow"]) == {"tcbs"}
+    assert DEFAULT_CONFIG["data_vendors"]["order_flow"] == "tcbs"
 
 
 class _State(MessagesState):

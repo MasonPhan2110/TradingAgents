@@ -90,7 +90,8 @@ def _fields(fragment):
 @pytest.mark.unit
 def test_run_details_show_each_value_as_its_own_field(tmp_path):
     settings = {**SETTINGS, "deep_think_provider": "anthropic", "deep_think_llm": "claude-opus-5-5",
-                "data_vendors": {"core_stock_apis": "yfinance", "fundamental_data": "sec_edgar,yfinance"}}
+                "data_vendors": {"core_stock_apis": "yfinance", "fundamental_data": "sec_edgar,yfinance",
+                                 "order_flow": "tcbs"}}
     write_report_tree(_state(), "NVDA", tmp_path, settings=settings, html=True)
     page = (tmp_path / "complete_report.html").read_text(encoding="utf-8")
     header = page[page.index("<header"):page.index("</header>")]
@@ -98,7 +99,8 @@ def test_run_details_show_each_value_as_its_own_field(tmp_path):
                   "sec_edgar", "yfinance"):
         assert value in _fields(header)
     # Vendors are named by what they serve, and a chain keeps its order.
-    assert "Prices" in header and "Fundamentals" in header and "fundamental_data" not in header
+    assert "Prices" in header and "Fundamentals" in header and "Order flow" in header
+    assert "fundamental_data" not in header
     assert header.index(">sec_edgar<") < header.rindex(">yfinance<")
 
 

@@ -225,6 +225,7 @@ def build_default_config() -> dict:
             # keyless and annual, for Viet Nam's `vn_*` aliases.
             "macro_data": "fred,worldbank",      # Options: fred, worldbank
             "prediction_markets": "polymarket",  # Options: polymarket (keyless)
+            "order_flow": "tcbs",                # TCBS order flow for Vietnamese listings
         },
         # Tool-level configuration (takes precedence over category-level)
         "tool_vendors": {

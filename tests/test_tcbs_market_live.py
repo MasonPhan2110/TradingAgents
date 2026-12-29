@@ -153,6 +153,33 @@ def test_parts_of_different_days_have_no_trading_date(monkeypatch):
     assert tcbs_market.board(tickers=["AAA", "BBB"], get=get)["trading_date"] is None
 
 
+def test_only_the_listings_tcbs_knows_have_a_row():
+    board = tcbs_market.board(tickers=["HDB", "ZZZ", "FPT"], get=Board("HDB", "FPT", "VNM"))
+    assert [r["symbol"] for r in board["rows"]] == ["FPT", "HDB"]
+
+
+def test_a_part_without_known_listings_does_not_lose_the_others(monkeypatch):
+    monkeypatch.setattr(tcbs_market, "BOARD_TICKERS", 1)
+    board = tcbs_market.board(tickers=["ZZZ", "FPT"], get=Board("FPT"))
+    assert [r["symbol"] for r in board["rows"]] == ["FPT"]
+    assert board["trading_date"] == "2026-12-29"
+
+
+def test_the_basket_is_ignored_when_listings_are_given():
+    board = tcbs_market.board("no-such-basket", tickers=["FPT"], get=Board("FPT"))
+    assert board["basket"] is None
+
+
+@pytest.mark.parametrize("said", [
+    "``totalVol`` equalled the sum of the day's minute bars",
+    "``HH:MM:SS`` of Hanoi for a match, with no date",
+    "The board's ``tradingDate`` (``dd/MM/yyyy``) was the session's date",
+    "``s`` is in seconds, carries the session's date",
+])
+def test_what_the_dating_rules_rest_on_is_stated(said):
+    assert said in " ".join(tcbs_market.__doc__.split())
+
+
 def test_thirty_listings_take_one_request():
     codes = [f"A{i:02d}" for i in range(30)]
     get = Board(*codes)

@@ -54,12 +54,12 @@ vnstock and vnstock_quant are installed from vnstocks.com's own index (`--extra-
    - `paper.py`: the paper account, filled on 1-minute bars; odd lots fill behind the main board.
    - `executions.py`: real TCBS fills captured into the journal; odd-lot calibration.
    - `warehouse.py`: a SQLite file derived from the JSON records (`tradingagents db`).
-   - `collect.py`: one-minute bars and the whole market's trade tape in `data/market.db`, a record that cannot be rebuilt (a tape exists only on its day); paced and resumable.
+   - `collect.py`: one-minute bars, the whole market's trade tape, each listing's 15-minute supply and demand by investor group (and a month of its ratios), its day summary (foreign trading, room, order book) and the three floors' matched put-through deals in `data/market.db`, a record that cannot be rebuilt (all but the bars and the month of ratios exist only on their day); paced, resumable, read by date (`flow_days`, `day_summaries`, ...).
    - `upkeep.py`: housekeeping and backup.
    - `services.py`: `up`, `down`, `status`: DocGraph and the bot apart from any terminal; `down` stops only what `up` started.
    - `ui/` (React) and `tradingagents/ui/` (FastAPI): `tradingagents ui`, read only on 127.0.0.1; `scanloop` runs `scan.run` every 2 minutes in the session (no review), `views` builds each screen from the records, `pnl` computes the account's profit and loss, `results` measures what the AI said against later prices (`measure`: the evidence rules; its file in `<results_dir>/results/` is derived).
 5. **Inputs:**
-   - Vendors in `dataflows/vendors/`: `tcbs.py` (account, quotes, bars), `vnstock_source.py` (statements, bars, index bars), `vnstock_quant_engine.py` (indicators and ratios), `vnnews.py` (Vietnamese press RSS and market commentary).
+   - Vendors in `dataflows/vendors/`: `tcbs.py` (account, quotes, bars), `tcbs_market.py` (supply and demand, trades, board with foreign room, put-through), `vnstock_source.py` (statements, bars, index bars), `vnstock_quant_engine.py` (indicators and ratios), `vnnews.py` (Vietnamese press RSS and market commentary).
    - `research.py`: broker PDFs, from the inbox or by link, read into notes; cards read their calls, thesis and risks, and what sector reports say of a listing.
    - `memory/docgraph.py`: DocGraph recall.
 
@@ -96,6 +96,11 @@ vnstock and vnstock_quant are installed from vnstocks.com's own index (`--extra-
   - No research, no recommendations, no odd-lot board data.
   - The website's report list (`research.LISTING_URL`) answers scripts with Cloudflare's 403 and opens in a real browser; its PDFs download with a plain request. So `evening` skips the list unless given `--reports` (`research.scan_listing`, one try, shows the gap), and a "quét báo cáo" request goes through the user's Chrome and `research-ingest --url`; do not work around the challenge.
   - Market data: 250 bars a call, walked back with `to`; one-minute bars reach about 27 sessions. The tape (`his/paging`, 100 a page) is the current day's only, main board only, undated. The portal asks for under 10 requests a second.
+  - `tcbs_market.py`, seen live 2026-12-29 at the lunch break (its docstring has the rest):
+    - Units: volumes and room in shares, prices and values in VND, `bup`/`sdp` fractions adding to 1 (both 0: nothing to divide, read as unknown).
+    - Dating: `bsa-ext` rows are single minutes with a timestamp `s` carrying the date; their `bms`/`sms` are rolling sums, so windows are built from `bu`/`sd`. The board's `tradingDate` is the session's date. A put-through match has a clock time and no date.
+    - The board takes `tickers` joined by commas: 600 answered in one request, 711 refused (HTTP 414). Room can be negative; a row can lack the foreign quantities.
+    - Not verified: what the order book holds after the close, and the board's date before 09:00.
 - **vnstock Community tier:**
   - Works: 1-minute bars (past days too, prices in thousand VND), index bars, 8 quarters of statements.
   - Paid: `odd_lot()`, `events()`.

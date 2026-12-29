@@ -174,10 +174,12 @@ def test_an_unknown_window_is_refused_before_any_request():
 
 
 def test_a_window_row_is_read_into_named_fields():
+    # The volumes, totals and ratios come from ``bu`` and ``sd``: ``bms`` and ``sms`` roll.
     rows = tcbs_market.supply_demand_windows("FPT", get=Get({"data": [WINDOW_ROW]}))
     assert rows == [{"time": "09:15:00", "at": "2022-01-01T07:00:00+07:00", "buy_volume": 1000000.0,
-                     "sell_volume": 800000.0, "buy_total": 5000000.0, "sell_total": 3000000.0,
-                     "buy_ratio": 0.65, "sell_ratio": 0.35, "buy_sell_ratio": 1.25}]
+                     "sell_volume": 800000.0, "buy_total": 1000000.0, "sell_total": 800000.0,
+                     "buy_ratio": pytest.approx(10 / 18), "sell_ratio": pytest.approx(8 / 18),
+                     "buy_sell_ratio": 1.25}]
     assert all(type(rows[0][k]) is float for k in ("buy_volume", "sell_volume", "buy_total", "sell_total"))
 
 
@@ -203,10 +205,9 @@ def test_a_day_row_has_a_time_with_seconds_and_its_ratios():
     assert rows == [{"time": "09:15:00", "buy_ratio": 0.6, "sell_ratio": 0.4, "buy_sell_ratio": 1.5}]
 
 
-@pytest.mark.parametrize("function", [tcbs_market.supply_demand_windows, tcbs_market.supply_demand_day])
-def test_intraday_rows_are_oldest_first_and_untimed_rows_last(function):
+def test_intraday_rows_are_oldest_first_and_untimed_rows_last():
     data = [{"t": "10:00", "bup": 1}, {"bup": 2}, {"t": "09:15:00", "bup": 3}, {"t": "x", "bup": 4}]
-    rows = function("FPT", get=Get({"data": data}))
+    rows = tcbs_market.supply_demand_day("FPT", get=Get({"data": data}))
     assert [(r["time"], r["buy_ratio"]) for r in rows] == [
         ("09:15:00", 3.0), ("10:00:00", 1.0), (None, 2.0), (None, 4.0)]
 
@@ -250,6 +251,13 @@ def test_a_month_row_without_a_real_date_is_dropped_with_a_warning(text, caplog)
 def test_a_month_of_unreadable_dates_is_no_data():
     with pytest.raises(NoMarketDataError):
         tcbs_market.supply_demand_month("FPT", get=Get({"data": [{**MONTH_ROW, "t": "abc"}]}))
+
+
+def test_windows_are_oldest_first_and_an_untimed_one_last():
+    data = [{"t": "10:00", "bu": 1, "sd": 0}, {"bu": 2, "sd": 0}, {"t": "09:15:00", "bu": 3, "sd": 0}]
+    rows = tcbs_market.supply_demand_windows("FPT", get=Get({"data": data}))
+    assert [(r["time"], r["buy_volume"]) for r in rows] == [
+        ("09:15:00", 3.0), ("10:00:00", 1.0), (None, 2.0)]
 
 
 # --- trades -------------------------------------------------------------------------
@@ -329,21 +337,25 @@ def test_the_docstrings_state_what_is_not_published_or_covered():
         assert said in doc
 
 
-@pytest.mark.parametrize("point", [
-    "``bup`` and ``sdp`` are fractions", "add up to 1", "``bsr`` is buying over selling",
-    "``timeWindow=60``", "``s`` is in milliseconds", "same clock time as ``t``",
-    "``bu``, ``sd``, the board's quantities, ``room`` and put-through ``vol``",
-    "the board's total value", "``vol`` equals ``val``", "``a`` reads", "newest first",
-    "time format and zone of put-through ``time``",
+@pytest.mark.parametrize("point,state", [
+    ("``bup`` and ``sdp`` are fractions", "seen"), ("add up to 1", "seen"),
+    ("``bsr`` is buying over selling", "seen"), ("``timeWindow=60``", "seen"),
+    ("``s`` is in seconds", "seen"), ("same clock time as ``t``", "seen"),
+    ("``bms`` and ``sms`` are sums over the last", "seen"),
+    ("the board's quantities, ``room`` and put-through ``vol``", "seen"),
+    ("the board's total value", "seen"), ("``vol`` equals ``val``", "seen"),
+    ("``tickers`` takes codes joined by commas", "seen"), ("``a`` reads", "seen"),
+    ("newest first", "seen"), ("time format of put-through ``time``", "seen"),
+    ("``tradingDate``", "not verified"), ("order book", "not verified"),
 ])
-def test_each_point_of_the_live_check_is_marked_seen_or_not(point):
-    # No live answer has been seen (HTTP 401), so every point says why it is not verified.
+def test_each_point_of_the_live_check_is_marked_seen_or_not(point, state):
+    # A point is one item of the dated list; what the run could not show says so in its item.
     module = tcbs_market.__doc__
-    assert "2026-12-29" in module and "HTTP 401" in module
+    assert "Live check of 2026-12-29" in module and "HTTP 401" not in module
     items = [" ".join(item.split()) for item in module.split("\n- ")[1:]]
     matching = [item for item in items if point in item]
     assert matching
-    assert all("not verified, not signed in" in item for item in matching)
+    assert all(("not verified" in item) == (state == "not verified") for item in matching)
 
 
 @pytest.mark.parametrize("function", [
@@ -351,9 +363,9 @@ def test_each_point_of_the_live_check_is_marked_seen_or_not(point):
     tcbs_market.supply_demand_month, tcbs_market.trades, tcbs_market.board,
     tcbs_market.put_through,
 ])
-def test_each_function_says_what_was_not_verified_and_why(function):
+def test_each_function_says_what_was_seen_and_when(function):
     doc = " ".join(function.__doc__.split())
-    assert "Not verified (the live run of 2026-12-29 was refused, HTTP 401)" in doc
+    assert "Seen live on 2026-12-29" in doc
 
 
 # --- the board and put-through deals ------------------------------------------------

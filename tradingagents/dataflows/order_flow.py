@@ -468,15 +468,15 @@ def render(flow: dict) -> str:
     else:
         rendered = []
         for window in intraday.get("windows", []):
-            fields = [_figure("buy volume", window.get("buy_volume"), "share"),
-                      _figure("sell volume", window.get("sell_volume"), "share"),
-                      _figure("net volume", window.get("net_volume"), "share"),
+            fields = [_figure("B", window.get("buy_volume"), "share"),
+                      _figure("S", window.get("sell_volume"), "share"),
+                      _figure("N", window.get("net_volume"), "share"),
                       _figure("buy ratio", window.get("buy_ratio"), "ratio")]
             rendered.append(f"{window['time']}" + (" (unfinished)" if window.get("unfinished") else "") +
                             " " + ", ".join(fields))
         minutes = f"; {intraday['minutes']} minutes received" if intraday.get("minutes") is not None else ""
         window_text = "; ".join(rendered) if rendered else "unavailable — no 15-minute windows were stored or served"
-        lines.append(f"15-minute active flow ({_period(intraday)}; {_source(intraday)}{minutes}): " + window_text + ".")
+        lines.append(f"15-minute active flow ({_period(intraday)}; {_source(intraday)}{minutes}; B/S/N in shares): " + window_text + ".")
 
     groups = flow.get("groups", {})
     descriptions = (("sheep", "individuals"), ("wolf", "mid-sized institutions"), ("shark", "large institutions"))
@@ -492,8 +492,10 @@ def render(flow: dict) -> str:
                              f"{_number(group['net_volume'], 'share')}.")
             for horizon in (5, 20):
                 part = group.get(f"net_{horizon}", {})
-                if _is_missing(part):
-                    lines.append(_missing_line(f"{key} net flow over {horizon} sessions", part))
+                if _is_missing(part) or part.get("net_volume") is None:
+                    reason = part.get("missing") or "No matched volumes available for the reported sessions"
+                    unavailable = {"missing": reason}
+                    lines.append(_missing_line(f"{key} net flow over {horizon} sessions", unavailable))
                 else:
                     lines.append(f"{key} net flow ({_period(part)}; {_source(part)}): "
                                  f"{_number(part.get('net_volume'), 'share')}.")
@@ -533,7 +535,7 @@ def render(flow: dict) -> str:
                          f"{_figure('sell value', part.get('sell_value'), 'VND')}, "
                          f"{_figure('unsided value', part.get('unsided_value'), 'VND')}, "
                          f"{_figure('share of traded value', part.get('share_of_value'), 'ratio')}; largest: " +
-                         ("; ".join(f"{trade.get('time', 'time unavailable')} "
+                         ("; ".join(f"{trade.get('time') or 'time unavailable'} "
                                     f"{_figure('price', trade.get('price'), 'VND')}, "
                                     f"{_figure('volume', trade.get('volume'), 'share')}, "
                                     f"{_figure('value', trade.get('value'), 'VND')}" for trade in part.get("largest", []))
@@ -560,7 +562,7 @@ def render(flow: dict) -> str:
             lines.append(f"Put-through deals ({_period(part)}; {_source(part)}): {part.get('count', 0)} deals, "
                          f"{_figure('volume', part.get('volume'), 'share')}, "
                          f"{_figure('value', part.get('value'), 'VND')}; largest: " +
-                         ("; ".join(f"{deal.get('time', 'time unavailable')} "
+                         ("; ".join(f"{deal.get('time') or 'time unavailable'} "
                                     f"{_figure('price', deal.get('price'), 'VND')}, "
                                     f"{_figure('volume', deal.get('volume'), 'share')}, "
                                     f"{_figure('value', deal.get('value'), 'VND')}" for deal in part.get("largest", []))

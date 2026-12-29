@@ -62,6 +62,38 @@ def test_render_only_says_not_yet_had_a_session_for_live_data():
     assert "2026-11-07 had not yet had a session" in order_flow.render(flow)
 
 
+def test_render_uses_fallback_for_missing_large_trade_and_deal_times():
+    flow = _flow(
+        large_trades={"day": "2026-11-06", "source": "ticks", "threshold": 200000000,
+                      "count": 1, "value": 250000000, "buy_value": 250000000,
+                      "sell_value": 0, "unsided_value": 0, "share_of_value": 0.5,
+                      "largest": [{"time": None, "price": 50000, "volume": 5000, "value": 250000000}]},
+        put_through={"day": "2026-11-06", "source": "put_through", "count": 1,
+                     "volume": 5000, "value": 250000000,
+                     "largest": [{"time": "", "price": 50000, "volume": 5000, "value": 250000000}]},
+    )
+    text = order_flow.render(flow)
+    assert "time unavailable" in text
+    assert "None" not in text
+
+
+def test_render_does_not_print_none_for_unknown_group_lookback():
+    groups = {"day": "2026-11-06", "source": "flow_15m"}
+    for name in ("sheep", "wolf", "shark"):
+        groups[name] = {
+            "day": "2026-11-06", "net_volume": 10,
+            "net_5": {"net_volume": None, "sessions": 0, "wanted": 5,
+                      "first_day": "2026-11-02", "last_day": "2026-11-06", "source": "flow_15m"},
+            "net_20": {"missing": "No matched volumes"},
+        }
+
+    text = order_flow.render(_flow(groups=groups))
+
+    assert "None" not in text
+    assert "sheep net flow" in text
+    assert "unavailable" in text
+
+
 def test_render_full_day_with_realistic_figures_stays_within_limit():
     day = "2026-11-06"
     period5 = {"sessions": 5, "wanted": 5, "first_day": "2026-11-02", "last_day": day, "source": "flow_ratio_1d"}
@@ -69,7 +101,9 @@ def test_render_full_day_with_realistic_figures_stays_within_limit():
     windows = [{"time": f"{hour:02d}:{minute:02d}:00", "buy_volume": 123456789,
                 "sell_volume": 987654321, "net_volume": -864197532, "buy_ratio": .111,
                 "unfinished": False}
-               for hour in range(9, 15) for minute in (0, 15, 30, 45)]
+               for hour, minute in [(h, m) for h in range(9, 12) for m in (0, 15, 30, 45)] +
+                                    [(h, m) for h in range(13, 15) for m in (0, 15, 30, 45)]]
+    windows[-1]["unfinished"] = True
     flow = _flow(
         active={"day": {"day": day, "source": "flow_15m", "buy_volume": 123456789,
                         "sell_volume": 987654321, "net_volume": -864197532, "buy_ratio": .111},
@@ -87,18 +121,23 @@ def test_render_full_day_with_realistic_figures_stays_within_limit():
         large_trades={"day": day, "source": "ticks", "threshold": 200000000, "count": 45,
                       "value": 9876543210, "buy_value": 4567890123, "sell_value": 3456789012,
                       "unsided_value": 1851860075, "share_of_value": .321,
-                      "largest": [{"time": "10:15:00", "price": 123456, "volume": 98765, "value": 12193101840}]},
+                      "largest": [{"time": f"10:{minute:02d}:00", "price": 123456, "volume": 98765,
+                                   "value": 12193101840} for minute in (15, 30, 45, 50, 55)]},
         price_levels={"day": day, "source": "ticks", "levels": [
-            {"price": 123456, "volume": 987654321, "share_of_volume": .456}]},
+            {"price": price, "volume": 987654321, "share_of_volume": .456}
+            for price in (123456, 123789, 124000)]},
         average_price={"day": day, "source": "ticks", "price": 123456},
-        order_book={"day": day, "source": "board", "bids": [{"price": 123456, "volume": 987654321}],
-                    "asks": [{"price": 123789, "volume": 876543210}], "imbalance": .06},
+        order_book={"day": day, "source": "bsa-ext + bsa-month", "provisional": True,
+                    "bids": [{"price": 123456 - i, "volume": 987654321 + i} for i in range(3)],
+                    "asks": [{"price": 123789 + i, "volume": 876543210 + i} for i in range(3)], "imbalance": .06},
         put_through={"day": day, "source": "put_through", "count": 12, "volume": 123456789,
-                     "value": 9876543210, "largest": [{"time": "14:30:00", "price": 123456,
-                                                          "volume": 98765, "value": 12193101840}]},
+                     "value": 9876543210, "largest": [{"time": f"14:{minute:02d}:00", "price": 123456,
+                                                          "volume": 98765, "value": 12193101840}
+                                                        for minute in (30, 31, 32, 33, 34)]},
+        provisional=True, taken_at="2026-11-06T14:59:30+07:00",
     )
     text = order_flow.render(flow)
-    assert len(text) <= 6000
+    assert len(text) <= 5800
     for figure in ("buy value 4,567,890,123 VND", "sell value 3,456,789,012 VND",
                    "unsided value 1,851,860,075 VND", "share of traded value 32.10%",
                    "share of volume 45.60%", "bid price 123,456 VND", "ask volume 876,543,210 shares",

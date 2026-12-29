@@ -311,12 +311,12 @@ def _order_book(data: _Data, day: str, provisional: bool, today: bool) -> dict:
         return _missing("No current-session order book was served")
     bids = [dict(price=row.get(f"bid{i}_price"), volume=row.get(f"bid{i}_volume")) for i in range(1, 4)]
     asks = [dict(price=row.get(f"ask{i}_price"), volume=row.get(f"ask{i}_volume")) for i in range(1, 4)]
-    volumes = [level["volume"] for level in bids + asks]
-    bid = sum(level["volume"] for level in bids if level["volume"] is not None)
-    ask = sum(level["volume"] for level in asks if level["volume"] is not None)
-    imbalance = ((bid - ask) / (bid + ask) if bid + ask else None) if all(
-        volume is not None for volume in volumes
-    ) else None
+    # Empty levels add nothing. A quoted level with no quantity leaves its side unknown.
+    unknown_volume = any(level["volume"] is None and level["price"] not in (None, 0)
+                         for level in bids + asks)
+    bid = sum(level["volume"] or 0 for level in bids)
+    ask = sum(level["volume"] or 0 for level in asks)
+    imbalance = (bid - ask) / (bid + ask) if not unknown_volume and bid + ask else None
     return dict(day=day, source=row.get("source"), bids=bids, asks=asks,
                 imbalance=imbalance)
 

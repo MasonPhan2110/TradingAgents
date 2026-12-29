@@ -99,10 +99,28 @@ def test_order_book_requires_live_session_data_and_computes_imbalance():
 def test_order_book_does_not_treat_unknown_level_volume_as_zero():
     data = _Data(summaries=[{
         "day": "2026-11-06", "source": "board",
-        "bid1_volume": 10, "bid2_volume": None, "bid3_volume": 0,
+        "bid1_volume": 10, "bid2_price": 9, "bid2_volume": None, "bid3_volume": 0,
         "ask1_volume": 10, "ask2_volume": 0, "ask3_volume": 0,
     }])
-    assert _order_book(data, "2026-11-06", True, True)["imbalance"] is None
+    book = _order_book(data, "2026-11-06", True, True)
+    assert book["imbalance"] is None
+    assert book["bids"][1] == {"price": 9, "volume": None}
+
+
+@pytest.mark.parametrize(("bid", "ask", "expected"), [
+    (10, None, 1), (None, 10, -1), (15, 5, 0.5), (None, None, None),
+])
+def test_order_book_ignores_absent_levels(bid, ask, expected):
+    data = _Data(summaries=[{
+        "day": "2026-11-06", "source": "board",
+        "bid1_price": 10 if bid is not None else 0, "bid1_volume": bid,
+        "ask1_price": 11 if ask is not None else None, "ask1_volume": ask,
+    }])
+    book = _order_book(data, "2026-11-06", True, True)
+    assert book["imbalance"] == expected
+    assert book["bids"][0]["volume"] == bid
+    assert book["asks"][0]["volume"] == ask
+    assert book["bids"][1] == book["asks"][1] == {"price": None, "volume": None}
 
 
 def test_put_through_zero_requires_all_floor_statuses_and_deal_values_stay_unknown():

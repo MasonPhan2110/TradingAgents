@@ -238,6 +238,38 @@ def test_a_day_that_is_not_an_iso_day_is_refused(tmp_path, day):
             read(tmp_path / "market.db", "FPT", day)
 
 
+def test_a_commit_that_a_reader_blocks_is_rolled_back_and_holds_no_lock(store, db):
+    store.write()
+    reader, other = sqlite3.connect(db), sqlite3.connect(db, timeout=0)
+    try:
+        reader.execute("BEGIN")
+        reader.execute("SELECT * FROM stream_1m").fetchall()                  # holds a shared lock
+        with pytest.raises(sqlite3.Error):
+            store.write(minutes=[_minute()])
+        other.execute("BEGIN IMMEDIATE")                                      # the failed write kept nothing
+        other.rollback()
+        reader.rollback()
+        assert market_stream.minutes(db, "FPT", TODAY) == []
+    finally:
+        reader.close()
+        other.close()
+    store.write(minutes=[_minute()])
+    assert len(market_stream.minutes(db, "FPT", TODAY)) == 1
+
+
+def test_indices_without_a_limit_come_back_with_their_ages(store, db):
+    store.write(indices=[_index(board=3_600, record=7_200)])
+    row = market_stream.latest_indices(db, now=NOW, max_age=None)["VNINDEX"]
+    assert row["age"] == 3_600 and row["record_age"] == 7_200
+    assert market_stream.latest_indices(db, now=NOW) == {}
+
+
+def test_the_docstrings_tell_a_lost_minute_from_a_quiet_one():
+    doc = " ".join(market_stream.minutes.__doc__.split())
+    assert "quiet minute" in doc and "``volume`` 0" in doc and "absent" in doc
+    assert "never filled in" in market_stream.index_minutes.__doc__
+
+
 def test_another_database_error_is_raised(tmp_path):
     path = tmp_path / "market.db"
     path.write_bytes(b"not a database, " * 100)

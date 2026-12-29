@@ -9,25 +9,36 @@ Supply and demand splits active buying and selling by investor group: ``sheep``
 (individuals), ``wolf`` (mid-sized institutions), ``shark`` (large institutions) and
 ``all``. TCBS does not publish the thresholds between sheep, wolf and shark.
 
-Live check: nothing below is verified. One read-only run was tried on 2026-12-29 at
-11:21 Hanoi time and TCBS refused the stored sign-in (HTTP 401) on every call, so no
-answer was seen. vnstock's sign-in store could not be read by the interpreter used.
-The values are passed on unconverted, on these assumptions:
+Live check of 2026-12-29, a Tuesday, read-only between 12:29 and 12:35 Hanoi time (the
+lunch break), mainly on HDB, FPT and SHS:
 
-- ``bup`` and ``sdp`` are fractions from 0 to 1 that add up to 1 (TCBS's documentation
-  says percentage, its sample is 0.65): not verified, not signed in.
-- ``bsr`` is buying over selling; what it divides: not verified, not signed in.
-- ``timeWindow=60`` with ``tWindow=15`` gives 60-minute rows: not verified, not signed in.
-- ``s`` is in milliseconds (seconds are read too) and shows the same clock time as ``t``:
-  not verified, not signed in.
-- ``bu``, ``sd``, the board's quantities, ``room`` and put-through ``vol`` are shares:
-  not verified, not signed in.
+- ``bup`` and ``sdp`` are fractions from 0 to 1 that add up to 1, in ``bsa-ext``, ``bsa``
+  and ``bsa-month``; both are 0 where TCBS has nothing to divide, passed on as None.
+- ``bsr`` is buying over selling volume (``bms`` / ``sms`` in ``bsa-ext``), null without
+  selling.
+- ``bsa-ext`` rows are single minutes, whatever ``tWindow`` is. ``bu`` and ``sd`` are that
+  minute's volumes; their sums equal the tape's ``BU`` and ``SD`` volumes of the day.
+  ``bms`` and ``sms`` are sums over the last ``timeWindow`` rows, not running totals of
+  the day, so ``supply_demand_windows`` builds its windows from ``bu`` and ``sd``.
+- ``timeWindow=60`` gives rows of single minutes too, with 60-row ``bms`` and ``sms``.
+- ``s`` is in seconds, carries the session's date and shows the same clock time as ``t``.
+- ``bu``, ``sd``, the trades' ``v``, the board's quantities, ``room`` and put-through
+  ``vol`` are shares (``room`` by its size only). The board's ``totalVol`` equalled the
+  sum of the day's minute bars.
 - Prices, the board's total value and put-through ``val`` are VND, and ``price`` x
-  ``vol`` equals ``val``: not verified, not signed in.
-- ``a`` reads ``BU``/``Buy up`` or ``SD``/``Sell down``: not verified, not signed in.
-- TCBS serves trades newest first (the order of the other series is not relied on):
-  not verified, not signed in.
-- The time format and zone of put-through ``time``: not verified, not signed in.
+  ``vol`` equals ``val`` (all 765 deals of the three floors).
+- The board's ``tradingDate`` (``dd/MM/yyyy``) was the session's date; before 09:00 it
+  is not verified, the check ran at midday.
+- ``room`` can be negative (GVR), and a row can lack both foreign quantities (GVR).
+- ``tickers`` takes codes joined by commas; unknown ones are left out. 600 codes were
+  answered in one request, 711 were refused (HTTP 414). A list answers its first only.
+- The order book held three levels a side at the lunch break; after the close it is not
+  verified, the check ran before it.
+- ``a`` reads ``BU``, ``SD`` or nothing.
+- TCBS serves trades and put-through deals newest first (the order of the other series
+  is not relied on).
+- The time format of put-through ``time``: ``HH:MM:SS`` of Hanoi for a match, with no
+  date; ``YYYYMMDD-HH:MM:SS.fff``, apparently UTC, for an advert.
 """
 
 import logging
@@ -46,6 +57,7 @@ INTRADAY_PATH = "/nyx/v1/intraday"
 GROUPS = ("sheep", "wolf", "shark", "all")
 WINDOWS = (15, 60)
 PAGE_SIZE = 100
+BOARD_TICKERS = 400  # listings in one board request; a longer address is refused (HTTP 414)
 PUT_THROUGH_PATH = "/tartarus/v1/putThroughSnaps"
 # The put-through endpoint's ``floor`` numbers; not those of ``tcbs.BASKETS``.
 FLOORS = {"HOSE": 1, "HNX": 2, "UPCOM": 3}
@@ -103,8 +115,10 @@ def _supply_demand(ticker: str, endpoint: str, group: str, params: dict,
 
 
 def _ratios(row: dict) -> dict:
-    return {"buy_ratio": _num(row.get("bup")), "sell_ratio": _num(row.get("sdp")),
-            "buy_sell_ratio": _num(row.get("bsr"))}
+    buy, sell = _num(row.get("bup")), _num(row.get("sdp"))
+    if buy == 0 and sell == 0:  # nothing traded either way: unknown, not zero
+        buy = sell = None
+    return {"buy_ratio": buy, "sell_ratio": sell, "buy_sell_ratio": _num(row.get("bsr"))}
 
 
 def _clock(value) -> str | None:
@@ -135,31 +149,68 @@ def _oldest_first(rows: list[dict]) -> list[dict]:
     return sorted(rows, key=lambda r: (r["time"] is None, r["time"] or ""))
 
 
+def _sum(total: float | None, value: float | None) -> float | None:
+    """``total`` + ``value``; unknown once either is."""
+    return None if total is None or value is None else total + value
+
+
+def _slot(row: dict, window: int) -> tuple[str | None, str | None]:
+    """The start of the window holding a minute's row: ``at`` and ``time``."""
+    stamp, clock = _stamp(row.get("s")), _clock(row.get("t"))
+
+    def start(moment: datetime) -> datetime:
+        return moment - timedelta(minutes=(moment.hour * 60 + moment.minute) % window, seconds=moment.second)
+
+    at = None if stamp is None else start(datetime.fromisoformat(stamp)).isoformat(timespec="seconds")
+    time = None if clock is None else start(datetime.strptime(clock, "%H:%M:%S")).strftime("%H:%M:%S")
+    return at, time
+
+
+def _windows(rows: list[dict], window: int) -> list[dict]:
+    """Single minutes summed into windows, oldest first, with running totals per day."""
+    volumes: dict[tuple, tuple] = {}
+    for r in rows:
+        key = _slot(r, window)
+        buy, sell = volumes.get(key, (0.0, 0.0))
+        volumes[key] = _sum(buy, _num(r.get("bu"))), _sum(sell, _num(r.get("sd")))
+    out, totals = [], {}
+    # By time, windows without one last; a date keeps another day's minutes apart.
+    for at, time in sorted(volumes, key=lambda k: (k[1] is None, (k[0] or "")[:10], k[1] or "")):
+        buy, sell = volumes[at, time]
+        day = (at or "")[:10]
+        buy_total, sell_total = totals.get(day, (0.0, 0.0))
+        totals[day] = buy_total, sell_total = _sum(buy_total, buy), _sum(sell_total, sell)
+        active = _sum(buy, sell)
+        out.append({"time": time, "at": at, "buy_volume": buy, "sell_volume": sell,
+                    "buy_total": buy_total, "sell_total": sell_total,
+                    "buy_ratio": buy / active if active else None,
+                    "sell_ratio": sell / active if active else None,
+                    "buy_sell_ratio": buy / sell if active and sell else None})
+    return out
+
+
 def supply_demand_windows(ticker: str, window: int = 15, group: str = "all", *,
                           get=None) -> list[dict]:
     """Today's active buying and selling per ``window`` of 15 or 60 minutes, oldest first:
-    ``time``, ``at``, ``buy_volume``, ``sell_volume``, ``buy_total``, ``sell_total``
-    (cumulative), ``buy_ratio``, ``sell_ratio``, ``buy_sell_ratio``.
+    ``time`` and ``at`` (the window's start), ``buy_volume``, ``sell_volume``,
+    ``buy_total``, ``sell_total`` (from the day's first minute), ``buy_ratio``,
+    ``sell_ratio``, ``buy_sell_ratio``. A window TCBS sent no minute of has no row.
 
-    Not verified (the live run of 2026-12-29 was refused, HTTP 401): 60-minute rows for
-    ``window=60``, ``s`` in milliseconds and agreeing with ``t``, volumes in shares, the
-    ratios as fractions adding up to 1, and what ``bsr`` divides."""
+    Seen live on 2026-12-29 (at the lunch break): TCBS answers one row a minute, so the
+    windows, totals and ratios are computed here from ``bu`` and ``sd``, in shares;
+    ``s`` is in seconds and agrees with ``t``."""
     if window not in WINDOWS:
         raise ValueError(f"Unknown window {window!r}; one of {', '.join(map(str, WINDOWS))}")
     _, rows = _supply_demand(ticker, "bsa-ext", group, {"timeWindow": window, "tWindow": 15}, get)
-    return _oldest_first([
-        {"time": _clock(r.get("t")), "at": _stamp(r.get("s")),
-         "buy_volume": _num(r.get("bu")), "sell_volume": _num(r.get("sd")),
-         "buy_total": _num(r.get("bms")), "sell_total": _num(r.get("sms")), **_ratios(r)}
-        for r in rows])
+    return _windows(rows, window)
 
 
 def supply_demand_day(ticker: str, group: str = "all", *, get=None) -> list[dict]:
     """Today's supply and demand ratios, oldest first: ``time``, ``buy_ratio``,
     ``sell_ratio``, ``buy_sell_ratio``.
 
-    Not verified (the live run of 2026-12-29 was refused, HTTP 401): the ratios as
-    fractions adding up to 1, what ``bsr`` divides, and the order TCBS sends."""
+    Seen live on 2026-12-29: one row a minute, the ratios those of the day so far, as
+    fractions adding up to 1."""
     _, rows = _supply_demand(ticker, "bsa", group, {}, get)
     return _oldest_first([{"time": _clock(r.get("t")), **_ratios(r)} for r in rows])
 
@@ -185,8 +236,8 @@ def supply_demand_month(ticker: str, group: str = "all", *, today: date | None =
     ``sell_ratio``, ``buy_sell_ratio``. TCBS sends ``DD/MM``; the year is inferred from
     ``today`` (by default today in Hanoi).
 
-    Not verified (the live run of 2026-12-29 was refused, HTTP 401): the ratios as
-    fractions adding up to 1, what ``bsr`` divides, and the order TCBS sends."""
+    Seen live on 2026-12-29 at midday: ratios as fractions adding up to 1 (both 0, read
+    as None, where there is nothing), a row per session day up to the day before."""
     code, rows = _supply_demand(ticker, "bsa-month", group, {"timeWindow": "1M"}, get)
     today = today or datetime.now(HANOI).date()
     out = []
@@ -210,9 +261,9 @@ def trades(ticker: str, *, get=None) -> list[dict]:
     them apart). A busy listing takes many requests: pass a paced client's ``call``
     as ``get``.
 
-    Not verified (the live run of 2026-12-29 was refused, HTTP 401): the text of ``a``,
-    TCBS serving the newest first, volumes in shares, prices in VND, and the total volume
-    agreeing with the board's and with the cumulative supply and demand.
+    Seen live on 2026-12-29: ``a`` is ``BU``, ``SD`` or empty, TCBS serves the newest
+    first, volumes are shares and prices VND, and the total volume equalled the minute
+    bars' and the board's.
     """
     code = _listed(ticker)
     served, total, page = [], None, 0
@@ -264,35 +315,66 @@ def _trading_date(value) -> str | None:
         return None
 
 
-def board(basket: str = "VN30", *, get=None) -> dict:
-    """A basket's quotes in one request: ``basket``, ``trading_date`` (ISO) and ``rows``
+def _board_row(r: dict) -> dict:
+    return {"symbol": str(r["symbol"]).upper(), "price": _price(r.get("matchPrice")),
+            "match_volume": _num(r.get("matchQtty")), "change": _num(r.get("change")),
+            "change_percent": _num(r.get("changePercent")), "reference": _num(r.get("refPrice")),
+            "ceiling": _num(r.get("ceilPrice")), "floor": _num(r.get("floorPrice")),
+            "open": _price(r.get("open")), "high": _price(r.get("high")),
+            "low": _price(r.get("low")), "average": _price(r.get("avg")),
+            "volume": _num(r.get("totalVol")), "value": _num(r.get("totalVal")),
+            "foreign_buy": _num(r.get("buyForeignQtty")),
+            "foreign_sell": _num(r.get("sellForeignQtty")), "foreign_room": _num(r.get("room")),
+            "bids": _levels(r, "bid"), "asks": _levels(r, "offer")}
+
+
+def _codes(tickers) -> list[str]:
+    """The listed shares' codes among ``tickers``, each once, in the order given."""
+    codes = []
+    for ticker in tickers:
+        try:
+            codes.append(_listed(ticker))
+        except NoMarketDataError:
+            logger.warning("TCBS board: %r is not a listed share, left out", ticker)
+    return list(dict.fromkeys(codes))
+
+
+def board(basket: str = "VN30", *, tickers=None, get=None) -> dict:
+    """A basket's quotes in one request, or those of the listings in ``tickers`` (``basket``
+    is then ignored and returned as None): ``basket``, ``trading_date`` (ISO) and ``rows``
     sorted by symbol. A row has ``symbol``, ``price`` (last match), ``match_volume``,
     ``change``, ``change_percent``, ``reference``, ``ceiling``, ``floor``, ``open``, ``high``,
     ``low``, ``average``, ``volume``, ``value``, ``foreign_buy``, ``foreign_sell``,
     ``foreign_room``, and three levels each of ``bids`` and ``asks``.
 
-    Not verified (the live run of 2026-12-29 was refused, HTTP 401): volumes and
-    ``foreign_room`` in shares, ``value`` and prices in VND, and ``value`` being about
-    ``average`` x ``volume``.
+    Listings TCBS does not know have no row. More than ``BOARD_TICKERS`` are asked in
+    several requests; ``trading_date`` is None when their dates differ.
+
+    Seen live on 2026-12-29 at midday: volumes and ``foreign_room`` in shares (the room
+    can be negative), ``value`` and prices in VND, ``trading_date`` the session's date.
     """
-    key = basket.strip().upper().replace("-", "").replace("_", "")
-    if key not in tcbs.BASKETS:
-        raise ValueError(f"Unknown basket {basket!r}; one of {', '.join(tcbs.BASKETS)}")
-    body = _fetch(get, tcbs.QUOTES_PATH, {"index": tcbs.BASKETS[key]})
-    rows = [
-        {"symbol": str(r["symbol"]).upper(), "price": _price(r.get("matchPrice")),
-         "match_volume": _num(r.get("matchQtty")), "change": _num(r.get("change")),
-         "change_percent": _num(r.get("changePercent")), "reference": _num(r.get("refPrice")),
-         "ceiling": _num(r.get("ceilPrice")), "floor": _num(r.get("floorPrice")),
-         "open": _price(r.get("open")), "high": _price(r.get("high")),
-         "low": _price(r.get("low")), "average": _price(r.get("avg")),
-         "volume": _num(r.get("totalVol")), "value": _num(r.get("totalVal")),
-         "foreign_buy": _num(r.get("buyForeignQtty")),
-         "foreign_sell": _num(r.get("sellForeignQtty")), "foreign_room": _num(r.get("room")),
-         "bids": _levels(r, "bid"), "asks": _levels(r, "offer")}
-        for r in _rows(body) if r.get("symbol")]
-    rows = sorted(_usable(rows, basket, key), key=lambda r: r["symbol"])
-    return {"basket": key, "trading_date": _trading_date(body.get("tradingDate")), "rows": rows}
+    if tickers is None:
+        key = basket.strip().upper().replace("-", "").replace("_", "")
+        if key not in tcbs.BASKETS:
+            raise ValueError(f"Unknown basket {basket!r}; one of {', '.join(tcbs.BASKETS)}")
+        asked, queries, name = basket, [{"index": tcbs.BASKETS[key]}], key
+    else:
+        tickers = list(tickers)
+        if not tickers:
+            raise ValueError("No listings asked of the board")
+        asked, key, name = ", ".join(map(str, tickers)), "", None
+        codes = _codes(tickers)
+        if not codes:
+            raise NoMarketDataError(asked, key, "no listed share among them")
+        queries = [{"tickers": ",".join(codes[i:i + BOARD_TICKERS])}
+                   for i in range(0, len(codes), BOARD_TICKERS)]
+    bodies = [_fetch(get, tcbs.QUOTES_PATH, params) for params in queries]
+    rows = [_board_row(r) for body in bodies for r in _rows(body) if r.get("symbol")]
+    if tickers is not None:
+        rows = [r for r in rows if r["symbol"] in codes]
+    rows = sorted(_usable(rows, asked, key), key=lambda r: r["symbol"])
+    dates = {_trading_date(body.get("tradingDate")) for body in bodies}
+    return {"basket": name, "trading_date": dates.pop() if len(dates) == 1 else None, "rows": rows}
 
 
 # --- put-through deals ------------------------------------------------------------
@@ -317,12 +399,13 @@ def put_through(floor: str = "HOSE", *, get=None) -> dict:
     ``matches`` (``symbol``, ``price``, ``volume``, ``value``, ``time``,
     ``accumulated_value``), in TCBS's order.
 
-    ``time`` and ``status`` are passed on as TCBS sends them: its documentation shows two
-    time formats and explains neither them nor ``status``.
+    ``time`` and ``status`` are passed on as TCBS sends them. It does not explain
+    ``status``.
 
-    Not verified (the live run of 2026-12-29 was refused, HTTP 401): the format and zone
-    of ``time``, ``volume`` in shares, ``price``, ``value`` and ``accumulated_value`` in
-    VND, and ``price`` x ``volume`` equalling ``value``.
+    Seen live on 2026-12-29: a match's ``time`` is ``HH:MM:SS`` of Hanoi and carries no
+    date (an advert's is ``YYYYMMDD-HH:MM:SS.fff``, apparently UTC); ``volume`` is shares
+    (bonds, for a bond), ``price``, ``value`` and ``accumulated_value`` (the symbol's
+    running total) VND, ``price`` x ``volume`` equals ``value``, newest first.
     """
     key = floor.strip().upper()
     if key not in FLOORS:

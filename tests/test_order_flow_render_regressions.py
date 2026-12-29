@@ -77,6 +77,23 @@ def test_render_uses_fallback_for_missing_large_trade_and_deal_times():
     assert "None" not in text
 
 
+def test_render_does_not_print_none_for_unknown_group_lookback():
+    groups = {"day": "2026-11-06", "source": "flow_15m"}
+    for name in ("sheep", "wolf", "shark"):
+        groups[name] = {
+            "day": "2026-11-06", "net_volume": 10,
+            "net_5": {"net_volume": None, "sessions": 0, "wanted": 5,
+                      "first_day": "2026-11-02", "last_day": "2026-11-06", "source": "flow_15m"},
+            "net_20": {"missing": "No matched volumes"},
+        }
+
+    text = order_flow.render(_flow(groups=groups))
+
+    assert "None" not in text
+    assert "sheep net flow" in text
+    assert "unavailable" in text
+
+
 def test_render_full_day_with_realistic_figures_stays_within_limit():
     day = "2026-11-06"
     period5 = {"sessions": 5, "wanted": 5, "first_day": "2026-11-02", "last_day": day, "source": "flow_ratio_1d"}

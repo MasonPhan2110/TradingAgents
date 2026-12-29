@@ -444,6 +444,34 @@ def test_a_minute_ended_before_the_state_was_created_has_no_row():
     assert list(feed.end("13:59", "14:00")) == [("FPT", "14:00")]
 
 
+def test_the_first_and_last_trading_minutes_of_each_half_have_rows():  # AC-13
+    feed = Feed(start="08:59:00")
+    minutes = ["08:59", "09:00", "11:29", "11:30", "12:59", "13:00", "14:59", "15:00"]
+
+    rows = feed.end(*minutes)
+
+    assert [minute for _, minute in rows] == ["09:00", "11:29", "13:00", "14:59"]
+    assert _pick(rows[("FPT", "09:00")], "volume", "buy_volume", "sell_volume") == (0, 0, 0)
+
+
+@pytest.mark.parametrize("told", [True, False])
+def test_a_reconnect_within_one_minute_leaves_its_volume_unknown(told):  # AC-14, AC-15
+    feed = Feed()
+    feed.tick("13:31:05", total=1000)
+    feed.until("13:31:20")
+    if told:
+        feed.lose("history")
+        feed.until("13:31:25")
+    feed.sign_in("history")
+    feed.tick("13:31:30", total=5100, volume=100)
+
+    rows = feed.end("13:31", "13:32")
+
+    assert _pick(rows[("FPT", "13:31")], "volume", "buy_volume", "sell_volume") == (None,) * 3
+    assert _pick(rows[("FPT", "13:31")], "volume_total", "price") == (5100, 100000)
+    assert rows[("FPT", "13:32")]["volume"] == 0
+
+
 def test_rows_go_into_the_tables(tmp_path):
     feed = Feed()
     feed.state.apply(_index(at=_off("13:31:10")))

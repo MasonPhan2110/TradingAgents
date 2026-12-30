@@ -420,7 +420,14 @@ def evening(config: dict, basket: str = "VN30", book=None, today: str | None = N
                 f"The basket's breadth: {share_text(width)}",
                 f"The plan's stance: {w.stance.stance}, {w.exposure_pct:g}% of the capital in stocks today." if w else "",
             ) if p)
-            result.holdings = holding_inputs(config, book, result.plan, w, today, {}, metrics, result.history)
+            try:
+                from tradingagents import money_flow
+                flow = money_flow.read(config, held, today)
+            except Exception as exc:  # noqa: BLE001 — the review continues without flow
+                logger.warning("Money flow unavailable for evening holdings: %s", exc)
+                flow = money_flow.Flow(requested=tuple(held))
+            result.holdings = holding_inputs(config, book, result.plan, w, today, {}, metrics, result.history,
+                                             flow=flow)
             if llm is None:
                 from tradingagents.llm_clients import create_tier_client
 
@@ -612,18 +619,26 @@ def _plan_context(w: rank.Watch, held: list[str]) -> dict[str, str]:
 
 def holding_inputs(config: dict, book, plan: rank.Rebalance | None, w: rank.Watch | None, day: str,
                    news: dict[str, list[str]], metrics: Callable | None = None,
-                   history: dict[str, dict] | None = None, recall: bool = False) -> list[dict]:
+                   history: dict[str, dict] | None = None, recall: bool = False, flow=None) -> list[dict]:
     """What the review reads about each listing held: shares, cost, price, profit, weight, what the
     plan does with it, the screen's numbers, the brokers' calls, the earlier calls and the news;
     with ``recall``, passages of its earlier full analyses from DocGraph, dated before ``day``."""
     metrics = metrics or (lambda code: screen.listing_metrics(code, as_of=day))
+    codes = rank.held_codes(book)
+    if flow is None:
+        try:
+            from tradingagents import money_flow
+            flow = money_flow.read(config, codes, day)
+        except Exception as exc:  # noqa: BLE001 — a missing flow never stops the review
+            logger.warning("Money flow unavailable for holdings: %s", exc)
+            flow = None
     orders_by = {o.symbol: o for o in (plan.orders if plan else [])}
     picks = {p["symbol"]: p for p in (w.picks if w else [])}
     entries = rank._memory_entries(config)
     out = []
     for position in book.positions:
         code = position.ticker.upper().removesuffix(".VN")
-        if code not in rank.held_codes(book):
+        if code not in codes:
             continue
         order = orders_by.get(code)
         try:
@@ -631,6 +646,11 @@ def holding_inputs(config: dict, book, plan: rank.Rebalance | None, w: rank.Watc
         except Exception as exc:  # noqa: BLE001 — the review reads what it has
             logger.warning("Numbers for %s unavailable: %s", code, exc)
             row = {"symbol": code}
+        try:
+            flow_lines = flow.lines(code) if flow is not None else ""
+        except Exception as exc:  # noqa: BLE001 — malformed flow is treated as missing
+            logger.warning("Money flow for %s unavailable: %s", code, exc)
+            flow_lines = ""
         price = (order.price if order else None) or row.get("price_vnd")
         cost = position.average_price
         pick = picks.get(code)
@@ -646,6 +666,7 @@ def holding_inputs(config: dict, book, plan: rank.Rebalance | None, w: rank.Watc
             "recalled": rank._recall(f"{code}.VN", day, config, entries) if recall else "",
             "news": news.get(code, []),
             "history": history_line((history or {}).get(code), price),
+            "flow": flow_lines,
         })
     return out
 
@@ -662,6 +683,7 @@ def _holding_block(h: dict) -> str:
     lines += ["- Earlier calls:\n" + h["prior"]] if h["prior"] else []
     lines += ["- Earlier analyses (DocGraph; check the thesis and levels against today's numbers):\n"
               + h["recalled"]] if h.get("recalled") else []
+    lines += ["- Money flow:\n" + h["flow"]] if h.get("flow") else []
     lines += ["- News since the last session:\n" + "\n".join(f"  - {n}" for n in h["news"])] if h["news"] else []
     return "\n".join(lines)
 
@@ -672,11 +694,28 @@ def review_holdings(llm, holdings: list[dict], day: str, cash: float | None, cap
     if not holdings:
         return None
     money = "" if capital is None else f"Capital {capital:,.0f} VND, cash {cash or 0:,.0f} VND.\n"
+    try:
+        from tradingagents import money_flow
+        note, missing_one, missing_all = money_flow.NOTE, money_flow.MISSING_ONE, money_flow.MISSING_ALL
+    except Exception:  # pragma: no cover - the package module is part of this feature
+        note, missing_one, missing_all = (
+            "Money flow is supporting evidence, not proven to predict price; flow alone is not a reason to change a verdict or leave the plan.",
+            "Money flow data is unavailable for this listing.",
+            "Money flow data is unavailable for the basket.",
+        )
+    flow_present = any(h.get("flow") for h in holdings)
+    blocks = []
+    for holding in holdings:
+        block = _holding_block(holding)
+        if flow_present and not holding.get("flow"):
+            block += f"\n- {missing_one}"
+        blocks.append(block)
+    flow_rule = f"- {note}" if flow_present else f"- {missing_all}"
     prompt = f"""You manage a Vietnamese investor's holdings {session} {day}. For each listing held,
 decide what to do today and set its levels, from the numbers below.
 
 {money}{context}
-{chr(10).join(_holding_block(h) for h in holdings)}
+{chr(10).join(blocks)}
 
 Rules:
 - The ranking's plan is the baseline. Depart from it only on evidence newer than the plan (news, a broken
@@ -684,6 +723,7 @@ Rules:
 - Every level is a price in VND taken from the numbers above (cost, price, averages, broker targets), not a
   rule of thumb. A stop is a close; mind that shares bought within two sessions cannot be sold yet (T+2).
 - Weigh the position's size: a listing that is most of the capital carries the account's whole risk.
+{flow_rule}
 - An earlier analysis is dated and may be stale: where today's numbers have broken its thesis or a level, say so.
 - reason: two or three sentences, each with its number. change_if: what would change the view.
 
@@ -746,8 +786,14 @@ def morning(config: dict, basket: str = "VN30", book=None, today: str | None = N
     if holdings and held:
         say("review danh mục (gọi model)…")
         result.history = position_history(config, basket, today, held)
+        try:
+            from tradingagents import money_flow
+            flow = money_flow.read(config, held, today, before=True)
+        except Exception as exc:  # noqa: BLE001 — the review continues without flow
+            logger.warning("Money flow unavailable for morning holdings: %s", exc)
+            flow = money_flow.Flow(requested=tuple(held))
         result.holdings = holding_inputs(config, book, result.plan, w, today, result.headlines, metrics, result.history,
-                                         recall=True)
+                                         recall=True, flow=flow)
         context = "\n".join(p for p in (
             ("The world's markets at their last close:\n" + global_markets.table(result.world)) if result.world else "",
             ("Analysts' views on the market since the last session:\n" + "\n".join(f"- {c}" for c in result.commentary))

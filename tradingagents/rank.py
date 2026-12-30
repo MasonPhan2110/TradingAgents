@@ -481,6 +481,13 @@ Rules:
     return ask_model(llm, prompt, MarketStance, "Market Strategist")
 
 
+def regime_with_flow(regime: str, summary: str) -> str:
+    """Append the basket flow to the strategist's market regime, or one missing line."""
+    from tradingagents import money_flow
+
+    return regime + "\n\n" + (money_flow.NOTE + "\n" + summary if summary else money_flow.MISSING_ALL)
+
+
 def render_stance(stance: MarketStance) -> str:
     lines = [f"**Stance: {stance.stance}**: {stance.exposure_pct:g}% of the capital in stocks now, "
              f"{100 - stance.exposure_pct:g}% in cash" + (f"; up to {stance.target_pct:g}% on the tranches"
@@ -495,8 +502,13 @@ def render_stance(stance: MarketStance) -> str:
 
 # --- tier 2: cards --------------------------------------------------------------------------------
 
-def card_prompt(row: dict, news: str, prior: str, context: str, as_of: str, brokers: str = "") -> str:
+def card_prompt(row: dict, news: str, prior: str, context: str, as_of: str, brokers: str = "",
+                flow: str = "") -> str:
     symbol = row["symbol"]
+    from tradingagents import money_flow
+
+    flow_text = (f"Money flow for {symbol}:\n{money_flow.NOTE}\n{flow}"
+                 if flow else money_flow.MISSING_ONE)
     return f"""You are an equity analyst writing the first-look card for {symbol}.VN ({sector(symbol)}) in a ranking of
 the VN30 as of {as_of}. Thirty listings compete for ten places: judge it against its peers, not alone.
 
@@ -504,6 +516,8 @@ Screen (scores are percentiles among the basket, 0-100; higher is better):
 short {_pct(row.get('short'))}, long {_pct(row.get('long'))}, combined {_pct(row.get('combined'))}
 {screen.reasons(row)}
 {price_line(row)}
+
+{flow_text}
 
 {context}
 News of the past week:
@@ -546,11 +560,12 @@ def broker_views(config: dict, symbol: str, as_of: str, row: dict | None = None)
         return ""
 
 
-def write_card(llm, row: dict, as_of: str, config: dict, context: str = "", entries: list[dict] | None = None) -> Card:
+def write_card(llm, row: dict, as_of: str, config: dict, context: str = "", entries: list[dict] | None = None,
+               flow: str = "") -> Card:
     """One listing's card; a model that fails leaves a watch card from the screen alone."""
     symbol = row["symbol"]
     card = ask_model(llm, card_prompt(row, _news(symbol, as_of), _prior_calls(symbol, as_of, config, entries), context,
-                                      as_of, broker_views(config, symbol, as_of, row)),
+                                      as_of, broker_views(config, symbol, as_of, row), flow),
                      Card, f"Card {symbol}")
     if card is None:
         return Card(symbol=symbol, verdict="watch", conviction=1, thesis="(no card: the model's answer was unreadable)",
@@ -600,23 +615,36 @@ def dossier(symbol: str, as_of: str, config: dict, book=None, analysts=("market"
 
 # --- tier 4: committee ---------------------------------------------------------------------------
 
-def _listing_block(symbol: str, row: dict | None, card: Card, brokers: str = "") -> str:
+def _listing_block(symbol: str, row: dict | None, card: Card, brokers: str = "", flow: str | None = None) -> str:
     price = price_line(row or {})
-    return (render_card(card, row) + "\n- Screen: " + screen.reasons(row or {})
+    text = (render_card(card, row) + "\n- Screen: " + screen.reasons(row or {})
             + (f"\n- {price}" if price else "") + (f"\n- {brokers}" if brokers else ""))
+    return text + (f"\n- Money flow: {flow}" if flow is not None else "")
 
 
 def committee_brief(symbols: list[str], rows: dict[str, dict], cards: dict[str, Card], dossiers: dict[str, dict],
                     context: str, book_text: str, history: str, recalled: dict[str, str] | None = None,
-                    held: list[str] | None = None, brokers: dict[str, str] | None = None) -> str:
+                    held: list[str] | None = None, brokers: dict[str, str] | None = None,
+                    flow: dict[str, str] | None = None, basket: list[str] | None = None) -> str:
     """Everything the committee and the CIO read about the shortlist: with ``recalled``, the
     passages of each listing's earlier full analyses (thesis, risks, targets, stops); with
     ``held``, the cards of the listings held that did not make the shortlist, so keeping or
     selling each is decided on its own numbers."""
-    recalled, brokers = recalled or {}, brokers or {}
+    from tradingagents import money_flow
+
+    flow_provided = flow is not None
+    recalled, brokers, flow = recalled or {}, brokers or {}, flow or {}
+    any_flow = any(flow.values())
+    basket_symbols = basket if basket is not None else list(rows)
+    basket_has_flow = any(flow.get(symbol) for symbol in basket_symbols)
     parts = [context, book_text, history, "**Shortlist cards**"]
+    if any_flow:
+        parts.insert(3, money_flow.NOTE)
+    if flow_provided and not basket_has_flow:
+        parts.append(money_flow.MISSING_ALL)
     for symbol in symbols:
-        parts.append(_listing_block(symbol, rows.get(symbol), cards[symbol], brokers.get(symbol, "")))
+        flow_text = (flow.get(symbol, "") or money_flow.MISSING_ONE) if basket_has_flow else None
+        parts.append(_listing_block(symbol, rows.get(symbol), cards[symbol], brokers.get(symbol, ""), flow_text))
         if symbol in dossiers:
             parts.append(f"- Research Manager ({dossiers[symbol]['rating']}): {dossiers[symbol]['plan'][:1500]}")
         elif recalled.get(symbol):
@@ -626,7 +654,8 @@ def committee_brief(symbols: list[str], rows: dict[str, dict], cards: dict[str, 
     if outside:
         parts.append("**Holdings outside the shortlist** (held now; decide for each whether to keep, trim or sell, "
                      "from its card):")
-        parts += [_listing_block(s, rows.get(s), cards[s], brokers.get(s, "")) for s in outside]
+        parts += [_listing_block(s, rows.get(s), cards[s], brokers.get(s, ""),
+                                 flow.get(s) or (money_flow.MISSING_ONE if any_flow else None)) for s in outside]
     return "\n\n".join(p for p in parts if p)
 
 
@@ -1277,6 +1306,7 @@ class Ranking:
     failures: list[str] = field(default_factory=list)
     stance: MarketStance | None = None
     regime: str = ""
+    flow: dict[str, str] = field(default_factory=dict, repr=False)
 
 
 @tracing.run("rank")
@@ -1305,6 +1335,17 @@ def run(basket: str = "VN30", as_of: str | None = None, top: int = 10, size: int
     say(f"Screening {basket.upper()}")
     rows = screen.run_screen(basket, as_of=as_of)
     by_symbol = {r["symbol"]: r for r in rows}
+    held = held_codes(book)
+    flow_lines: dict[str, str] = {}
+    basket_flow_summary = ""
+    try:
+        from tradingagents import money_flow
+
+        flow_read = money_flow.read(config, [r["symbol"] for r in rows] + held, as_of)
+        flow_lines = {symbol: flow_read.lines(symbol) for symbol in set(by_symbol) | set(held)}
+        basket_flow_summary = flow_read.summary([r["symbol"] for r in rows])
+    except Exception as exc:  # noqa: BLE001 — ranking continues without supporting evidence
+        logger.warning("Money flow unavailable: %s", exc)
 
     macro = sectors = ""
     if context:
@@ -1330,6 +1371,10 @@ def run(basket: str = "VN30", as_of: str | None = None, top: int = 10, size: int
                 failures.append(f"index {code}: {exc}")
         regime = regime_table(indices, breadth(rows))
         try:
+            regime = regime_with_flow(regime, basket_flow_summary)
+        except Exception as exc:  # noqa: BLE001 — regime remains usable without flow
+            logger.warning("Could not add money flow to regime: %s", exc)
+        try:
             from tradingagents import global_markets
 
             world = global_markets.table(global_markets.snapshot(as_of))
@@ -1346,7 +1391,7 @@ def run(basket: str = "VN30", as_of: str | None = None, top: int = 10, size: int
 
     def one(row):
         say(f"Card {row['symbol']}")
-        return write_card(quick, row, as_of, config, context_text, entries)
+        return write_card(quick, row, as_of, config, context_text, entries, flow_lines.get(row["symbol"], ""))
 
     with ThreadPoolExecutor(_CARD_WORKERS) as pool:
         for row, result in zip(rows, pool.map(_guard(one, failures), rows), strict=True):
@@ -1355,7 +1400,6 @@ def run(basket: str = "VN30", as_of: str | None = None, top: int = 10, size: int
     chosen = [s for s in shortlist(rows, cards, size) if s in cards]
 
     # A listing held outside the basket gets its numbers and its card like the basket's.
-    held = held_codes(book)
     extra_rows = []
     for code in (c for c in held if c not in by_symbol):
         say(f"Card {code} (held)")
@@ -1363,7 +1407,7 @@ def run(basket: str = "VN30", as_of: str | None = None, top: int = 10, size: int
             row = {**screen.listing_metrics(code, as_of=as_of), "symbol": code}
             by_symbol[code] = row
             extra_rows.append(row)
-            cards[code] = write_card(quick, row, as_of, config, context_text, entries)
+            cards[code] = write_card(quick, row, as_of, config, context_text, entries, flow_lines.get(code, ""))
         except Exception as exc:  # noqa: BLE001 — the committee still sees it in the holdings
             failures.append(f"card {code} (held): {exc}")
 
@@ -1383,14 +1427,18 @@ def run(basket: str = "VN30", as_of: str | None = None, top: int = 10, size: int
     brokers = {s: broker_views(config, s, as_of, by_symbol.get(s)) for s in list(chosen) + held}
     stance_text = f"**Market stance**\n{render_stance(market_stance)}" if market_stance else ""
     brief = committee_brief(chosen, by_symbol, cards, dossiers, "\n\n".join(p for p in (context_text, stance_text) if p),
-                            _book_text(book), history, recalled, held, brokers)
+                            _book_text(book), history, recalled, held, brokers, flow_lines,
+                            [r["symbol"] for r in rows])
     say("Committee debate")
     debate = committee(quick, deep_llm, brief, top, max_sector_pct)
     say("CIO decision")
     decision = cio(deep_llm, brief, debate, top, max_sector_pct, as_of, market_stance)
 
+    if not basket_flow_summary and not stance:
+        from tradingagents import money_flow
+        failures.append(money_flow.MISSING_ALL)
     result = Ranking(basket.upper(), as_of, decision, cards, chosen, debate=debate, failures=failures,
-                     stance=market_stance, regime=regime)
+                     stance=market_stance, regime=regime, flow=flow_lines)
     say("Writing the report")
     result.report_path, result.html_path = write_report(result, rows + extra_rows, macro, sectors, dossiers, config)
     if decision is not None:

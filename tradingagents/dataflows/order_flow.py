@@ -100,6 +100,7 @@ class _Data:
     stored_bar_count: int = 0
     stored_bar_volume: float = 0.0
     previous_deals: dict[str, list] = field(default_factory=dict)
+    latest_deals: dict[str, list] = field(default_factory=dict)
     snapshot_day: str | None = None
     snapshot_loaded: bool = False
 
@@ -172,6 +173,11 @@ def _stored(path: Path, symbol: str, until: str) -> _Data:
             if "put_through" in tables:
                 for floor in ("HOSE", "HNX", "UPCOM"):
                     try:
+                        rows = _read(conn, "SELECT symbol, price, volume, value, time, accumulated_value FROM put_through "
+                                      "WHERE floor = ? AND day = (SELECT MAX(day) FROM put_through "
+                                      "WHERE floor = ? AND day <= ?) ORDER BY seq", (floor, floor, day))
+                        data.latest_deals[floor] = [tuple(row[key] for key in
+                            ("symbol", "price", "volume", "value", "time", "accumulated_value")) for row in rows]
                         rows = _read(conn, "SELECT symbol, price, volume, value, time, accumulated_value FROM put_through "
                                       "WHERE floor = ? AND day = (SELECT MAX(day) FROM put_through "
                                       "WHERE floor = ? AND day < ?) ORDER BY seq", (floor, floor, day))
@@ -687,7 +693,7 @@ def _fetch_missing(data: _Data, code: str, day: str, client: _Client, config: di
         return
     snapshot_matches_day = data.snapshot_day == day
     statuses = data.stored_statuses if snapshot_matches_day else {}
-    before = data.previous_deals if snapshot_matches_day else {}
+    before = data.previous_deals if snapshot_matches_day else data.latest_deals
     bar_count, bar_volume = ((data.stored_bar_count, data.stored_bar_volume)
                              if snapshot_matches_day else (0, 0.0))
     if store_readable and not snapshot_matches_day:

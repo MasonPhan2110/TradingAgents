@@ -61,7 +61,8 @@ class _Client:
                     return self.get(path, params)
                 except VendorNotConfiguredError:
                     self.failed = True
-                    raise
+                    raise VendorNotConfiguredError(
+                        "TCBS sign-in unavailable; run tradingagents login tcbs") from None
                 except collect.Refused:
                     self.failed = True
                     raise VendorUnavailableError("TCBS request failed") from None
@@ -945,9 +946,10 @@ def _build(symbol, as_of, *, config=None, now=None, get=None, fetch=True, large_
         except NoMarketDataError:
             raise
         except VendorError as exc:
-            reason = str(exc) or "TCBS request failed"
             if isinstance(exc, VendorNotConfiguredError):
-                reason += "; run tradingagents login tcbs"
+                reason = "TCBS sign-in unavailable; run tradingagents login tcbs"
+            else:
+                reason = str(exc) or "TCBS request failed"
             data.missing["rest"] = reason
         except Exception as exc:
             # Bad vendor payloads and optional local stream failures affect only this source.

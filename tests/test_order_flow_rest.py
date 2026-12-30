@@ -353,6 +353,19 @@ def test_live_put_through_accepts_empty_when_no_prior_floor_list(monkeypatch):
     assert item.status == "empty"
 
 
+def test_live_put_through_rejects_unchanged_empty_floor_list(monkeypatch):
+    from tradingagents.dataflows.vendors import tcbs_market
+
+    monkeypatch.setattr(tcbs_market, "put_through", lambda floor, get: {"matches": []})
+    item = order_flow._fetch_live_deals(
+        order_flow._Client(get=lambda *args: {}), "MAIN", "2026-11-06",
+        datetime.fromisoformat("2026-11-06T10:30:00+07:00"), [],
+    )
+
+    assert item.status == "mismatch"
+    assert "unchanged" in item.detail
+
+
 @pytest.mark.parametrize("now", ["2026-11-07T14:50:00+07:00", "2026-11-09T08:30:00+07:00"])
 def test_prior_session_put_through_never_uses_undated_live_path(monkeypatch, tmp_path, now):
     from tradingagents import collect
@@ -585,6 +598,27 @@ def test_sign_in_failure_on_first_missing_floor_keeps_hint_and_stops_requests(mo
     assert "DATA_UNAVAILABLE" in put_through_line
     assert "tradingagents login tcbs" in put_through_line
     assert len(requests) == 1
+
+
+def test_unexpected_put_through_error_uses_safe_reason_and_does_not_leak_vendor_text(monkeypatch, tmp_path):
+    from tradingagents import collect
+
+    config = {"market_db_path": str(tmp_path / "absent.db"), "results_dir": str(tmp_path)}
+    data = order_flow._Data(sessions=["2026-11-06"])
+    monkeypatch.setattr(collect, "fetch_flow", lambda *args: collect.Item(
+        "FPT", args[2], "flow_15m", "empty", "", [], 1))
+    monkeypatch.setattr(collect, "fetch_month", lambda *args: collect.Item(
+        "FPT", args[1], "flow_ratio_1d", "empty", "", [], 1))
+    monkeypatch.setattr(collect, "fetch_deals", lambda *args: (_ for _ in ()).throw(
+        RuntimeError("secret-token-vendor-payload")))
+    monkeypatch.setattr(collect, "fetch_ticks", lambda *args: collect.Item(
+        "FPT", args[2], "ticks", "empty", "", [], 1))
+
+    order_flow._fetch_missing(data, "FPT", "2026-11-06", order_flow._Client(get=lambda *args: {}), config,
+                              datetime.fromisoformat("2026-11-06T16:00:00+07:00"))
+
+    assert data.missing["put_through"] == "TCBS returned an unexpected answer"
+    assert "secret-token-vendor-payload" not in str(data.missing)
 
 
 def test_clients_share_eight_per_second_pacing_across_threads(monkeypatch):

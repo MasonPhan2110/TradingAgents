@@ -134,6 +134,8 @@ def _sessions(conn: sqlite3.Connection, tables: set[str], until: str) -> list[st
 
 
 def _stored(path: Path, symbol: str, until: str) -> _Data:
+    if not path.exists():
+        return _Data(missing={"store": "No data stored on or before the requested day"})
     try:
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1.0)) as conn:
             conn.row_factory = sqlite3.Row
@@ -381,6 +383,28 @@ def _order_book(data: _Data, day: str, provisional: bool, today: bool) -> dict:
                 imbalance=imbalance)
 
 
+def _fetch_session_bars(collect, client: _Client, code: str, now: datetime, today: str) -> list[tuple]:
+    """Fetch preceding minute pages while a full page still belongs to today."""
+    from tradingagents import rank
+
+    rows = []
+    to = int(now.timestamp())
+    for _ in range(collect.MAX_BAR_PAGES):
+        page = collect.bars_page(client, code, to)
+        if not page:
+            break
+        rows.extend(page)
+        oldest = page[0]
+        if len(page) < collect.BARS_PER_CALL or len(oldest) <= 2 or oldest[2] != today:
+            break
+        try:
+            to = int(datetime.strptime(oldest[1], "%Y-%m-%d %H:%M").replace(
+                tzinfo=rank.HANOI).timestamp()) - 60
+        except (TypeError, ValueError):
+            break
+    return sorted(rows, key=lambda row: row[1])
+
+
 def _put_through(data: _Data, day: str) -> dict:
     deals = [row for row in data.put_through if row.get("day") == day]
     if not deals:
@@ -448,7 +472,7 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
     try:
         # Session evidence from another listing or stream does not prove that
         # this listing's own minute bars are present or current.
-        bars = [] if bars_are_current else collect.bars_page(client, code, int(now.timestamp()))
+        bars = [] if bars_are_current else _fetch_session_bars(collect, client, code, now, today)
     except VendorError:
         raise
     except Exception:
@@ -565,7 +589,7 @@ def _fetch_missing(data: _Data, code: str, day: str, client: _Client, config: di
                    bars: list[tuple] = ()) -> None:
     """Fetch today's unstored parts through collect's shared checks, without writing them."""
     from contextlib import closing
-    from tradingagents import collect
+    from tradingagents import collect, rank
     from tradingagents.dataflows.vendors import tcbs_market
 
     store_readable = "store" not in data.missing
@@ -641,7 +665,7 @@ def _fetch_missing(data: _Data, code: str, day: str, client: _Client, config: di
             data.floor_status_day = day
             continue
         try:
-            if now.hour < 15:
+            if day == now.date().isoformat() and rank.session_open(day, now):
                 item = _fetch_live_deals(client, floor, day, now, before.get(floor, []))
             else:
                 item = collect.fetch_deals(client, floor, day, now, before.get(floor, []))
@@ -670,10 +694,14 @@ def _fetch_missing(data: _Data, code: str, day: str, client: _Client, config: di
 def _fetch_live_deals(client: _Client, floor: str, day: str, now: datetime, before: list[tuple]):
     """Accept a live floor list only when its clock times are current and it changed."""
     from tradingagents.collect import Item
+    from tradingagents.dataflows.errors import NoMarketDataError
     from tradingagents.dataflows.vendors import tcbs_market
 
     start = client.requests
-    matches = tcbs_market.put_through(floor, get=client.call)["matches"]
+    try:
+        matches = tcbs_market.put_through(floor, get=client.call)["matches"]
+    except NoMarketDataError:
+        matches = []
     rows = [(row["symbol"], row["price"], row["volume"], row["value"], row["time"], row["accumulated_value"])
             for row in matches]
     future = False
@@ -686,7 +714,7 @@ def _fetch_live_deals(client: _Client, floor: str, day: str, now: datetime, befo
         if stamp > now.time().replace(tzinfo=None):
             future = True
             break
-    if future or rows == before:
+    if future or (rows and rows == before):
         return Item(floor, day, "put_through", "mismatch", "live floor list is future-dated or unchanged", [],
                     client.requests - start)
     kept = [(floor, day, seq, *row) for seq, row in enumerate(rows)]
@@ -708,9 +736,7 @@ def _collection_complete(config: dict, code: str, day: str) -> bool:
         required = ((code, "ticks"), (code, "flow_15m"), (code, "day_summary"),
                     *((floor, "put_through") for floor in FLOORS))
         ratio_status = statuses.get((code, "flow_ratio_1d"))
-        if ratio_status not in ("ok", "empty"):
-            ratio_status = statuses.get((code, "flow_15m"))
-        return all(statuses.get(key) in ("ok", "empty") for key in required) and ratio_status in ("ok", "empty")
+        return all(statuses.get(key) in ("ok", "empty") for key in required) and ratio_status == "ok"
     except (sqlite3.Error, OSError):
         return False
 

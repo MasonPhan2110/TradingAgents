@@ -19,6 +19,10 @@ collect`` is run once after the close and keeps them in their own SQLite file (`
 
 Unlike the warehouse, this cannot be rebuilt: a tape not collected on its day is gone.
 
+Analysis can reuse the checks without opening the store, then save after the close in one transaction.
+Its records are marked in ``collect_runs.detail`` until a collection adopts the completed parts.
+Analysis only adds bars that connect to the stored history, so collection can still fill gaps.
+
 Requests are paced (three a second by default, TCBS asks for under ten), retried with growing waits,
 and a pass stops when TCBS keeps refusing rather than pressing on. A session still trading is not
 collected.
@@ -30,9 +34,10 @@ import logging
 import re
 import sqlite3
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from contextlib import closing
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from tradingagents import rank
@@ -84,6 +89,20 @@ NEW_KINDS = ("flow_15m", "day_summary", "put_through", "flow_ratio_1d")
 INVESTOR_GROUPS = ("sheep", "wolf", "shark", "all")
 # A result never replaces a better one.
 STATUS_RANK = {"ok": 3, "partial": 2, "empty": 1, "undated": 0, "mismatch": 0}
+ANALYSIS = "analysis"
+
+
+@dataclass
+class Item:
+    """One checked response, with rows in the order of the columns of its table."""
+
+    name: str
+    day: str
+    kind: str
+    status: str
+    detail: str
+    rows: list[tuple]
+    requests: int
 
 
 class Refused(Exception):
@@ -201,8 +220,13 @@ def latest_day(conn: sqlite3.Connection, symbol: str) -> tuple[str | None, float
 
 def _record(conn: sqlite3.Connection, symbol: str, day: str, kind: str, status: str, rows: int, requests: int, detail: str = "") -> None:
     with conn:
-        conn.execute("INSERT OR REPLACE INTO collect_runs VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                     (symbol, day, kind, status, rows, requests, detail, datetime.now().isoformat(timespec="seconds")))
+        _write_record(conn, symbol, day, kind, status, rows, requests, detail)
+
+
+def _write_record(conn: sqlite3.Connection, symbol: str, day: str, kind: str, status: str, rows: int,
+                  requests: int, detail: str) -> None:
+    conn.execute("INSERT OR REPLACE INTO collect_runs VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                 (symbol, day, kind, status, rows, requests, detail, datetime.now().isoformat(timespec="seconds")))
 
 
 def _store(conn: sqlite3.Connection, symbol: str, day: str, kind: str, status: str, requests: int,
@@ -216,36 +240,124 @@ def _store(conn: sqlite3.Connection, symbol: str, day: str, kind: str, status: s
     with conn:
         if write:
             write(conn)
-        conn.execute("INSERT OR REPLACE INTO collect_runs VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                     (symbol, day, kind, status, rows, requests, detail, datetime.now().isoformat(timespec="seconds")))
+        _write_record(conn, symbol, day, kind, status, rows, requests, detail)
     return True
+
+
+def _already(conn: sqlite3.Connection, name: str, day: str, kind: str) -> bool:
+    row = conn.execute("SELECT detail FROM collect_runs WHERE symbol = ? AND day = ? AND kind = ? AND status = 'ok'",
+                       (name, day, kind)).fetchone()
+    if row is None:
+        return False
+    detail = row[0]
+    if detail and detail.startswith(ANALYSIS):
+        with conn:
+            conn.execute("UPDATE collect_runs SET detail = ?, at = ? "
+                         "WHERE symbol = ? AND day = ? AND kind = ? AND status = 'ok' AND detail = ?",
+                         (detail.removeprefix(ANALYSIS).removeprefix(": "), datetime.now().isoformat(timespec="seconds"),
+                          name, day, kind, detail))
+    return True
+
+
+_ITEM_KEYS = {"ticks": "symbol", "flow_15m": "symbol", "flow_ratio_1d": "symbol",
+              "day_summary": "symbol", "put_through": "floor"}
+
+
+def _insert_rows(conn: sqlite3.Connection, item: Item, *, ignore_existing: bool = False) -> None:
+    if item.kind not in _ITEM_KEYS:
+        raise ValueError(f"Unknown collection kind: {item.kind}")
+    conflict = "IGNORE" if ignore_existing else "REPLACE"
+    marks = ", ".join("?" for _ in item.rows[0])
+    conn.executemany(f"INSERT OR {conflict} INTO {item.kind} VALUES ({marks})", item.rows)
+
+
+def _replace_rows(conn: sqlite3.Connection, item: Item) -> None:
+    if item.kind in ("ticks", "flow_15m", "put_through"):
+        key = _ITEM_KEYS[item.kind]
+        conn.execute(f"DELETE FROM {item.kind} WHERE {key} = ? AND day = ?", (item.name, item.day))
+    _insert_rows(conn, item)
+
+
+def _store_item(conn: sqlite3.Connection, item: Item, what: str) -> tuple[str, int]:
+    def write(c):
+        _replace_rows(c, item)
+
+    stored = _store(conn, item.name, item.day, item.kind, item.status, item.requests, item.detail,
+                    write if item.rows else None, len(item.rows))
+    _warn(item.name, item.day, what, item.status, item.detail, stored)
+    return item.status, len(item.rows) if stored else 0
+
+
+def _keep_bars(conn: sqlite3.Connection, bars: Iterable[tuple]) -> None:
+    by_symbol: dict[str, list[tuple]] = {}
+    for row in bars:
+        by_symbol.setdefault(row[0], []).append(row)
+    for symbol, rows in by_symbol.items():
+        held = conn.execute("SELECT MAX(ts) FROM bars_1m WHERE symbol = ?", (symbol,)).fetchone()[0]
+        if held is not None:
+            next_minute = (datetime.fromisoformat(held) + timedelta(minutes=1)).isoformat(" ", timespec="minutes")
+            stamps = {row[1] for row in rows}
+            if held not in stamps and next_minute not in stamps:
+                continue
+        conn.executemany("INSERT OR IGNORE INTO bars_1m VALUES (?, ?, ?, ?, ?, ?, ?, ?)", rows)
+
+
+def keep(config: dict, items: Iterable[Item], bars: Iterable[tuple] = (),
+         wait: float = 4.0) -> dict[tuple[str, str], str]:
+    """Save checked analysis data in one transaction and return the resulting status of each item."""
+    path = db_path(config)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    statuses = {}
+    with closing(sqlite3.connect(path, timeout=wait)) as conn, conn:
+        # Acquire the lock before reading the held statuses and keep it through commit.
+        conn.executescript("BEGIN EXCLUSIVE;\n" + SCHEMA)
+        _keep_bars(conn, bars)
+        for item in items:
+            key = item.name, item.kind
+            held = conn.execute("SELECT status FROM collect_runs WHERE symbol = ? AND day = ? AND kind = ?",
+                                (item.name, item.day, item.kind)).fetchone()
+            improved = held is None or STATUS_RANK[item.status] > STATUS_RANK[held[0]]
+            accepted = item.status in ("ok", "partial")
+            month = item.kind == "flow_ratio_1d"
+            if item.rows and accepted and (improved or month):
+                _insert_rows(conn, item, ignore_existing=month)
+            if improved:
+                detail = f"{ANALYSIS}: {item.detail}" if item.detail else ANALYSIS
+                _write_record(conn, item.name, item.day, item.kind, item.status,
+                              len(item.rows) if accepted else 0, item.requests, detail)
+            statuses[key] = item.status if improved else held[0]
+    return statuses
+
+
+def fetch_ticks(client: Client, symbol: str, day: str, bar_volume: float) -> Item:
+    """Read the tape and check its volume against the day's minute bars."""
+    start = client.requests
+    trades = tape(client, symbol)
+    requests = client.requests - start
+    if not trades:
+        return Item(symbol, day, "ticks", "empty", "", [], requests)
+    volume = sum(float(r.get("v") or 0) for r in trades)
+    detail = f"tape {volume:,.0f}, bars {bar_volume:,.0f}"
+    if not bar_volume or abs(volume / bar_volume - 1) > VOLUME_TOLERANCE:
+        return Item(symbol, day, "ticks", "mismatch", detail, [], requests)
+    rows = [(symbol, day, i, r.get("t"), r.get("p"), r.get("v"), r.get("a") or "", r.get("ba"), r.get("sa"))
+            for i, r in enumerate(trades)]
+    return Item(symbol, day, "ticks", "ok", detail, rows, requests)
 
 
 def collect_ticks(conn: sqlite3.Connection, client: Client, symbol: str, day: str, bar_volume: float) -> tuple[str, int]:
     """Keep the listing's tape as ``day``'s when its volume agrees with that day's bars. Returns
     ``(status, rows)``: ok, already (kept before), empty or mismatch."""
-    done = conn.execute("SELECT status FROM collect_runs WHERE symbol = ? AND day = ? AND kind = 'ticks'", (symbol, day)).fetchone()
-    if done and done[0] == "ok":
+    if _already(conn, symbol, day, "ticks"):
         return "already", 0
-    start = client.requests
-    rows = tape(client, symbol)
-    volume = sum(float(r.get("v") or 0) for r in rows)
-    if not rows:
-        _record(conn, symbol, day, "ticks", "empty", 0, client.requests - start)
-        return "empty", 0
-    if not bar_volume or abs(volume / bar_volume - 1) > VOLUME_TOLERANCE:
-        detail = f"tape {volume:,.0f}, bars {bar_volume:,.0f}"
-        logger.warning("%s: the tape does not agree with %s's bars (%s): not stored", symbol, day, detail)
-        _record(conn, symbol, day, "ticks", "mismatch", 0, client.requests - start, detail)
-        return "mismatch", 0
-    with conn:
-        conn.execute("DELETE FROM ticks WHERE symbol = ? AND day = ?", (symbol, day))
-        conn.executemany("INSERT INTO ticks VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [
-            (symbol, day, i, r.get("t"), r.get("p"), r.get("v"), r.get("a") or "", r.get("ba"), r.get("sa"))
-            for i, r in enumerate(rows)])
-    _record(conn, symbol, day, "ticks", "ok", len(rows), client.requests - start, f"tape {volume:,.0f}, bars {bar_volume:,.0f}")
-    return "ok", len(rows)
-
+    item = fetch_ticks(client, symbol, day, bar_volume)
+    if item.status == "mismatch":
+        logger.warning("%s: the tape does not agree with %s's bars (%s): not stored", symbol, day, item.detail)
+    if item.rows:
+        with conn:
+            _replace_rows(conn, item)
+    _record(conn, symbol, day, item.kind, item.status, len(item.rows), item.requests, item.detail)
+    return item.status, len(item.rows)
 
 def _check_flow(got: dict[str, list[dict]], day: str, bar_volume: float) -> tuple[str, str]:
     """``(status, detail)`` of the groups' windows as ``day``'s."""
@@ -276,17 +388,11 @@ def _check_flow(got: dict[str, list[dict]], day: str, bar_volume: float) -> tupl
     return ("partial" if missing else "ok"), "; ".join(notes)
 
 
-def collect_flow(conn: sqlite3.Connection, client: Client, symbol: str, day: str, bar_volume: float) -> tuple[str, int]:
-    """Keep the listing's supply and demand by investor group, in 15-minute windows, as ``day``'s when
-    every row is dated that day. Returns ``(status, rows stored)``: ok, partial, already (kept
-    before), empty, undated or mismatch."""
+def fetch_flow(client: Client, symbol: str, day: str, bar_volume: float) -> Item:
+    """Read the investor groups' windows and check their dates and volume."""
     from tradingagents.dataflows.errors import NoMarketDataError
     from tradingagents.dataflows.vendors import tcbs_market
 
-    done = conn.execute("SELECT status FROM collect_runs WHERE symbol = ? AND day = ? AND kind = 'flow_15m'",
-                        (symbol, day)).fetchone()
-    if done and done[0] == "ok":
-        return "already", 0
     start = client.requests
     got = {}
     for group in INVESTOR_GROUPS:
@@ -295,19 +401,22 @@ def collect_flow(conn: sqlite3.Connection, client: Client, symbol: str, day: str
         except NoMarketDataError:
             got[group] = []
     status, detail = _check_flow(got, day, bar_volume)
-    rows, write = [], None
+    rows = []
     if status in ("ok", "partial"):
         rows = [(symbol, day, group, w["time"] or w["at"][11:19], w["buy_volume"], w["sell_volume"], w["buy_total"],
                  w["sell_total"], w["buy_ratio"], w["sell_ratio"], w["buy_sell_ratio"])
                 for group, windows in got.items() for w in windows]
 
-        def write(c):
-            c.execute("DELETE FROM flow_15m WHERE symbol = ? AND day = ?", (symbol, day))
-            c.executemany("INSERT INTO flow_15m VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+    return Item(symbol, day, "flow_15m", status, detail, rows, client.requests - start)
 
-    stored = _store(conn, symbol, day, "flow_15m", status, client.requests - start, detail, write, len(rows))
-    _warn(symbol, day, "supply and demand", status, detail, stored)
-    return status, len(rows) if stored else 0
+
+def collect_flow(conn: sqlite3.Connection, client: Client, symbol: str, day: str, bar_volume: float) -> tuple[str, int]:
+    """Keep the listing's supply and demand by investor group, in 15-minute windows, as ``day``'s when
+    every row is dated that day. Returns ``(status, rows stored)``: ok, partial, already (kept
+    before), empty, undated or mismatch."""
+    if _already(conn, symbol, day, "flow_15m"):
+        return "already", 0
+    return _store_item(conn, fetch_flow(client, symbol, day, bar_volume), "supply and demand")
 
 
 def _warn(name: str, day: str, what: str, status: str, detail: str, stored: bool) -> None:
@@ -318,16 +427,11 @@ def _warn(name: str, day: str, what: str, status: str, detail: str, stored: bool
         logger.warning("%s: %s's %s is %s (%s)", name, day, what, status, detail)
 
 
-def collect_month(conn: sqlite3.Connection, client: Client, symbol: str, day: str, now: datetime) -> tuple[str, int]:
-    """Keep a month of the listing's supply and demand ratios, closed days only and without volumes,
-    recorded under the session day ``day``. Asked until it is once ``ok``; days held already stay.
-    Returns ``(status, rows stored)``: ok, partial, already or empty."""
+def fetch_month(client: Client, symbol: str, day: str, now: datetime) -> Item:
+    """Read the listing's month of ratios and keep only closed days."""
     from tradingagents.dataflows.errors import NoMarketDataError
     from tradingagents.dataflows.vendors import tcbs_market
 
-    if conn.execute("SELECT 1 FROM collect_runs WHERE symbol = ? AND kind = 'flow_ratio_1d' AND status = 'ok'",
-                    (symbol,)).fetchone():
-        return "already", 0
     start = client.requests
     got = {}
     for group in INVESTOR_GROUPS:
@@ -342,16 +446,22 @@ def collect_month(conn: sqlite3.Connection, client: Client, symbol: str, day: st
     status = "empty" if not rows else "partial" if missing else "ok"
     detail = f"no rows for {', '.join(missing)}" if status == "partial" else ""
 
-    def write(c):
-        c.executemany("INSERT OR REPLACE INTO flow_ratio_1d VALUES (?, ?, ?, ?, ?, ?, ?)", rows)
-
-    stored = _store(conn, symbol, day, "flow_ratio_1d", status, client.requests - start, detail, write, len(rows))
-    _warn(symbol, day, "month of ratios", status, detail, stored)
-    return status, len(rows) if stored else 0
+    return Item(symbol, day, "flow_ratio_1d", status, detail, rows, client.requests - start)
 
 
-def _check_board(conn: sqlite3.Connection, symbol: str, day: str, row: dict | None,
-                 trading_date: str | None) -> tuple[str, str]:
+def collect_month(conn: sqlite3.Connection, client: Client, symbol: str, day: str, now: datetime) -> tuple[str, int]:
+    """Keep a month of the listing's supply and demand ratios, closed days only and without volumes,
+    recorded under the session day ``day``. Asked until it is once ``ok``; days held already stay.
+    Returns ``(status, rows stored)``: ok, partial, already or empty."""
+    if _already(conn, symbol, day, "flow_ratio_1d") or conn.execute(
+        "SELECT 1 FROM collect_runs WHERE symbol = ? AND kind = 'flow_ratio_1d' AND status = 'ok'", (symbol,)
+    ).fetchone():
+        return "already", 0
+    return _store_item(conn, fetch_month(client, symbol, day, now), "month of ratios")
+
+
+def _check_board(day: str, row: dict | None, trading_date: str | None, bars: int, bar_volume: float,
+                 now: datetime) -> tuple[str, str]:
     """``(status, detail)`` of the listing's row of the board as ``day``'s."""
     if row is None:
         return "empty", ""
@@ -359,10 +469,8 @@ def _check_board(conn: sqlite3.Connection, symbol: str, day: str, row: dict | No
         return "undated", "the board has no trading date"
     if trading_date != day:
         return "mismatch", f"board dated {trading_date}, bars {day}"
-    if not rank.session_closed(day):
+    if not rank.session_closed(day, now):
         return "mismatch", f"{day} is not closed"
-    bars, bar_volume = conn.execute("SELECT COUNT(*), TOTAL(volume) FROM bars_1m WHERE symbol = ? AND day = ?",
-                                    (symbol, day)).fetchone()
     volume = row["volume"]
     # Without bars that day, only a listing that did not trade agrees.
     agrees = (volume is not None and abs(volume - bar_volume) <= bar_volume * VOLUME_TOLERANCE) if bars else not volume
@@ -370,6 +478,19 @@ def _check_board(conn: sqlite3.Connection, symbol: str, day: str, row: dict | No
         shown = "unknown" if volume is None else f"{volume:,.0f}"
         return "mismatch", f"board {shown}, bars {bar_volume:,.0f}"
     return "ok", ""
+
+
+def summary_item(symbol: str, day: str, row: dict | None, trading_date: str | None, bars: int, bar_volume: float,
+                 now: datetime) -> Item:
+    """Check one row of a shared board response against the session day and bar totals."""
+    status, detail = _check_board(day, row, trading_date, bars, bar_volume, now)
+    rows = []
+    if status == "ok":
+        rows.append((symbol, day, row["reference"], row["open"], row["high"], row["low"], row["price"],
+                     row["average"], row["volume"], row["value"], row["foreign_buy"], row["foreign_sell"],
+                     row["foreign_room"], *(level[key] for side in ("bids", "asks") for level in row[side]
+                                            for key in ("price", "volume"))))
+    return Item(symbol, day, "day_summary", status, detail, rows, 0)
 
 
 def collect_summaries(conn: sqlite3.Connection, client: Client, symbols: list[str],
@@ -381,10 +502,9 @@ def collect_summaries(conn: sqlite3.Connection, client: Client, symbols: list[st
     from tradingagents.dataflows.errors import NoMarketDataError
     from tradingagents.dataflows.vendors import tcbs_market
 
-    done = {r[0] for r in conn.execute(
-        "SELECT symbol FROM collect_runs WHERE day = ? AND kind = 'day_summary' AND status = 'ok'", (day,))}
-    out = {symbol: ("already", 0) for symbol in symbols if symbol in done}
-    asked = [symbol for symbol in dict.fromkeys(symbols) if symbol not in done]
+    out = {symbol: ("already", 0) for symbol in dict.fromkeys(symbols)
+           if _already(conn, symbol, day, "day_summary")}
+    asked = [symbol for symbol in dict.fromkeys(symbols) if symbol not in out]
     if not asked:
         return out
     start = client.requests
@@ -397,23 +517,12 @@ def collect_summaries(conn: sqlite3.Connection, client: Client, symbols: list[st
     requests = client.requests - start
     quotes = {r["symbol"]: r for r in got["rows"]}
     for i, symbol in enumerate(asked):
-        row = quotes.get(symbol.upper())
-        status, detail = _check_board(conn, symbol, day, row, got["trading_date"])
-        values, write = None, None
-        if status == "ok":
-            values = (symbol, day, row["reference"], row["open"], row["high"], row["low"], row["price"],
-                      row["average"], row["volume"], row["value"], row["foreign_buy"], row["foreign_sell"],
-                      row["foreign_room"], *(level[key] for side in ("bids", "asks") for level in row[side]
-                                             for key in ("price", "volume")))
-
-            def write(c, values=values):
-                c.execute(f"INSERT OR REPLACE INTO day_summary VALUES ({', '.join('?' * len(values))})", values)
-
+        bars, volume = conn.execute("SELECT COUNT(*), TOTAL(volume) FROM bars_1m WHERE symbol = ? AND day = ?",
+                                    (symbol, day)).fetchone()
+        item = summary_item(symbol, day, quotes.get(symbol.upper()), got["trading_date"], bars, volume, rank.hanoi_now())
         # The shared request is counted once, on the first listing.
-        stored = _store(conn, symbol, day, "day_summary", status, requests if i == 0 else 0, detail, write,
-                        1 if values else 0)
-        _warn(symbol, day, "day summary", status, detail, stored)
-        out[symbol] = status, 1 if values and stored else 0
+        item.requests = requests if i == 0 else 0
+        out[symbol] = _store_item(conn, item, "day summary")
     return out
 
 
@@ -429,8 +538,8 @@ def _deal_day(stamp) -> str | None:
         return None
 
 
-def _check_deals(conn: sqlite3.Connection, floor: str, day: str, rows: list[tuple], dates: list[str | None],
-                 now: datetime) -> tuple[str, str]:
+def _check_deals(day: str, rows: list[tuple], dates: list[str | None], now: datetime,
+                 before: list[tuple]) -> tuple[str, str]:
     """``(status, detail)`` of a floor's matched deals (symbol, price, volume, value, time,
     accumulated_value), dated ``dates``, as ``day``'s."""
     others = sorted({d for d in dates if d} - {day})
@@ -443,43 +552,37 @@ def _check_deals(conn: sqlite3.Connection, floor: str, day: str, rows: list[tupl
         return "undated", f"no date in the answer, and {day} is not today after its close"
     if not rows:
         return "empty", ""
-    before = conn.execute(
-        "SELECT symbol, price, volume, value, time, accumulated_value FROM put_through WHERE floor = ? AND day = "
-        "(SELECT MAX(day) FROM put_through WHERE floor = ? AND day < ?) ORDER BY seq", (floor, floor, day)).fetchall()
     if rows == before:
         return "mismatch", "the same list as an earlier day's"
     return "ok", ""
 
 
-def collect_deals(conn: sqlite3.Connection, client: Client, floor: str, day: str, now: datetime) -> tuple[str, int]:
-    """Keep every matched put-through deal of the floor, in TCBS's order, as ``day``'s when the deals
-    are that day's. Returns ``(status, rows stored)``: ok, already (kept before), empty, undated or
-    mismatch."""
+def fetch_deals(client: Client, floor: str, day: str, now: datetime, before: list[tuple]) -> Item:
+    """Read and date the floor's matches. ``before`` holds the latest older list, without floor, day or seq."""
     from tradingagents.dataflows.errors import NoMarketDataError
     from tradingagents.dataflows.vendors import tcbs_market
 
-    done = conn.execute("SELECT status FROM collect_runs WHERE symbol = ? AND day = ? AND kind = 'put_through'",
-                        (floor, day)).fetchone()
-    if done and done[0] == "ok":
-        return "already", 0
     start = client.requests
     try:
         matches = tcbs_market.put_through(floor, get=client.call)["matches"]
     except NoMarketDataError:
         matches = []
     deals = [(r["symbol"], r["price"], r["volume"], r["value"], r["time"], r["accumulated_value"]) for r in matches]
-    status, detail = _check_deals(conn, floor, day, deals, [_deal_day(r["time"]) for r in matches], now)
-    rows, write = [], None
-    if status == "ok":
-        rows = [(floor, day, seq, *deal) for seq, deal in enumerate(deals)]
+    status, detail = _check_deals(day, deals, [_deal_day(r["time"]) for r in matches], now, before)
+    rows = [(floor, day, seq, *deal) for seq, deal in enumerate(deals)] if status == "ok" else []
+    return Item(floor, day, "put_through", status, detail, rows, client.requests - start)
 
-        def write(c):
-            c.execute("DELETE FROM put_through WHERE floor = ? AND day = ?", (floor, day))
-            c.executemany("INSERT INTO put_through VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
 
-    stored = _store(conn, floor, day, "put_through", status, client.requests - start, detail, write, len(rows))
-    _warn(floor, day, "put-through deals", status, detail, stored)
-    return status, len(rows) if stored else 0
+def collect_deals(conn: sqlite3.Connection, client: Client, floor: str, day: str, now: datetime) -> tuple[str, int]:
+    """Keep every matched put-through deal of the floor, in TCBS's order, as ``day``'s when the deals
+    are that day's. Returns ``(status, rows stored)``: ok, already (kept before), empty, undated or
+    mismatch."""
+    if _already(conn, floor, day, "put_through"):
+        return "already", 0
+    before = conn.execute(
+        "SELECT symbol, price, volume, value, time, accumulated_value FROM put_through WHERE floor = ? AND day = "
+        "(SELECT MAX(day) FROM put_through WHERE floor = ? AND day < ?) ORDER BY seq", (floor, floor, day)).fetchall()
+    return _store_item(conn, fetch_deals(client, floor, day, now, before), "put-through deals")
 
 
 def daily_bars(db_path_or_conn: str | Path | sqlite3.Connection, symbols: list[str]) -> list[dict]:

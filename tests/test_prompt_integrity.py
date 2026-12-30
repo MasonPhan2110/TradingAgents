@@ -45,6 +45,40 @@ def test_an_analyst_is_not_asked_for_a_trade_call_nothing_reads(name):
 
 
 @pytest.mark.unit
+def test_market_analyst_prompt_uses_order_flow_as_dated_context():
+    import inspect
+
+    from tradingagents.agents.analysts import market_analyst
+
+    prompt = inspect.getsource(market_analyst)
+    for instruction in (
+        "call get_order_flow once", "confirm or contradict", "specific numbers with their dates",
+        "one session of flow as a trend", "provisional", "data is unavailable",
+        "without estimating it", "get_verified_market_snapshot", "ANALYST_STYLE", "get_language_instruction()",
+        "most relevant indicators", "treat it as the source of truth", "trend and its strength",
+        "key levels as exact prices", "whether momentum and volume confirm", "volatility (ATR)",
+    ):
+        assert instruction in prompt
+    assert prompt.index("trend and its strength") < prompt.index("key levels as exact prices")
+    assert prompt.index("key levels as exact prices") < prompt.index("whether momentum and volume confirm")
+    assert prompt.index("whether momentum and volume confirm") < prompt.index("volatility (ATR)")
+
+
+@pytest.mark.unit
+def test_order_flow_tool_is_only_offered_to_the_market_analyst():
+    import inspect
+
+    from tradingagents.agents.analysts import fundamentals_analyst, market_analyst, news_analyst
+    from tradingagents.agents.analysts import sentiment_analyst
+
+    assert "get_order_flow" in {tool.name for tool in market_analyst.TOOLS}
+    assert all("get_order_flow" not in {tool.name for tool in analyst.TOOLS}
+               for analyst in (fundamentals_analyst, news_analyst))
+    sentiment_source = inspect.getsource(sentiment_analyst)
+    assert "get_order_flow" not in sentiment_source
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize("module, factory", [
     ("tradingagents.agents.researchers.bull_researcher", "create_bull_researcher"),
     ("tradingagents.agents.researchers.bear_researcher", "create_bear_researcher"),

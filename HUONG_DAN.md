@@ -354,6 +354,7 @@ tradingagents collect --status                           # xem đã lưu đượ
 ```
 
 - **Phải chạy trong ngày (sau 15:00, trước nửa đêm):** TCBS chỉ giữ từng lệnh khớp, cung cầu, khối ngoại, room, sổ lệnh và thỏa thuận của ngày hiện tại, ngày nào không lưu là mất ngày đó. Riêng thỏa thuận không ghi ngày, nên sang hôm sau thì không lưu được nữa. Nến 1 phút thì lùi được khoảng 27 phiên, nên lỡ vài ngày thì lần chạy sau tự lấy bù. Lệnh không chạy khi phiên còn đang giao dịch.
+- Phân tích mã sau giờ đóng cửa cũng lưu dữ liệu TCBS của mã đó vào `market.db` nếu vượt qua kiểm tra ngày và khối lượng. Việc này không thay thế `collect`: `collect` vẫn cần để thu thập cả rổ và dữ liệu thỏa thuận của ba sàn. Vì thỏa thuận không có ngày trong dữ liệu TCBS, thỏa thuận của ngày trước không lưu được vào ngày sau.
 - **Thời gian:** ước lượng khoảng 10 phút và 1.800 request một ngày cho VN30. Lần `--backfill` đầu tiên tốn thêm khoảng 900 request nữa.
 - **Dữ liệu cuối ngày tốn thêm:** với 30 mã, 124 request mỗi lượt (4 request cung cầu mỗi mã, 1 bảng giá, 3 sàn), khoảng 40 giây ở 3 request/giây. Lượt đầu thêm 120 request cho một tháng tỷ lệ (tổng 244, khoảng 80 giây). Số request đã được test đếm; thời gian là ước tính, chưa đo trên lượt chạy thật.
 - **Tốc độ:** mặc định 3 request/giây (`--rate`), dưới mức TCBS khuyên là 10. TCBS không trả lời thì đợi 5, 15, 45 giây rồi thử lại; vẫn lỗi thì dừng. Chạy lại lệnh sẽ làm tiếp từ chỗ dừng, không tải lại phần đã có.
@@ -897,6 +898,8 @@ Những thứ ở lại trong `.env`:
 
 ## 4. Phân tích sâu một mã
 
+Market Analyst đọc thêm dòng tiền và cung cầu của mã Việt Nam qua `get_order_flow`: tỷ lệ mua chủ động, diễn biến 15 phút, dòng ròng theo nhóm nhà đầu tư, khối ngoại, lệnh lớn, vùng giá giao dịch nhiều, giá bình quân, sổ lệnh trong phiên và thỏa thuận. Dùng các số có ngày để xác nhận hoặc phản bác xu hướng; một phiên đơn lẻ không phải xu hướng. Với ngày quá khứ, chỉ dùng dữ liệu đã lưu trong `market.db`, không hỏi TCBS ngày hôm nay. Trong phiên, số liệu là tạm tính, chưa phải số cuối ngày. Khi chưa có dữ liệu, analyst nêu rõ và tiếp tục mà không ước tính. Lượt đầu cho một mã có thể cần thêm tới hàng chục request, ước tính thêm vài giây đến vài chục giây tùy số lệnh khớp; dữ liệu đã lưu thì không cần request lại.
+
 ```bash
 tradingagents                                                        # menu tương tác
 tradingagents --ticker TCB.VN --date 2026-10-26                      # không hỏi gì nếu .env đủ
@@ -965,6 +968,7 @@ Mỗi ô là một lượt phân tích đầy đủ, tốn token. Kết quả ch
 | Thị trường thế giới trong `morning` và `rank` | Yahoo | |
 | Nến 1 phút, chỉ số VN-Index/VN30 | vnstock | |
 | Lưu trữ nến 1 phút, từng lệnh khớp, cung cầu, khối ngoại, room và thỏa thuận (`collect`) | TCBS | |
+| Dòng tiền và cung cầu cho Market Analyst (`get_order_flow`) | TCBS và `market.db`; ngày quá khứ chỉ đọc dữ liệu đã lưu | |
 | Lệnh khớp thật, số dư | TCBS | |
 | Tin toàn cầu | Yahoo | Yahoo |
 | Tâm lý nhà đầu tư | Diễn đàn F319 (newf319.com) | StockTwits, Reddit |

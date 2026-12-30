@@ -223,42 +223,55 @@ Every class (with its public methods) and top-level function: `L<line>` and its 
 
 ## tradingagents/collect.py
 
-- L89 `class Refused(Exception)` TCBS keeps refusing, or the sign-in is gone: the pass stops.
-- L93 `def db_path(config)` ``market_db_path`` (the default config puts it at ~/.tradingagents/data/market.db), else a file in ``results_…
-- L99 `def connect(config)`
-- L107 `class Client` TCBS's market-data calls, paced and retried, counting its requests.
-  - L117 `.call(path, params)`
-- L140 `def _hanoi(stamp)`
-- L144 `def bars_page(client, symbol, to)` One call's minute bars ending at ``to`` (epoch seconds), oldest first: ``(symbol, ts, day, open, high, low, c…
-- L157 `def collect_bars(conn, client, symbol, now, backfill)` Keep the listing's minute bars: the latest call, then back through any gap to what is already held, or as far…
-- L181 `def tape(client, symbol)` The listing's whole trade tape as TCBS holds it, oldest first.
-- L193 `def latest_day(conn, symbol)` The listing's latest day of minute bars, and that day's volume.
-- L202 `def _record(conn, symbol, day, kind, status, rows, requests, detail)`
-- L208 `def _store(conn, symbol, day, kind, status, requests, detail, write, rows)` Replace an item's rows (``write`` deletes and inserts them) and its record in one transaction, unless what is…
-- L224 `def collect_ticks(conn, client, symbol, day, bar_volume)` Keep the listing's tape as ``day``'s when its volume agrees with that day's bars.
-- L250 `def _check_flow(got, day, bar_volume)` ``(status, detail)`` of the groups' windows as ``day``'s.
-- L279 `def collect_flow(conn, client, symbol, day, bar_volume)` Keep the listing's supply and demand by investor group, in 15-minute windows, as ``day``'s when every row is…
-- L313 `def _warn(name, day, what, status, detail, stored)` Log what a listing or floor got when it is neither ``ok`` nor ``empty``, or was not kept.
-- L321 `def collect_month(conn, client, symbol, day, now)` Keep a month of the listing's supply and demand ratios, closed days only and without volumes, recorded under…
-- L353 `def _check_board(conn, symbol, day, row, trading_date)` ``(status, detail)`` of the listing's row of the board as ``day``'s.
-- L375 `def collect_summaries(conn, client, symbols, day)` Keep each listing's foreign trading, room, totals and order book as ``day``'s, all read from one board, when…
-- L420 `def _deal_day(stamp)` The day a put-through ``time`` names, written first as ``YYYYMMDD`` or ``YYYY-MM-DD``; None for a clock time…
-- L432 `def _check_deals(conn, floor, day, rows, dates, now)` ``(status, detail)`` of a floor's matched deals (symbol, price, volume, value, time, accumulated_value), date…
-- L454 `def collect_deals(conn, client, floor, day, now)` Keep every matched put-through deal of the floor, in TCBS's order, as ``day``'s when the deals are that day's.
-- L485 `def daily_bars(db_path_or_conn, symbols)` Aggregate 1-minute bars into daily OHLCV candles, sorted by (symbol, day).
-- L543 `def _iso_day(until)`
-- L552 `def _read(db, query, params)` ``query``'s rows from the file opened read-only; none without the file or its tables.
-- L569 `def _listing_rows(db, table, symbol, until, days, order)` The listing's rows of ``table`` on its latest ``days`` days having data, none after ``until``.
-- L582 `def flow_windows(db, symbol, until, days)` The listing's rows of ``flow_15m``, oldest first, on its latest ``days`` days up to ``until``.
-- L588 `def flow_days(db, symbol, until, days)` One dict per day and investor group, oldest first: ``day``, ``investor_group``, ``buy_volume``, ``sell_volume…
-- L619 `def day_summaries(db, symbol, until, days)` The listing's rows of ``day_summary``, oldest first, on its latest ``days`` days up to ``until``.
-- L625 `def put_through_deals(db, symbol, until, days)` The listing's rows of ``put_through`` on any floor, oldest day first and in TCBS's order within a floor, on i…
-- L632 `def flow_coverage(db, until, days)` What is held per day, newest first: ``day``, ``flow_symbols``, ``summary_symbols``, ``put_through_floors`` (f…
-- L653 `class Result`
-- L669 `def _tally(result, kind, name, status, rows)` Count what a listing or floor got of one of ``NEW_KINDS``.
-- L675 `def _counted(result, client, step, *args)` ``step``'s answer, its requests counted as the new data's, a refused one included.
-- L684 `def run(config, symbols, backfill, rate, get, sleep, progress, no_session)` One pass over ``symbols``: bars first, since they date the tape and the rest.
-- L747 `def status(config, days)` Per recent day: listings with minute bars, bars, listings with a tape, trades, and tapes refused.
+- L96 `class Item` One checked response, with rows in the order of the columns of its table.
+- L108 `class Refused(Exception)` TCBS keeps refusing, or the sign-in is gone: the pass stops.
+- L112 `def db_path(config)` ``market_db_path`` (the default config puts it at ~/.tradingagents/data/market.db), else a file in ``results_…
+- L118 `def connect(config)`
+- L126 `class Client` TCBS's market-data calls, paced and retried, counting its requests.
+  - L136 `.call(path, params)`
+- L159 `def _hanoi(stamp)`
+- L163 `def bars_page(client, symbol, to)` One call's minute bars ending at ``to`` (epoch seconds), oldest first: ``(symbol, ts, day, open, high, low, c…
+- L176 `def collect_bars(conn, client, symbol, now, backfill)` Keep the listing's minute bars: the latest call, then back through any gap to what is already held, or as far…
+- L200 `def tape(client, symbol)` The listing's whole trade tape as TCBS holds it, oldest first.
+- L212 `def latest_day(conn, symbol)` The listing's latest day of minute bars, and that day's volume.
+- L221 `def _record(conn, symbol, day, kind, status, rows, requests, detail)`
+- L226 `def _write_record(conn, symbol, day, kind, status, rows, requests, detail)`
+- L232 `def _store(conn, symbol, day, kind, status, requests, detail, write, rows)` Replace an item's rows (``write`` deletes and inserts them) and its record in one transaction, unless what is…
+- L247 `def _already(conn, name, day, kind)`
+- L266 `def _insert_rows(conn, item, *, ignore_existing)`
+- L274 `def _replace_rows(conn, item)`
+- L281 `def _store_item(conn, item, what)`
+- L291 `def _keep_bars(conn, bars)`
+- L305 `def keep(config, items, bars, wait)` Save checked analysis data in one transaction and return the resulting status of each item.
+- L332 `def fetch_ticks(client, symbol, day, bar_volume)` Read the tape and check its volume against the day's minute bars.
+- L348 `def collect_ticks(conn, client, symbol, day, bar_volume)` Keep the listing's tape as ``day``'s when its volume agrees with that day's bars.
+- L362 `def _check_flow(got, day, bar_volume)` ``(status, detail)`` of the groups' windows as ``day``'s.
+- L391 `def fetch_flow(client, symbol, day, bar_volume)` Read the investor groups' windows and check their dates and volume.
+- L413 `def collect_flow(conn, client, symbol, day, bar_volume)` Keep the listing's supply and demand by investor group, in 15-minute windows, as ``day``'s when every row is…
+- L422 `def _warn(name, day, what, status, detail, stored)` Log what a listing or floor got when it is neither ``ok`` nor ``empty``, or was not kept.
+- L430 `def fetch_month(client, symbol, day, now)` Read the listing's month of ratios and keep only closed days.
+- L452 `def collect_month(conn, client, symbol, day, now)` Keep a month of the listing's supply and demand ratios, closed days only and without volumes, recorded under…
+- L463 `def _check_board(day, row, trading_date, bars, bar_volume, now)` ``(status, detail)`` of the listing's row of the board as ``day``'s.
+- L483 `def summary_item(symbol, day, row, trading_date, bars, bar_volume, now)` Check one row of a shared board response against the session day and bar totals.
+- L496 `def collect_summaries(conn, client, symbols, day)` Keep each listing's foreign trading, room, totals and order book as ``day``'s, all read from one board, when…
+- L529 `def _deal_day(stamp)` The day a put-through ``time`` names, written first as ``YYYYMMDD`` or ``YYYY-MM-DD``; None for a clock time…
+- L541 `def _check_deals(day, rows, dates, now, before)` ``(status, detail)`` of a floor's matched deals (symbol, price, volume, value, time, accumulated_value), date…
+- L560 `def fetch_deals(client, floor, day, now, before)` Read and date the floor's matches.
+- L576 `def collect_deals(conn, client, floor, day, now)` Keep every matched put-through deal of the floor, in TCBS's order, as ``day``'s when the deals are that day's.
+- L588 `def daily_bars(db_path_or_conn, symbols)` Aggregate 1-minute bars into daily OHLCV candles, sorted by (symbol, day).
+- L646 `def _iso_day(until)`
+- L655 `def _read(db, query, params)` ``query``'s rows from the file opened read-only; none without the file or its tables.
+- L672 `def _listing_rows(db, table, symbol, until, days, order)` The listing's rows of ``table`` on its latest ``days`` days having data, none after ``until``.
+- L685 `def flow_windows(db, symbol, until, days)` The listing's rows of ``flow_15m``, oldest first, on its latest ``days`` days up to ``until``.
+- L691 `def flow_days(db, symbol, until, days)` One dict per day and investor group, oldest first: ``day``, ``investor_group``, ``buy_volume``, ``sell_volume…
+- L722 `def day_summaries(db, symbol, until, days)` The listing's rows of ``day_summary``, oldest first, on its latest ``days`` days up to ``until``.
+- L728 `def put_through_deals(db, symbol, until, days)` The listing's rows of ``put_through`` on any floor, oldest day first and in TCBS's order within a floor, on i…
+- L735 `def flow_coverage(db, until, days)` What is held per day, newest first: ``day``, ``flow_symbols``, ``summary_symbols``, ``put_through_floors`` (f…
+- L756 `class Result`
+- L772 `def _tally(result, kind, name, status, rows)` Count what a listing or floor got of one of ``NEW_KINDS``.
+- L778 `def _counted(result, client, step, *args)` ``step``'s answer, its requests counted as the new data's, a refused one included.
+- L787 `def run(config, symbols, backfill, rate, get, sleep, progress, no_session)` One pass over ``symbols``: bars first, since they date the tape and the rest.
+- L850 `def status(config, days)` Per recent day: listings with minute bars, bars, listings with a tape, trades, and tapes refused.
 
 ## tradingagents/collect_summary.py
 
@@ -544,11 +557,11 @@ Every class (with its public methods) and top-level function: `L<line>` and its 
 
 - L187 `def _markdown()`
 - L194 `def _render_agent_text(md, text)` An agent's text, its own headings placed below the agent's heading (h3).
-- L210 `def _fields(values)`
-- L214 `def _chain(vendors)` A vendor chain in the order it is tried: ``a,b`` reads a, then b.
-- L220 `def _group(name, values_html)`
-- L224 `def _run_details(final_state, settings)` The run details as (label, value HTML); every value from the run is escaped.
-- L248 `def render_report(ticker, final_state, settings, parts)` The report page: title and rating, what produced the run, contents, sections.
+- L211 `def _fields(values)`
+- L215 `def _chain(vendors)` A vendor chain in the order it is tried: ``a,b`` reads a, then b.
+- L221 `def _group(name, values_html)`
+- L225 `def _run_details(final_state, settings)` The run details as (label, value HTML); every value from the run is escaped.
+- L249 `def render_report(ticker, final_state, settings, parts)` The report page: title and rating, what produced the run, contents, sections.
 
 ## tradingagents/report_pdf.py
 
@@ -845,18 +858,19 @@ Every class (with its public methods) and top-level function: `L<line>` and its 
 
 ## tradingagents/agents/tools.py
 
-- L19 `def get_stock_data(symbol, start_date, end_date, trade_date)` Retrieve stock price data (OHLCV) for the instrument under analysis.
-- L42 `def get_indicators(symbol, indicator, curr_date, look_back_days, trade_date)` Retrieve a single technical indicator for the instrument under analysis.
-- L73 `def get_verified_market_snapshot(symbol, curr_date, look_back_days, trade_date)` Deterministic verification snapshot for exact market-data claims.
-- L98 `def get_fundamentals(ticker, curr_date, trade_date)` Retrieve comprehensive fundamental data for the instrument under analysis.
-- L115 `def get_balance_sheet(ticker, freq, curr_date, trade_date)` Retrieve balance sheet data for the instrument under analysis.
-- L134 `def get_cashflow(ticker, freq, curr_date, trade_date)` Retrieve cash flow statement data for the instrument under analysis.
-- L153 `def get_income_statement(ticker, freq, curr_date, trade_date)` Retrieve income statement data for the instrument under analysis.
-- L172 `def get_news(ticker, start_date, end_date, trade_date)` Retrieve news data for the instrument under analysis.
-- L195 `def get_global_news(curr_date, look_back_days, limit, trade_date)` Retrieve global news data.
-- L219 `def get_insider_transactions(ticker, trade_date)` Retrieve insider transaction information about a company.
-- L233 `def get_macro_indicators(indicator, curr_date, look_back_days, trade_date)` Retrieve a macroeconomic indicator time series from FRED (Federal Reserve Economic Data): policy rates, Treas…
-- L272 `def get_prediction_markets(topic, limit, trade_date)` Retrieve live, market-implied probabilities for forward-looking events from prediction markets (Polymarket):…
+- L22 `def get_stock_data(symbol, start_date, end_date, trade_date)` Retrieve stock price data (OHLCV) for the instrument under analysis.
+- L45 `def get_indicators(symbol, indicator, curr_date, look_back_days, trade_date)` Retrieve a single technical indicator for the instrument under analysis.
+- L76 `def get_verified_market_snapshot(symbol, curr_date, look_back_days, trade_date)` Deterministic verification snapshot for exact market-data claims.
+- L101 `def get_order_flow(symbol, curr_date, trade_date)` Retrieve dated TCBS order-flow and supply/demand data for a Vietnamese share.
+- L121 `def get_fundamentals(ticker, curr_date, trade_date)` Retrieve comprehensive fundamental data for the instrument under analysis.
+- L138 `def get_balance_sheet(ticker, freq, curr_date, trade_date)` Retrieve balance sheet data for the instrument under analysis.
+- L157 `def get_cashflow(ticker, freq, curr_date, trade_date)` Retrieve cash flow statement data for the instrument under analysis.
+- L176 `def get_income_statement(ticker, freq, curr_date, trade_date)` Retrieve income statement data for the instrument under analysis.
+- L195 `def get_news(ticker, start_date, end_date, trade_date)` Retrieve news data for the instrument under analysis.
+- L218 `def get_global_news(curr_date, look_back_days, limit, trade_date)` Retrieve global news data.
+- L242 `def get_insider_transactions(ticker, trade_date)` Retrieve insider transaction information about a company.
+- L256 `def get_macro_indicators(indicator, curr_date, look_back_days, trade_date)` Retrieve a macroeconomic indicator time series from FRED (Federal Reserve Economic Data): policy rates, Treas…
+- L295 `def get_prediction_markets(topic, limit, trade_date)` Retrieve live, market-implied probabilities for forward-looking events from prediction markets (Polymarket):…
 
 ## tradingagents/agents/analysts/fundamentals_analyst.py
 
@@ -864,7 +878,7 @@ Every class (with its public methods) and top-level function: `L<line>` and its 
 
 ## tradingagents/agents/analysts/market_analyst.py
 
-- L19 `def create_market_analyst(llm)`
+- L20 `def create_market_analyst(llm)`
 
 ## tradingagents/agents/analysts/news_analyst.py
 
@@ -959,13 +973,61 @@ Every class (with its public methods) and top-level function: `L<line>` and its 
 - L6 `def get_scrubbed(url, *, params, timeout, secret, passthrough)` ``requests.get`` plus ``raise_for_status``, with ``secret`` kept out of errors.
 - L27 `def vendor_reachable(url, timeout)` Whether the vendor answers at all, for telling silence from an outage.
 
+## tradingagents/dataflows/order_flow.py
+
+- L32 `class _Client` Process-paced TCBS GET client with one short retry.
+  - L45 `.call(path, params)`
+- L82 `class _Data` Dated source rows for one reading, with reasons for unavailable parts.
+- L108 `def _code(symbol)`
+- L119 `def _read(conn, query, params)`
+- L125 `def _stored_tables(conn)`
+- L129 `def _sessions(conn, tables, until)`
+- L150 `def _stored(path, symbol, until)`
+- L231 `def _missing(reason)`
+- L235 `def _net(buy, sell)`
+- L239 `def _volumes(buy, sell)`
+- L245 `def _sum_volumes(rows)`
+- L250 `def _window_start(clock)`
+- L254 `def _window_rows(data, day)`
+- L268 `def _over_sessions(closed, wanted, rows, key, aggregate, reason)`
+- L278 `def _active_and_groups(data, day, closed, now, provisional)`
+- L335 `def _foreign(data, day, closed)`
+- L358 `def _day_trades(data, day)`
+- L363 `def _large_trades(data, day, threshold)`
+- L385 `def _price_levels(data, day)`
+- L397 `def _average_price(data, day)`
+- L409 `def _order_book(data, day, provisional, today)`
+- L428 `def _fetch_session_bars(collect, client, code, now, today)` Fetch preceding minute pages while the oldest row remains on the latest session.
+- L455 `def _put_through(data, day)`
+- L471 `def _populate_rest(data, code, client, config, now, today, bare_symbol)` Resolve today's proven session and attach current-session quote data when needed.
+- L677 `def _fetch_missing(data, code, day, client, config, now, bars)` Fetch today's unstored parts through collect's shared checks, without writing them.
+- L822 `def _fetch_live_deals(client, floor, day, now, before)` Accept a live floor list only when its clock times are current and it changed.
+- L853 `def _collection_complete(config, code, day, data)` Whether collect already answered every day-scoped part for this listing and its floors.
+- L880 `def _collection_day_parts_complete(config, code, day, data)` Whether collection answered the day's tape, flow, summary and all floors.
+- L901 `def _ratio_window_complete(ratio_days, day)`
+- L911 `def _part_held(config, symbol, day, kind, data)`
+- L928 `def _mark_store_read_failure(data, error, path)`
+- L933 `def _stored_bar_stats(config, symbol, day, data)`
+- L953 `def _board_summary(row, day)` Normalize the vendor board's nested book to stored summary fields.
+- L966 `def _preceding_weekday(now)`
+- L971 `def _build(symbol, as_of, *, config, now, get, fetch, large_trade_value)`
+- L1095 `def build(symbol, as_of, *, config, now, get, fetch, large_trade_value)` Compute the structured order flow for a listing on or before its as-of date.
+- L1100 `def _number(value, unit, digits)`
+- L1112 `def _period(part)`
+- L1119 `def _source(part)`
+- L1123 `def _missing_line(name, part)`
+- L1127 `def _is_missing(part)`
+- L1131 `def _figure(name, value, unit, reason)`
+- L1136 `def render(flow)` Render compact, dated figures for an analyst using only the result dict.
+- L1300 `def get_order_flow(symbol, curr_date)` Router entry point; typed vendor failures are handled by the router.
+
 ## tradingagents/dataflows/router.py
 
-- L180 `def get_category_for_method(method)` Get the category that contains the specified method.
-- L188 `def get_vendor(category, method)` Get the configured vendor for a data category or specific tool method.
-- L204 `def vendor_unavailable(method, error)` What a call returns when every vendor was throttled or unreachable.
-- L213 `def no_data_available(error)` What a call returns when every vendor that answered had no usable data.
-- L228 `def route_to_vendor(method, *args, **kwargs)` Route method calls to appropriate vendor implementation with fallback support.
+- L188 `def get_category_for_method(method)` Get the category that contains the specified method.
+- L196 `def get_vendor(category, method)` Get the configured vendor for a data category or specific tool method.
+- L212 `def vendor_unavailable(method, error)` What a call returns when every vendor was throttled or unreachable.
+- L221 `def no_data_available(error)` What a call returns when every vendor that answered had no usable data.
+- L236 `def route_to_vendor(method, *args, **kwargs)` Route method calls to appropriate vendor implementation with fallback support.
 
 ## tradingagents/dataflows/symbols.py
 
@@ -1748,22 +1810,22 @@ Every class (with its public methods) and top-level function: `L<line>` and its 
 - L323 `def _marked(alerts, scans, phase)` Each alert with whether it still holds: in the session, and raised by the latest scan.
 - L331 `def overview(config, basket, loop, now)` The home screen: indices, plan, alerts, the account and a tile per listing, each with its time and kind.
 - L366 `def _last_collect(config)`
-- L382 `def _docgraph(config)`
-- L386 `def _phase(now, no_session)` Where the day is: ``none`` (no session), ``before``, ``open`` or ``after``.
-- L396 `def signature(config, basket, loop, now)` What an open screen depends on, cheap enough to look at every second: it changes with a scan, the day, its ph…
-- L408 `def _written(record)` When a record was written, in Hanoi; one without an offset is this machine's local time.
-- L414 `def _is_close(day, record, today, phase)` Whether an evening record holds ``day``'s final close: a run before 15:00 or on a weekend does not.
-- L422 `def _price_stamp(days, day, phase)` Which prices the screens hold and from when; ``at`` is a day for a close, else a scan's time.
-- L435 `def _llm(config)`
-- L440 `def status(config, loop, now, basket, runner)` What the shell and the status page read: the day, its phase and prices, the kill switch, the run, the scan lo…
-- L452 `def collect_gate(loop, now, state)` Whether a collection may start now, and whether it must be told there is no session: a weekend or a holiday i…
-- L467 `def _local(stamp)` A time kept without an offset (the runner, the collection, a report's name) is this machine's.
-- L472 `def _symbol(ticker)`
-- L476 `def _reports_of(config, day)` The reports made on ``day``, oldest first, each with the time in its name.
-- L489 `def _rating(config, name)` The final rating in an analysis's header; None when it cannot be read or is none of the ratings.
-- L502 `def _analyses(config, reports_today)` Each listing's newest analysis of the day, and how many lean each way.
-- L511 `def _collected(config, day)` When each listing of the collections run on ``day`` was written, with the listing.
-- L531 `def _activity(config, history, reports_today, scans, day, phase)` What happened on ``day``, newest first.
-- L568 `def tasks(config, basket, loop, now, runner)` The tasks screen: the state of each of the eight tasks, the day's activity and its analyses.
-- L630 `def _candle(points, t)` One candle from ``[time, price]`` points (no volume is known for them).
-- L636 `def chart(config, basket, symbol, loop, now, tf, days)` Everything the chart of one listing draws: daily candles from ``market.db``, today's line (scan points, else…
+- L384 `def _docgraph(config)`
+- L388 `def _phase(now, no_session)` Where the day is: ``none`` (no session), ``before``, ``open`` or ``after``.
+- L398 `def signature(config, basket, loop, now)` What an open screen depends on, cheap enough to look at every second: it changes with a scan, the day, its ph…
+- L410 `def _written(record)` When a record was written, in Hanoi; one without an offset is this machine's local time.
+- L416 `def _is_close(day, record, today, phase)` Whether an evening record holds ``day``'s final close: a run before 15:00 or on a weekend does not.
+- L424 `def _price_stamp(days, day, phase)` Which prices the screens hold and from when; ``at`` is a day for a close, else a scan's time.
+- L437 `def _llm(config)`
+- L442 `def status(config, loop, now, basket, runner)` What the shell and the status page read: the day, its phase and prices, the kill switch, the run, the scan lo…
+- L454 `def collect_gate(loop, now, state)` Whether a collection may start now, and whether it must be told there is no session: a weekend or a holiday i…
+- L469 `def _local(stamp)` A time kept without an offset (the runner, the collection, a report's name) is this machine's.
+- L474 `def _symbol(ticker)`
+- L478 `def _reports_of(config, day)` The reports made on ``day``, oldest first, each with the time in its name.
+- L491 `def _rating(config, name)` The final rating in an analysis's header; None when it cannot be read or is none of the ratings.
+- L504 `def _analyses(config, reports_today)` Each listing's newest analysis of the day, and how many lean each way.
+- L513 `def _collected(config, day)` When each listing of the collections run on ``day`` was written, with the listing.
+- L534 `def _activity(config, history, reports_today, scans, day, phase)` What happened on ``day``, newest first.
+- L571 `def tasks(config, basket, loop, now, runner)` The tasks screen: the state of each of the eight tasks, the day's activity and its analyses.
+- L633 `def _candle(points, t)` One candle from ``[time, price]`` points (no volume is known for them).
+- L639 `def chart(config, basket, symbol, loop, now, tf, days)` Everything the chart of one listing draws: daily candles from ``market.db``, today's line (scan points, else…

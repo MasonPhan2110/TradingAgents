@@ -340,6 +340,17 @@ def test_ac6_lost_minutes_do_not_make_old_figures_current(tmp_path):
     assert not flow.has("FPT"), flow.lines("FPT")
 
 
+def test_ac4_a_listing_with_only_lost_minutes_does_not_move_the_basket_latest_session(tmp_path):
+    config = _config(tmp_path)
+    for symbol in ("FPT", "VCB"):
+        _full(config, symbol, ["2026-11-04"])
+    _lost_minutes(config, "FPT", "2026-11-05")
+
+    summary = money_flow.read(config, ["FPT", "VCB"], "2026-11-05", now=NOW).summary(["FPT", "VCB"])
+
+    assert "2/2" in summary, summary
+
+
 @pytest.mark.parametrize("column", ["close", "foreign_buy", "foreign_room"])
 def test_ac46_an_unexpected_stored_value_never_raises(tmp_path, column):
     config = _config(tmp_path)

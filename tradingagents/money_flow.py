@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from collections import defaultdict
 from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -14,6 +13,10 @@ logger = logging.getLogger(__name__)
 NOTE = "Money flow is supporting evidence, not proven to predict price; flow alone is not a reason to change a verdict or leave the plan."
 MISSING_ONE = "Money flow data is unavailable for this listing."
 MISSING_ALL = "Money flow data is unavailable for the basket."
+
+# The columns that must all be known for a stored row to hold a flow figure.
+_FIGURES = (("windows", ("buy_volume", "sell_volume")), ("minutes", ("buy_volume", "sell_volume")),
+            ("ratios", ("buy_ratio",)), ("summaries", ("foreign_buy", "foreign_sell")), ("summaries", ("foreign_room",)))
 
 
 @dataclass
@@ -148,7 +151,7 @@ def read(config: dict, symbols, day: str, *, before: bool = False, now: datetime
                     data[row["symbol"]].minutes.append(dict(row, source="stream"))
         results = {}
         for symbol, item in data.items():
-            candidates = [d for d in sessions if any(r.get("day") == d for rows in (item.windows, item.ratios, item.summaries, item.minutes) for r in rows)]
+            candidates = [d for d in sessions if _has_figures(item, d)]
             if not candidates:
                 continue
             latest = candidates[0]
@@ -164,6 +167,12 @@ def read(config: dict, symbols, day: str, *, before: bool = False, now: datetime
     except Exception as exc:
         logger.warning("Could not read money flow (%s)", type(exc).__name__)
         return Flow(requested=requested)
+
+
+def _has_figures(item, day: str) -> bool:
+    """A row alone does not make a session: the stream keeps lost minutes with every figure NULL."""
+    return any(row["day"] == day and all(row.get(column) is not None for column in columns)
+               for name, columns in _FIGURES for row in getattr(item, name))
 
 
 def _symbol(symbol: str) -> str:

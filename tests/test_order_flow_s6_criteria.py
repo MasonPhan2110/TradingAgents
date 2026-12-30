@@ -1,0 +1,125 @@
+"""Acceptance checks for the REST gap-filling of order flow (AC-14, 20, 21, 32, 33)."""
+
+from datetime import date, datetime, timedelta
+
+import pytest
+
+from tradingagents import collect, rank
+from tradingagents.dataflows import order_flow
+from tradingagents.dataflows.errors import VendorError, VendorNotConfiguredError
+from tradingagents.dataflows.vendors import tcbs, tcbs_market
+
+DAY = "2026-11-06"  # a Friday
+
+
+@pytest.fixture(autouse=True)
+def reset_request_pacer(monkeypatch):
+    monkeypatch.setattr(order_flow, "_PACE_LAST", None)
+
+
+def _config(tmp_path):
+    return {"market_db_path": str(tmp_path / "market.db"), "results_dir": str(tmp_path)}
+
+
+def _store_day(config, symbol="FPT", floors=("HOSE", "HNX", "UPCOM")):
+    """What a ``collect`` pass leaves for one listing and day, with only ``floors`` answered."""
+    conn = collect.connect(config)
+    conn.execute("INSERT INTO bars_1m VALUES (?, ?, ?, 100, 100, 100, 100, 200)", (symbol, f"{DAY} 14:45", DAY))
+    conn.execute("INSERT INTO flow_15m VALUES (?, ?, 'all', '14:45:00', 120, 80, 120, 80, .6, .4, 1.5)",
+                 (symbol, DAY))
+    conn.execute("INSERT INTO ticks VALUES (?, ?, 0, '14:45:00', 100, 200, 'BU', 120, 80)", (symbol, DAY))
+    conn.execute(f"INSERT INTO day_summary VALUES ({', '.join('?' * 25)})",
+                 (symbol, DAY, *([100] * 6), 200, 20000, 10, 5, 500, *([100, 10] * 6)))
+    # A ratio for each of the 20 weekdays before the day, so the month is held too (AC-17).
+    before = [date.fromisoformat(DAY) - timedelta(days=back) for back in range(1, 29)]
+    conn.executemany("INSERT INTO flow_ratio_1d VALUES (?, ?, 'all', .5, .5, 1, 'bsa-month')",
+                     [(symbol, day.isoformat()) for day in before if day.weekday() < 5])
+    runs = [(symbol, kind) for kind in ("ticks", "flow_15m", "day_summary", "flow_ratio_1d")]
+    runs.extend((floor, "put_through") for floor in floors)
+    conn.executemany("INSERT INTO collect_runs VALUES (?, ?, ?, 'ok', 1, 0, '', '')",
+                     [(name, DAY, kind) for name, kind in runs])
+    conn.commit()
+    conn.close()
+
+
+@pytest.mark.parametrize("now", [
+    f"{DAY}T16:00:00+07:00",        # Friday after the close
+    "2026-11-07T12:00:00+07:00",    # Saturday
+    "2026-11-09T08:30:00+07:00",    # Monday before the open
+])
+def test_partly_collected_day_asks_only_for_the_missing_floor(tmp_path, now):
+    config = _config(tmp_path)
+    _store_day(config, floors=("HOSE", "HNX"))
+    paths = []
+
+    order_flow.build("FPT.VN", now[:10], config=config, now=datetime.fromisoformat(now),
+                     get=lambda path, params: paths.append(path) or {})
+
+    assert paths == [tcbs_market.PUT_THROUGH_PATH]
+
+
+@pytest.mark.parametrize("now", [f"{DAY}T16:00:00+07:00", "2026-11-09T16:00:00+07:00"])
+def test_signed_out_with_only_another_listing_stored_is_unavailable(monkeypatch, tmp_path, now):
+    """Live on the stored day, then a past run of a day before anything was stored for FPT."""
+    config = _config(tmp_path)
+    conn = collect.connect(config)
+    conn.execute("INSERT INTO flow_15m VALUES ('ABC', ?, 'all', '14:45:00', 120, 80, 120, 80, .6, .4, 1.5)", (DAY,))
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(order_flow, "get_config", lambda: config)
+    monkeypatch.setattr(rank, "hanoi_now", lambda: datetime.fromisoformat(now))
+
+    def signed_out(*args, **kwargs):
+        raise VendorNotConfiguredError("not signed in")
+
+    monkeypatch.setattr(tcbs, "_get", signed_out)
+
+    with pytest.raises(VendorError):
+        order_flow.get_order_flow("FPT.VN", DAY)
+
+
+def test_live_list_identical_to_the_stored_floor_list_is_not_used(tmp_path):
+    config = _config(tmp_path)
+    conn = collect.connect(config)
+    for seq, floor in enumerate(tcbs_market.FLOORS):
+        conn.execute("INSERT INTO put_through VALUES (?, '2026-11-05', 0, 'FPT', 100, 10, 1000, '10:00:00', 1000)",
+                     (floor,))
+    conn.commit()
+    conn.close()
+    deal = {"ticker": "FPT"}
+    served = {"symbol": "FPT", "price": 100, "volume": 10, "value": 1000, "time": "10:00:00",
+              "accumulated_value": 1000}
+    data = order_flow._Data(sessions=[DAY])
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(tcbs_market, "put_through", lambda floor, get: {"matches": [served], **deal})
+        for name, kind in (("fetch_flow", "flow_15m"), ("fetch_month", "flow_ratio_1d"), ("fetch_ticks", "ticks")):
+            patch.setattr(collect, name, lambda *args, kind=kind: collect.Item("FPT", DAY, kind, "empty", "", [], 0))
+        order_flow._fetch_missing(data, "FPT", DAY, order_flow._Client(get=lambda *args: {}), config,
+                                  datetime.fromisoformat(f"{DAY}T10:30:00+07:00"))
+
+    assert data.put_through == []
+    assert set(data.floor_statuses.values()) == {"mismatch"}
+
+
+def test_one_part_crashing_does_not_stop_the_parts_after_it(monkeypatch, tmp_path):
+    config = _config(tmp_path)
+    asked = []
+
+    def broken_flow(*args):
+        raise ValueError("unreadable answer")
+
+    monkeypatch.setattr(collect, "bars_page", lambda *args: [("FPT", f"{DAY} 14:45", DAY, 100, 100, 100, 100, 200)])
+    monkeypatch.setattr(tcbs_market, "board", lambda **kwargs: None)
+    monkeypatch.setattr(collect, "fetch_flow", broken_flow)
+    monkeypatch.setattr(collect, "fetch_month", lambda *args: (
+        asked.append("month") or collect.Item("FPT", DAY, "flow_ratio_1d", "empty", "", [], 0)))
+    monkeypatch.setattr(collect, "fetch_deals", lambda client, floor, *args: (
+        asked.append(floor) or collect.Item(floor, DAY, "put_through", "empty", "", [], 0)))
+    monkeypatch.setattr(collect, "fetch_ticks", lambda *args: (
+        asked.append("ticks") or collect.Item("FPT", DAY, "ticks", "empty", "", [], 0)))
+
+    order_flow.build("FPT.VN", DAY, config=config, now=datetime.fromisoformat(f"{DAY}T16:00:00+07:00"),
+                     get=lambda *args: {})
+
+    assert asked == ["month", *tcbs_market.FLOORS, "ticks"]

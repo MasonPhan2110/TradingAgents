@@ -79,6 +79,38 @@ def test_monday_preopen_recognizes_stored_friday_without_requests(monkeypatch, t
     assert flow["session_day"] == "2026-11-06"
 
 
+def test_missing_prior_weekday_ratios_refetch_month_despite_ok_session_record(monkeypatch, tmp_path):
+    from tradingagents import collect
+    from tradingagents.dataflows.vendors import tcbs_market
+
+    config = {"market_db_path": str(tmp_path / "market.db"), "results_dir": str(tmp_path)}
+    conn = collect.connect(config)
+    conn.executemany(
+        "INSERT INTO collect_runs (symbol, day, kind, status, rows, requests, detail, at) "
+        "VALUES (?, ?, ?, ?, 0, 0, '', '')",
+        [("FPT", "2026-11-06", "flow_ratio_1d", "ok"),
+         ("FPT", "2026-11-06", "flow_15m", "empty"),
+         ("FPT", "2026-11-06", "ticks", "empty"),
+         *((floor, "2026-11-06", "put_through", "empty") for floor in tcbs_market.FLOORS)],
+    )
+    conn.execute(
+        "INSERT INTO flow_ratio_1d (symbol, day, investor_group, buy_ratio, sell_ratio, buy_sell_ratio, source) "
+        "VALUES ('FPT', '2026-11-05', 'all', 0.5, 0.5, 1, 'bsa-month')"
+    )
+    conn.commit()
+    conn.close()
+
+    month_calls = []
+    monkeypatch.setattr(collect, "fetch_month", lambda *args: month_calls.append(args) or collect.Item(
+        "FPT", "2026-11-06", "flow_ratio_1d", "partial", "fixture", [], 4))
+    data = order_flow._Data(sessions=["2026-11-06"])
+    now = datetime.fromisoformat("2026-11-06T16:30:00+07:00")
+
+    order_flow._fetch_missing(data, "FPT", "2026-11-06", object(), config, now)
+
+    assert len(month_calls) == 1
+
+
 def test_unreadable_locked_store_does_not_reopen_for_stream_latest(monkeypatch, tmp_path):
     from tradingagents import collect, market_stream
     from tradingagents.dataflows.vendors import tcbs_market

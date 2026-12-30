@@ -667,8 +667,7 @@ def _fetch_missing(data: _Data, code: str, day: str, client: _Client, config: di
         if cursor.weekday() < 5:
             weekdays.append(cursor.isoformat())
         cursor -= timedelta(days=1)
-    has_today_ok = statuses.get((code, "flow_ratio_1d")) == "ok"
-    needs_month = not has_today_ok and (not weekdays or not set(weekdays).issubset(recent))
+    needs_month = not weekdays or not set(weekdays).issubset(recent)
     if needs_month:
         item = collect.fetch_month(client, code, day, now)
         data.items.append(item)

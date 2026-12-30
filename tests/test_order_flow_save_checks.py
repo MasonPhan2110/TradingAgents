@@ -2,6 +2,7 @@
 
 import logging
 import os
+import shutil
 import sqlite3
 import time
 from datetime import datetime
@@ -213,6 +214,78 @@ def test_a_lock_taken_during_the_requests_costs_at_most_five_seconds(tmp_path, l
 
     assert flow["active"]["day"]["buy_volume"] == 1200
     assert waited <= 5.5, f"waited {waited:.1f}s for the lock"
+
+
+@pytest.mark.parametrize(("day", "clock"), [("2026-11-07", "10:00"), ("2026-11-09", "08:30")],
+                         ids=["saturday", "pre-open"])
+def test_lock_on_first_request_with_session_snapshot_does_not_add_reopen_waits(tmp_path, caplog, day, clock):
+    """AC-27: a session known through another listing must not lead to repeated locked reads or a save."""
+    config = _config(tmp_path)
+    # Seed valid data for another listing, making Friday the store's known session day.
+    order_flow.build("FPT.VN", DAY, config=config, now=_at("16:00"), get=_served())
+    db = collect.db_path(config)
+    with sqlite3.connect(db) as conn:
+        for table in ("bars_1m", "ticks", "flow_15m", "day_summary", "put_through", "collect_runs"):
+            conn.execute(f"UPDATE {table} SET symbol = 'OTHER' WHERE symbol = 'FPT'")
+        conn.execute("UPDATE collect_runs SET symbol = 'OTHER' WHERE symbol = 'HOSE'")
+
+    (tmp_path / "free").mkdir()
+    free = order_flow.build("FPT.VN", day, config=_config(tmp_path / "free"), now=_at(clock, day), get=_served())
+    locker = sqlite3.connect(db, timeout=0, isolation_level=None)
+    served, calls = _served(), []
+
+    def get(path, params):
+        calls.append(path)
+        if len(calls) == 1:
+            locker.execute("BEGIN EXCLUSIVE")
+        return served(path, params)
+
+    try:
+        with caplog.at_level(logging.WARNING):
+            started = time.monotonic()
+            actual = order_flow.build("FPT.VN", day, config=config, now=_at(clock, day), get=get)
+            waited = time.monotonic() - started
+    finally:
+        locker.close()
+
+    assert actual["session_day"] == free["session_day"] == DAY
+    assert {part: actual[part] for part in DAY_PARTS} == {part: free[part] for part in DAY_PARTS}
+    assert waited <= 5.5, f"waited {waited:.1f}s for the lock"
+    assert "became locked" in caplog.text
+
+
+@pytest.mark.parametrize(("day", "clock"), [("2026-11-07", "10:00"), ("2026-11-09", "08:30")],
+                         ids=["saturday", "pre-open"])
+def test_lock_met_with_a_stored_summary_still_gives_every_rest_figure(tmp_path, caplog, day, clock):
+    """AC-27: only the summary is stored; a lock during the first request must not drop the other REST parts."""
+    config = _config(tmp_path)
+    order_flow.build("FPT.VN", DAY, config=config, now=_at("16:00"), get=_served())
+    db = collect.db_path(config)
+    with sqlite3.connect(db) as conn:
+        for table in ("bars_1m", "ticks", "flow_15m", "flow_ratio_1d", "put_through"):
+            conn.execute(f"DELETE FROM {table}")
+        conn.execute("DELETE FROM collect_runs WHERE kind != 'day_summary'")
+    shutil.copy(db, tmp_path / "copy.db")
+    free_calls = []
+    free = order_flow.build("FPT.VN", day, config=dict(config, market_db_path=str(tmp_path / "copy.db")),
+                            now=_at(clock, day), get=_served(free_calls))
+    assert free["active"]["day"]["buy_volume"] == 1200
+    locker = sqlite3.connect(db, timeout=0, isolation_level=None)
+    calls = []
+
+    try:
+        with caplog.at_level(logging.WARNING):
+            started = time.monotonic()
+            actual = order_flow.build("FPT.VN", day, config=config, now=_at(clock, day),
+                                      get=_served(calls, on_first=lambda: locker.execute("BEGIN EXCLUSIVE")))
+            waited = time.monotonic() - started
+    finally:
+        locker.close()
+
+    assert waited <= 5.5, f"waited {waited:.1f}s for the lock"
+    assert calls == free_calls
+    assert {part: _figures(actual[part]) for part in DAY_PARTS} == {part: _figures(free[part]) for part in DAY_PARTS}
+    assert [r for r in caplog.records if r.levelno >= logging.WARNING]
 
 
 @pytest.mark.parametrize("made_by", ["empty-file", "stream-recorder", "stream-recorder-with-minutes"])

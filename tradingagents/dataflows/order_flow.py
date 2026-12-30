@@ -486,7 +486,7 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
         data.session_status = "not_yet" if now.weekday() < 5 else "no_session"
     complete_session = (data.sessions[0] if data.sessions else None)
     complete = (complete_session and "store" not in data.missing
-                and _collection_complete(config, code, complete_session))
+                and _collection_complete(config, code, complete_session, data))
     complete_is_current = (complete_session == today and rank.session_closed(today, now))
     complete_is_nearest = pre_open_or_weekend and complete_session == preceding_weekday
     stored_session = complete_session if complete_is_nearest else today
@@ -495,7 +495,8 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
             and not probe_unknown_bare):
         return
     if (not live_session and complete_session and "store" not in data.missing
-            and _collection_day_parts_complete(config, code, complete_session)
+            and not data.store_locked
+            and _collection_day_parts_complete(config, code, complete_session, data)
             and (complete_is_current or complete_is_nearest) and not probe_unknown_bare):
         _fetch_missing(data, code, complete_session, client, config, now)
         return
@@ -628,7 +629,8 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
     elif rank.session_closed(session, now):
         has_stored_summary = (any(row.get("symbol") == code and row.get("day") == session
                                   for row in data.summaries) or
-                              ("store" not in data.missing and _part_held(config, code, session, "day_summary")))
+                              ("store" not in data.missing and not data.store_locked
+                               and _part_held(config, code, session, "day_summary", data)))
         if not has_stored_summary and not (asked_board and not quote):
             try:
                 quote = quote or tcbs_market.board(tickers=[code], get=client.call)
@@ -682,8 +684,9 @@ def _fetch_missing(data: _Data, code: str, day: str, client: _Client, config: di
     store_readable = "store" not in data.missing and not data.store_locked
     if day > now.date().isoformat():
         return
-    if store_readable and day != now.date().isoformat() and _collection_complete(config, code, day):
-        return
+    if store_readable and day != now.date().isoformat():
+        if _collection_complete(config, code, day, data):
+            return
     if day == now.date().isoformat() and (now.hour < 9 or now.weekday() >= 5):
         return
     snapshot_matches_day = data.snapshot_day == day
@@ -711,7 +714,8 @@ def _fetch_missing(data: _Data, code: str, day: str, client: _Client, config: di
                                              "WHERE floor = ? AND day < ?) ORDER BY seq", (floor, floor, day)).fetchall()
                         before[floor] = prior
         except (sqlite3.Error, OSError):
-            data.store_locked = True
+            if path.exists():
+                data.store_locked = True
     session_bars = [row for row in bars if len(row) > 7 and row[2] == day]
     if session_bars:
         bar_count = len(session_bars)
@@ -846,7 +850,7 @@ def _fetch_live_deals(client: _Client, floor: str, day: str, now: datetime, befo
     return Item(floor, day, "put_through", status, "", kept, client.requests - start)
 
 
-def _collection_complete(config: dict, code: str, day: str) -> bool:
+def _collection_complete(config: dict, code: str, day: str, data: _Data | None = None) -> bool:
     """Whether collect already answered every day-scoped part for this listing and its floors."""
     from contextlib import closing
     from tradingagents import collect
@@ -855,6 +859,9 @@ def _collection_complete(config: dict, code: str, day: str) -> bool:
     try:
         with closing(sqlite3.connect(collect.db_path(config).resolve().as_uri() + "?mode=ro", uri=True,
                                      timeout=1.0)) as conn:
+            tables = _stored_tables(conn)
+            if "collect_runs" not in tables or "flow_ratio_1d" not in tables:
+                return False
             statuses = {(symbol, kind): status for symbol, kind, status in conn.execute(
                 "SELECT symbol, kind, status FROM collect_runs WHERE day = ?", (day,))}
             ratios = {row[0] for row in conn.execute(
@@ -865,11 +872,12 @@ def _collection_complete(config: dict, code: str, day: str) -> bool:
         ratio_status = statuses.get((code, "flow_ratio_1d"))
         return (all(statuses.get(key) in ("ok", "empty") for key in required)
                 and (ratio_status == "ok" or _ratio_window_complete(ratios, day)))
-    except (sqlite3.Error, OSError):
+    except (sqlite3.Error, OSError) as exc:
+        _mark_store_read_failure(data, exc, collect.db_path(config))
         return False
 
 
-def _collection_day_parts_complete(config: dict, code: str, day: str) -> bool:
+def _collection_day_parts_complete(config: dict, code: str, day: str, data: _Data | None = None) -> bool:
     """Whether collection answered the day's tape, flow, summary and all floors."""
     from contextlib import closing
     from tradingagents import collect
@@ -878,12 +886,15 @@ def _collection_day_parts_complete(config: dict, code: str, day: str) -> bool:
     try:
         with closing(sqlite3.connect(collect.db_path(config).resolve().as_uri() + "?mode=ro", uri=True,
                                      timeout=1.0)) as conn:
+            if "collect_runs" not in _stored_tables(conn):
+                return False
             statuses = {(symbol, kind): status for symbol, kind, status in conn.execute(
                 "SELECT symbol, kind, status FROM collect_runs WHERE day = ?", (day,))}
         required = ((code, "ticks"), (code, "flow_15m"), (code, "day_summary"),
                     *((floor, "put_through") for floor in FLOORS))
         return all(statuses.get(key) in ("ok", "empty") for key in required)
-    except (sqlite3.Error, OSError):
+    except (sqlite3.Error, OSError) as exc:
+        _mark_store_read_failure(data, exc, collect.db_path(config))
         return False
 
 
@@ -897,18 +908,26 @@ def _ratio_window_complete(ratio_days: set[str], day: str) -> bool:
     return set(weekdays).issubset(ratio_days)
 
 
-def _part_held(config: dict, symbol: str, day: str, kind: str) -> bool:
+def _part_held(config: dict, symbol: str, day: str, kind: str, data: _Data | None = None) -> bool:
     from contextlib import closing
     from tradingagents import collect
 
     try:
         with closing(sqlite3.connect(collect.db_path(config).resolve().as_uri() + "?mode=ro", uri=True,
                                      timeout=1.0)) as conn:
+            if "collect_runs" not in _stored_tables(conn):
+                return False
             row = conn.execute("SELECT status FROM collect_runs WHERE symbol = ? AND day = ? AND kind = ?",
                                (symbol, day, kind)).fetchone()
         return bool(row and row[0] in ("ok", "empty"))
-    except (sqlite3.Error, OSError):
+    except (sqlite3.Error, OSError) as exc:
+        _mark_store_read_failure(data, exc, collect.db_path(config))
         return False
+
+
+def _mark_store_read_failure(data: _Data | None, error: Exception, path: Path) -> None:
+    if data is not None and path.exists() and "no such table" not in str(error).lower():
+        data.store_locked = True
 
 
 def _stored_bar_stats(config: dict, symbol: str, day: str, data: _Data | None = None) -> tuple[int, float, str | None]:

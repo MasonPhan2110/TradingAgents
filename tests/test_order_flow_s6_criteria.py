@@ -4,7 +4,7 @@ from datetime import date, datetime, timedelta
 
 import pytest
 
-from tradingagents import collect, rank
+from tradingagents import collect, market_stream, rank
 from tradingagents.dataflows import order_flow
 from tradingagents.dataflows.errors import VendorError, VendorNotConfiguredError
 from tradingagents.dataflows.vendors import tcbs, tcbs_market
@@ -123,3 +123,67 @@ def test_one_part_crashing_does_not_stop_the_parts_after_it(monkeypatch, tmp_pat
                      get=lambda *args: {})
 
     assert asked == ["month", *tcbs_market.FLOORS, "ticks"]
+
+
+@pytest.mark.parametrize("broken", ["fetch_month", "fetch_ticks", "board", "summary_item"])
+def test_each_crashing_part_keeps_the_others(monkeypatch, tmp_path, broken):
+    config = _config(tmp_path)
+    asked = []
+
+    def crash(*args, **kwargs):
+        raise ValueError("secret-vendor-payload")
+
+    def part(name, kind):
+        return lambda *args: asked.append(name) or collect.Item("FPT", DAY, kind, "empty", "", [], 0)
+
+    monkeypatch.setattr(collect, "bars_page", lambda *args: [("FPT", f"{DAY} 14:45", DAY, 100, 100, 100, 100, 200)])
+    monkeypatch.setattr(tcbs_market, "board", lambda **kwargs: {"trading_date": DAY, "rows": [{"symbol": "FPT"}]})
+    monkeypatch.setattr(collect, "summary_item", part("summary_item", "day_summary"))
+    monkeypatch.setattr(collect, "fetch_flow", part("fetch_flow", "flow_15m"))
+    monkeypatch.setattr(collect, "fetch_month", part("fetch_month", "flow_ratio_1d"))
+    monkeypatch.setattr(collect, "fetch_deals", lambda client, floor, *args: (
+        asked.append(floor) or collect.Item(floor, DAY, "put_through", "empty", "", [], 0)))
+    monkeypatch.setattr(collect, "fetch_ticks", part("fetch_ticks", "ticks"))
+    monkeypatch.setattr(tcbs_market if broken == "board" else collect, broken, crash)
+
+    flow = order_flow.build("FPT.VN", DAY, config=config, now=datetime.fromisoformat(f"{DAY}T16:00:00+07:00"),
+                            get=lambda *args: {})
+
+    expected = ["summary_item", "fetch_flow", "fetch_month", *tcbs_market.FLOORS, "fetch_ticks"]
+    skipped = {broken} | ({"summary_item"} if broken == "board" else set())
+    assert asked == [name for name in expected if name not in skipped]
+    assert "secret-vendor-payload" not in order_flow.render(flow)
+
+
+def test_in_session_board_crash_marks_the_order_book_unavailable(monkeypatch, tmp_path):
+    """AC-32: REST gave no usable board, stored figures exist: the missing book says DATA_UNAVAILABLE."""
+    config = _config(tmp_path)
+    _store_day(config)
+
+    def crash(**kwargs):
+        raise ValueError("unreadable board")
+
+    monkeypatch.setattr(collect, "bars_page", lambda *args: [("FPT", f"{DAY} 10:29", DAY, 100, 100, 100, 100, 200)])
+    monkeypatch.setattr(tcbs_market, "board", crash)
+
+    flow = order_flow.build("FPT.VN", DAY, config=config, now=datetime.fromisoformat(f"{DAY}T10:30:00+07:00"),
+                            get=lambda *args: {})
+
+    line = next(line for line in order_flow.render(flow).splitlines() if line.startswith("Order book"))
+    assert "DATA_UNAVAILABLE" in line
+
+
+def test_fresh_stream_row_needs_no_board_when_no_bar_is_served_yet(monkeypatch, tmp_path):
+    """AC-14: the stream row already holds the session, the book and foreign trading."""
+    config = _config(tmp_path)
+    boards = []
+    row = {"day": DAY, "foreign_buy": 8, "foreign_sell": 3, "foreign_room": 40,
+           "bid1_price": 99, "bid1_volume": 4, "ask1_price": 101, "ask1_volume": 2}
+    monkeypatch.setattr(market_stream, "latest", lambda *args, **kwargs: {"FPT": row})
+    monkeypatch.setattr(collect, "bars_page", lambda *args: [])
+    monkeypatch.setattr(tcbs_market, "board", lambda **kwargs: boards.append(kwargs["tickers"]))
+
+    order_flow.build("FPT.VN", DAY, config=config, now=datetime.fromisoformat(f"{DAY}T10:30:00+07:00"),
+                     get=lambda *args: {})
+
+    assert boards == []

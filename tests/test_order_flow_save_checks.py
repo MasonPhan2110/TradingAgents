@@ -8,7 +8,7 @@ from datetime import datetime
 
 import pytest
 
-from tradingagents import collect, rank
+from tradingagents import collect, market_stream, rank
 from tradingagents.dataflows import order_flow
 from tradingagents.dataflows.vendors import tcbs, tcbs_market
 
@@ -213,6 +213,27 @@ def test_a_lock_taken_during_the_requests_costs_at_most_five_seconds(tmp_path, l
 
     assert flow["active"]["day"]["buy_volume"] == 1200
     assert waited <= 5.5, f"waited {waited:.1f}s for the lock"
+
+
+@pytest.mark.parametrize("made_by", ["empty-file", "stream-recorder", "stream-recorder-with-minutes"])
+def test_a_store_without_collects_tables_is_not_taken_for_a_locked_one(tmp_path, caplog, made_by):
+    """AC-23: a file nobody holds, which `collect` has never written to, still receives the save."""
+    config = _config(tmp_path)
+    if made_by == "empty-file":
+        sqlite3.connect(collect.db_path(config)).close()
+    else:
+        minutes = [{"symbol": "FPT", "day": DAY, "time": "10:00", "volume": 100}] if "minutes" in made_by else []
+        store = market_stream.Store(config)
+        store.write(minutes=minutes)
+        store.close()
+
+    with caplog.at_level(logging.WARNING):
+        live = order_flow.build("FPT.VN", DAY, config=config, now=_at("16:00"), get=_served())
+
+    assert "became locked" not in caplog.text
+    past = order_flow.build("FPT.VN", DAY, config=config, now=_at("10:00", "2026-11-07"), get=_no_requests)
+    assert past["active"].get("day", {}).get("buy_volume") == live["active"]["day"]["buy_volume"] == 1200
+    assert "missing" not in past["large_trades"], past["large_trades"]
 
 
 @pytest.mark.parametrize("lock_mode", ["IMMEDIATE", "EXCLUSIVE"])

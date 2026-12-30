@@ -215,6 +215,50 @@ def test_the_basket_rest_answered_is_remembered(config, monkeypatch):
     assert daily.read_day(config, "VN30", DAY)["scans"]["basket"] == ["HDB", "NEW"]
 
 
+@pytest.mark.parametrize(("clock", "day"), [
+    (NOW.replace(hour=8, minute=59), None),                                       # before the open
+    (NOW.replace(hour=15, minute=0), None),                                       # the close is final
+    (NOW, "2026-11-03"),                                                          # an earlier day is scanned
+])
+def test_the_stream_is_used_only_in_todays_open_session(config, monkeypatch, clock, day):
+    _members(config, "HDB")
+    monkeypatch.setattr(rank, "hanoi_now", lambda: clock)
+    at = clock.isoformat()
+    _store(config, _row("HDB", day=day or DAY, record_at=at, board_at=at))
+    rest = Rest(monkeypatch, basket=["HDB"])
+
+    result = _scan(config, day=day)
+
+    assert rest.calls == ["basket"]
+    assert result.width["listings"] == 1 and result.width["up"] == 0              # REST's 20,000, not the stream's
+    assert all(q["source"] == "rest" for q in result.quotes.values())
+
+
+def test_the_remembered_basket_spares_the_next_scan_its_request(config, monkeypatch):
+    _members(config, "HDB")
+    rest = Rest(monkeypatch, basket=["HDB", "NEW"])
+    _scan(config)
+    _store(config, _row("HDB"), _row("NEW"))
+
+    result = _scan(config)
+
+    assert rest.calls == ["basket"]                                               # the first scan's only
+    assert result.width["listings"] == 2 and result.width["up"] == 1
+
+
+def test_scan_state_without_a_minute_table_has_no_minutes(config):
+    _store(config, _row("HDB"))
+    conn = sqlite3.connect(config["market_db_path"])
+    conn.execute("DROP TABLE stream_1m")
+    conn.commit()
+    conn.close()
+
+    latest, minutes = market_stream.scan_state(config["market_db_path"], DAY, now=NOW, symbols=["HDB"],
+                                               since="09:15")
+
+    assert list(latest) == ["HDB"] and minutes == {}
+
+
 def test_a_given_table_is_used_as_it_is(config, monkeypatch):
     _members(config, "HDB")
     _store(config, _row("HDB"))

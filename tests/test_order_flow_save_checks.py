@@ -153,6 +153,44 @@ def test_a_save_that_fails_keeps_every_figure_and_asks_nothing_twice(monkeypatch
     assert "Could not save" in caplog.text
 
 
+@pytest.mark.parametrize("request_number", range(1, 13))
+def test_a_save_blocked_by_a_lock_taken_at_any_request_is_warned_and_bounded(
+        tmp_path, caplog, request_number):
+    """AC-27: wherever in the call the lock appears, the figures stay, a warning is logged, the wait is bounded."""
+    (tmp_path / "free").mkdir()
+    collect.connect(_config(tmp_path / "free")).close()
+    free_calls = []
+    started = time.monotonic()
+    order_flow.build("FPT.VN", DAY, config=_config(tmp_path / "free"), now=_at("16:00"), get=_served(free_calls))
+    unlocked = time.monotonic() - started
+    assert len(free_calls) >= request_number
+
+    config = _config(tmp_path)
+    collect.connect(config).close()
+    locker = sqlite3.connect(collect.db_path(config), timeout=0, isolation_level=None)
+    served, calls = _served(), []
+
+    def get(path, params):
+        calls.append(path)
+        if len(calls) == request_number:
+            locker.execute("BEGIN EXCLUSIVE")
+        return served(path, params)
+
+    try:
+        with caplog.at_level(logging.WARNING):
+            started = time.monotonic()
+            flow = order_flow.build("FPT.VN", DAY, config=config, now=_at("16:00"), get=get)
+            waited = time.monotonic() - started - unlocked
+    finally:
+        locker.close()
+
+    assert flow["active"]["day"]["buy_volume"] == 1200
+    assert len(calls) <= len(free_calls)
+    # Up to 5s of lock waits; the margin covers timer overshoot and still catches a further 1s wait.
+    assert waited <= 5.5, f"waited {waited:.1f}s for the lock"
+    assert [r for r in caplog.records if r.levelno >= logging.WARNING], "nothing was saved and nothing was logged"
+
+
 @pytest.mark.parametrize("lock_mode", ["IMMEDIATE", "EXCLUSIVE"])
 def test_a_lock_taken_during_the_requests_costs_at_most_five_seconds(tmp_path, lock_mode):
     """AC-27: the limit is on the whole call, also when the file is locked only after it was first read."""
@@ -174,4 +212,4 @@ def test_a_lock_taken_during_the_requests_costs_at_most_five_seconds(tmp_path, l
         locker.close()
 
     assert flow["active"]["day"]["buy_volume"] == 1200
-    assert waited <= 5.2, f"waited {waited:.1f}s for the lock"
+    assert waited <= 5.5, f"waited {waited:.1f}s for the lock"

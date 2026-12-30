@@ -55,7 +55,7 @@ export type Overview = {
   world: WorldRow[];
   plan: { ranked_on: string | null; stance: string | null; exposure_pct: number | null; target_pct: number | null;
     triggers: Record<string, string | null> } | null;
-  rerank: string[]; alerts: Alert[]; account: AccountSummary; tiles: Tile[]; scan: ScanStatus; tcbs: Tcbs;
+  rerank: string[]; alerts: Alert[]; flow_missing?: string | null; account: AccountSummary; tiles: Tile[]; scan: ScanStatus; tcbs: Tcbs;
 };
 export type AccountRow = {
   symbol: string; shares: number; available: number | null; settling: number | null; cost: number | null;

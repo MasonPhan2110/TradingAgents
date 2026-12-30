@@ -293,3 +293,22 @@ def test_an_earlier_days_list_is_not_saved_as_todays(tmp_path):
         assert conn.execute("SELECT status FROM collect_runs WHERE symbol = 'HOSE' AND day = ? "
                             "AND kind = 'put_through'", (DAY,)).fetchone()[0] == "mismatch"
     assert "missing" in live["put_through"]
+
+
+def test_a_lock_after_the_first_read_does_not_pass_an_earlier_days_list_as_todays(tmp_path):
+    """AC-27: the store's latest day is yesterday; its list was read before the lock and still applies."""
+    config = _config(tmp_path)
+    order_flow.build("FPT.VN", DAY, config=config, now=_at("16:00"), get=_served())
+    with sqlite3.connect(collect.db_path(config)) as conn:
+        for table in ("bars_1m", "ticks", "flow_15m", "day_summary", "put_through", "collect_runs"):
+            conn.execute(f"UPDATE {table} SET day = ? WHERE day = ?", (BEFORE, DAY))
+        conn.execute("UPDATE bars_1m SET ts = REPLACE(ts, ?, ?)", (DAY, BEFORE))
+    locker = sqlite3.connect(collect.db_path(config), timeout=0, isolation_level=None)
+    try:
+        live = order_flow.build("FPT.VN", DAY, config=config, now=_at("16:00"),
+                                get=_served([], on_first=lambda: locker.execute("BEGIN EXCLUSIVE")))
+    finally:
+        locker.close()
+
+    assert live["active"]["day"]["buy_volume"] == 1200
+    assert "missing" in live["put_through"], live["put_through"]

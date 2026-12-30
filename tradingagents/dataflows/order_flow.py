@@ -702,8 +702,11 @@ def _fetch_missing(data: _Data, code: str, day: str, client: _Client, config: di
         except NoMarketDataError:
             data.floor_statuses[floor] = "empty"
             data.floor_status_day = day
+        except VendorError:
+            raise
         except Exception as exc:
-            data.missing["put_through"] = str(exc) or type(exc).__name__
+            logger.warning("TCBS put-through data unavailable (%s)", type(exc).__name__)
+            data.missing["put_through"] = "TCBS returned an unexpected answer"
 
     if statuses.get((code, "ticks")) not in ("ok", "empty") and bar_count:
         item = collect.fetch_ticks(client, code, day, bar_volume)

@@ -538,6 +538,55 @@ def test_sign_in_failure_keeps_stored_figures_and_marks_missing_parts(monkeypatc
     assert "tradingagents login tcbs" in rendered
 
 
+@pytest.mark.parametrize("ticks_stored", [True, False])
+def test_sign_in_failure_on_first_missing_floor_keeps_hint_and_stops_requests(monkeypatch, tmp_path, ticks_stored):
+    from tradingagents import collect
+
+    day = "2026-11-06"
+    config = {"market_db_path": str(tmp_path / "market.db"), "results_dir": str(tmp_path)}
+    conn = collect.connect(config)
+    conn.execute("INSERT INTO bars_1m VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                 ("FPT", f"{day} 14:59", day, 100, 100, 100, 100, 200))
+    conn.execute("INSERT INTO flow_15m VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 ("FPT", day, "all", "14:45:00", 120, 80, 120, 80, .6, .4, 1.5))
+    conn.execute("INSERT INTO day_summary VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 ("FPT", day, 100, 100, 100, 100, 100, 100, 200, 20000, 10, 5, 500,
+                  99, 10, 98, 10, 97, 10, 101, 10, 102, 10, 103, 10))
+    ratio_days = []
+    cursor = datetime.fromisoformat(day) - timedelta(days=1)
+    while len(ratio_days) < 20:
+        if cursor.weekday() < 5:
+            ratio_days.append(cursor.date().isoformat())
+        cursor -= timedelta(days=1)
+    conn.executemany("INSERT INTO flow_ratio_1d VALUES (?, ?, 'all', .5, .5, 1, 'bsa-month')",
+                     [("FPT", ratio_day) for ratio_day in ratio_days])
+    stored_runs = [("FPT", day, kind, "ok", 1, 0, "", "") for kind in
+                   ("flow_15m", "day_summary", "flow_ratio_1d")]
+    if ticks_stored:
+        conn.execute("INSERT INTO ticks VALUES (?, ?, 1, '14:59:00', 100, 200, 'B', 120, 80)",
+                     ("FPT", day))
+        stored_runs.append(("FPT", day, "ticks", "ok", 1, 0, "", ""))
+    conn.executemany("INSERT INTO collect_runs VALUES (?, ?, ?, ?, ?, ?, ?, ?)", stored_runs)
+    conn.commit()
+    conn.close()
+
+    requests = []
+
+    def signed_out(path, params):
+        requests.append((path, params))
+        raise VendorNotConfiguredError("not signed in")
+
+    flow = order_flow.build("FPT.VN", day, config=config,
+                            now=datetime.fromisoformat(f"{day}T16:00:00+07:00"), get=signed_out)
+    rendered = order_flow.render(flow)
+
+    assert "120" in rendered
+    put_through_line = next(line for line in rendered.splitlines() if line.startswith("Put-through:"))
+    assert "DATA_UNAVAILABLE" in put_through_line
+    assert "tradingagents login tcbs" in put_through_line
+    assert len(requests) == 1
+
+
 def test_clients_share_eight_per_second_pacing_across_threads(monkeypatch):
     monkeypatch.setattr(order_flow, "_PACE_LAST", None)
     clock_value = [0.0]

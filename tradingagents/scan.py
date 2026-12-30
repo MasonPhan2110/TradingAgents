@@ -104,7 +104,7 @@ def _rest_side(row: dict, prefix: str) -> list[dict] | None:
         price, volume = (tcbs._number(price), tcbs._number(volume))
         if price is not None or volume is not None:
             received = True
-        malformed |= (price is None) != (volume is None)
+        malformed |= price is not None and volume is None
         values.append(None if price is None or volume is None else {"price": price, "volume": volume})
     return values if received and not malformed else None
 
@@ -117,7 +117,7 @@ def _stream_side(row: dict, side: str) -> list[dict] | None:
         price, volume = row.get(f"{side}{level}_price"), row.get(f"{side}{level}_volume")
         if price is not None or volume is not None:
             received = True
-        malformed |= (price is None) != (volume is None)
+        malformed |= price is not None and volume is None
         values.append(None if price is None or volume is None else {"price": price, "volume": volume})
     return values if received and not malformed else None
 
@@ -369,8 +369,8 @@ def flow_alerts(rows: list[dict], live: dict[str, dict], day: str, now: datetime
             if bids is None or asks is None:
                 missing.append(symbol)
             else:
-                ask_levels = [level for level in asks if level is not None]
-                bid_levels = [level for level in bids if level is not None]
+                ask_levels = [level for level in asks if level is not None and level["volume"]]
+                bid_levels = [level for level in bids if level is not None and level["volume"]]
                 ask_value = sum(level["price"] * level["volume"] for level in ask_levels)
                 bid_volume = sum(level["volume"] for level in bid_levels)
                 ask_volume = sum(level["volume"] for level in ask_levels)

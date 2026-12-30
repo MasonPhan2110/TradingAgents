@@ -28,7 +28,8 @@ the alert list and on the chart screen.
 Level first, as today, then the order in `FIRST` (`ui/src/today.ts`):
 
 `stop` 0; `take_profit`, `floor`, `ceiling` 1; `near_stop` 2; `buy_under_stop` 3; **`bid_dry` 4; `sell_pressure` 5**;
-`move` 6; any other kind after these.
+`move` 6; any other kind 7. The default in `after` is 5 today and must become 7, or `no_quote` and `in_zone` would tie
+with `sell_pressure`.
 
 - The first alert gives the row its one chip (`Chip`: level and time), its place and its words in the headline.
 - `foreign_sell` is not in `SAYS`: no place in the group, no chip, no sentence, no words in the headline.

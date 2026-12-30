@@ -8,7 +8,7 @@ from datetime import datetime
 
 import pytest
 
-from tradingagents import collect, rank
+from tradingagents import collect, market_stream, rank
 from tradingagents.dataflows import order_flow
 from tradingagents.dataflows.vendors import tcbs, tcbs_market
 
@@ -213,3 +213,123 @@ def test_a_lock_taken_during_the_requests_costs_at_most_five_seconds(tmp_path, l
 
     assert flow["active"]["day"]["buy_volume"] == 1200
     assert waited <= 5.5, f"waited {waited:.1f}s for the lock"
+
+
+@pytest.mark.parametrize("made_by", ["empty-file", "stream-recorder", "stream-recorder-with-minutes"])
+def test_a_store_without_collects_tables_is_not_taken_for_a_locked_one(tmp_path, caplog, made_by):
+    """AC-23: a file nobody holds, which `collect` has never written to, still receives the save."""
+    config = _config(tmp_path)
+    if made_by == "empty-file":
+        sqlite3.connect(collect.db_path(config)).close()
+    else:
+        minutes = [{"symbol": "FPT", "day": DAY, "time": "10:00", "volume": 100}] if "minutes" in made_by else []
+        store = market_stream.Store(config)
+        store.write(minutes=minutes)
+        store.close()
+
+    with caplog.at_level(logging.WARNING):
+        live = order_flow.build("FPT.VN", DAY, config=config, now=_at("16:00"), get=_served())
+
+    assert "became locked" not in caplog.text
+    past = order_flow.build("FPT.VN", DAY, config=config, now=_at("10:00", "2026-11-07"), get=_no_requests)
+    assert past["active"].get("day", {}).get("buy_volume") == live["active"]["day"]["buy_volume"] == 1200
+    assert "missing" not in past["large_trades"], past["large_trades"]
+
+
+@pytest.mark.parametrize("lock_mode", ["IMMEDIATE", "EXCLUSIVE"])
+def test_lock_after_partial_store_read_keeps_and_does_not_refetch_stored_figures(tmp_path, lock_mode):
+    """AC-27: preserve the first snapshot when storage locks during the board request."""
+    config = _config(tmp_path)
+    order_flow.build("FPT.VN", DAY, config=config, now=_at("16:00"), get=_served())
+    db = collect.db_path(config)
+    with sqlite3.connect(db) as conn:
+        conn.execute("DELETE FROM day_summary WHERE symbol = 'FPT' AND day = ?", (DAY,))
+        conn.execute("DELETE FROM collect_runs WHERE symbol = 'FPT' AND day = ? AND kind = 'day_summary'", (DAY,))
+
+    expected_calls = []
+    expected = order_flow.build("FPT.VN", DAY, config=config, now=_at("16:00"), get=_served(expected_calls))
+    with sqlite3.connect(db) as conn:
+        conn.execute("DELETE FROM day_summary WHERE symbol = 'FPT' AND day = ?", (DAY,))
+        conn.execute("DELETE FROM collect_runs WHERE symbol = 'FPT' AND day = ? AND kind = 'day_summary'", (DAY,))
+
+    locker = sqlite3.connect(db, timeout=0, isolation_level=None)
+    calls = []
+    served = _served()
+
+    def get(path, params):
+        calls.append((path, dict(params)))
+        if len(calls) == 1:
+            locker.execute(f"BEGIN {lock_mode}")
+        return served(path, params)
+
+    try:
+        actual = order_flow.build("FPT.VN", DAY, config=config, now=_at("16:00"), get=get)
+    finally:
+        locker.close()
+
+    for part in ("put_through", "large_trades", "price_levels", "average_price", "foreign"):
+        assert _figures(actual[part]) == _figures(expected[part])
+    assert [path for path, _ in calls] == expected_calls
+    assert all(path not in (tcbs_market.PUT_THROUGH_PATH,) and not path.endswith(("/bsa-ext", "/his/paging"))
+               for path, _ in calls)
+
+
+BEFORE = "2026-11-05"  # the Thursday before DAY
+
+
+def test_an_earlier_day_held_in_the_store_does_not_stand_for_today(tmp_path):
+    """AC-23: yesterday's complete records must not stop today's parts being asked for and saved."""
+    config = _config(tmp_path)
+    order_flow.build("FPT.VN", DAY, config=config, now=_at("16:00"), get=_served())
+    with sqlite3.connect(collect.db_path(config)) as conn:
+        for table in ("bars_1m", "ticks", "flow_15m", "day_summary", "put_through", "collect_runs"):
+            conn.execute(f"UPDATE {table} SET day = ? WHERE day = ?", (BEFORE, DAY))
+        conn.execute("UPDATE bars_1m SET ts = REPLACE(ts, ?, ?)", (DAY, BEFORE))
+        conn.execute("UPDATE put_through SET volume = 400")  # yesterday's list differs from today's
+    calls = []
+
+    live = order_flow.build("FPT.VN", DAY, config=config, now=_at("16:00"), get=_served(calls))
+
+    assert any(path.endswith("/bsa-ext") for path in calls)
+    assert any(path.endswith("/his/paging") for path in calls)
+    assert calls.count(tcbs_market.PUT_THROUGH_PATH) == 3
+    assert live["session_day"] == DAY
+    assert live["active"]["day"]["buy_volume"] == 1200
+    assert live["large_trades"]["count"] == 1
+    assert live["put_through"]["volume"] == 500
+
+
+def test_an_earlier_days_list_is_not_saved_as_todays(tmp_path):
+    """AC-23: only what passes collect's checks is saved; an unchanged floor list does not."""
+    config = _config(tmp_path)
+    order_flow.build("FPT.VN", DAY, config=config, now=_at("16:00"), get=_served())
+    with sqlite3.connect(collect.db_path(config)) as conn:
+        conn.execute("UPDATE put_through SET day = ?", (BEFORE,))
+        conn.execute("DELETE FROM collect_runs WHERE kind = 'put_through'")
+
+    live = order_flow.build("FPT.VN", DAY, config=config, now=_at("16:00"), get=_served())
+
+    with sqlite3.connect(collect.db_path(config)) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM put_through WHERE day = ?", (DAY,)).fetchone()[0] == 0
+        assert conn.execute("SELECT status FROM collect_runs WHERE symbol = 'HOSE' AND day = ? "
+                            "AND kind = 'put_through'", (DAY,)).fetchone()[0] == "mismatch"
+    assert "missing" in live["put_through"]
+
+
+def test_a_lock_after_the_first_read_does_not_pass_an_earlier_days_list_as_todays(tmp_path):
+    """AC-27: the store's latest day is yesterday; its list was read before the lock and still applies."""
+    config = _config(tmp_path)
+    order_flow.build("FPT.VN", DAY, config=config, now=_at("16:00"), get=_served())
+    with sqlite3.connect(collect.db_path(config)) as conn:
+        for table in ("bars_1m", "ticks", "flow_15m", "day_summary", "put_through", "collect_runs"):
+            conn.execute(f"UPDATE {table} SET day = ? WHERE day = ?", (BEFORE, DAY))
+        conn.execute("UPDATE bars_1m SET ts = REPLACE(ts, ?, ?)", (DAY, BEFORE))
+    locker = sqlite3.connect(collect.db_path(config), timeout=0, isolation_level=None)
+    try:
+        live = order_flow.build("FPT.VN", DAY, config=config, now=_at("16:00"),
+                                get=_served([], on_first=lambda: locker.execute("BEGIN EXCLUSIVE")))
+    finally:
+        locker.close()
+
+    assert live["active"]["day"]["buy_volume"] == 1200
+    assert "missing" in live["put_through"], live["put_through"]

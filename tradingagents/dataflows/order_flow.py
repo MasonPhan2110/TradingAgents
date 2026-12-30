@@ -134,6 +134,8 @@ def _sessions(conn: sqlite3.Connection, tables: set[str], until: str) -> list[st
 
 
 def _stored(path: Path, symbol: str, until: str) -> _Data:
+    if not path.exists():
+        return _Data(missing={"store": "No order flow figures were stored on or before the requested day"})
     try:
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1.0)) as conn:
             conn.row_factory = sqlite3.Row
@@ -448,7 +450,31 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
     try:
         # Session evidence from another listing or stream does not prove that
         # this listing's own minute bars are present or current.
-        bars = [] if bars_are_current else collect.bars_page(client, code, int(now.timestamp()))
+        bars = []
+        if not bars_are_current:
+            to = int(now.timestamp())
+            oldest_seen = None
+            for _ in range(20):
+                page = collect.bars_page(client, code, to)
+                if not page:
+                    break
+                page = [row for row in page if isinstance(row, (tuple, list)) and len(row) > 7]
+                if not page:
+                    break
+                oldest = min(row[1] for row in page if isinstance(row[1], str))
+                if oldest_seen is not None and oldest >= oldest_seen:
+                    break
+                bars.extend(page)
+                oldest_seen = oldest
+                if len(page) < 250:
+                    break
+                try:
+                    oldest_at = datetime.strptime(oldest, "%Y-%m-%d %H:%M").replace(tzinfo=rank.HANOI)
+                except ValueError:
+                    break
+                if oldest_at.date().isoformat() < today:
+                    break
+                to = int(oldest_at.timestamp()) - 1
     except VendorError:
         raise
     except Exception:
@@ -565,7 +591,7 @@ def _fetch_missing(data: _Data, code: str, day: str, client: _Client, config: di
                    bars: list[tuple] = ()) -> None:
     """Fetch today's unstored parts through collect's shared checks, without writing them."""
     from contextlib import closing
-    from tradingagents import collect
+    from tradingagents import collect, rank
     from tradingagents.dataflows.vendors import tcbs_market
 
     store_readable = "store" not in data.missing
@@ -641,7 +667,7 @@ def _fetch_missing(data: _Data, code: str, day: str, client: _Client, config: di
             data.floor_status_day = day
             continue
         try:
-            if now.hour < 15:
+            if day == now.date().isoformat() and rank.session_open(day, now):
                 item = _fetch_live_deals(client, floor, day, now, before.get(floor, []))
             else:
                 item = collect.fetch_deals(client, floor, day, now, before.get(floor, []))
@@ -654,6 +680,9 @@ def _fetch_missing(data: _Data, code: str, day: str, client: _Client, config: di
                                          for row in item.rows])
             elif item.status not in ("empty", "ok"):
                 data.missing["put_through"] = item.detail or item.status
+        except NoMarketDataError:
+            data.floor_statuses[floor] = "empty"
+            data.floor_status_day = day
         except Exception as exc:
             data.missing["put_through"] = str(exc) or type(exc).__name__
 
@@ -686,7 +715,7 @@ def _fetch_live_deals(client: _Client, floor: str, day: str, now: datetime, befo
         if stamp > now.time().replace(tzinfo=None):
             future = True
             break
-    if future or rows == before:
+    if future or (rows and rows == before):
         return Item(floor, day, "put_through", "mismatch", "live floor list is future-dated or unchanged", [],
                     client.requests - start)
     kept = [(floor, day, seq, *row) for seq, row in enumerate(rows)]
@@ -708,9 +737,7 @@ def _collection_complete(config: dict, code: str, day: str) -> bool:
         required = ((code, "ticks"), (code, "flow_15m"), (code, "day_summary"),
                     *((floor, "put_through") for floor in FLOORS))
         ratio_status = statuses.get((code, "flow_ratio_1d"))
-        if ratio_status not in ("ok", "empty"):
-            ratio_status = statuses.get((code, "flow_15m"))
-        return all(statuses.get(key) in ("ok", "empty") for key in required) and ratio_status in ("ok", "empty")
+        return all(statuses.get(key) in ("ok", "empty") for key in required) and ratio_status == "ok"
     except (sqlite3.Error, OSError):
         return False
 

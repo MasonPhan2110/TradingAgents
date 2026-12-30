@@ -64,7 +64,8 @@ def test_monday_preopen_recognizes_stored_friday_without_requests(monkeypatch, t
 
     config = {"market_db_path": str(tmp_path / "market.db"), "results_dir": str(tmp_path)}
     conn = collect.connect(config)
-    rows = [("FPT", "2026-11-06", kind, "ok") for kind in ("ticks", "flow_15m", "day_summary")]
+    rows = [("FPT", "2026-11-06", kind, "ok") for kind in
+            ("ticks", "flow_15m", "day_summary", "flow_ratio_1d")]
     rows.extend((floor, "2026-11-06", "put_through", "empty") for floor in tcbs_market.FLOORS)
     conn.executemany("INSERT INTO collect_runs (symbol, day, kind, status, rows, requests, detail, at) "
                      "VALUES (?, ?, ?, ?, 0, 0, '', '')", rows)
@@ -180,6 +181,7 @@ def test_unreadable_store_is_not_reopened_after_first_failed_read(monkeypatch, t
     from tradingagents.dataflows.vendors import tcbs_market
 
     path = tmp_path / "locked.db"
+    path.write_bytes(b"locked store fixture")
     opens = []
 
     def counted_connect(*args, **kwargs):

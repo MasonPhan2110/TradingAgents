@@ -122,16 +122,15 @@ def test_live_stored_session_fetches_missing_flow_parts_in_collect_validation_or
     assert data.items and all(item.status in {"ok", "empty"} for item in data.items)
 
 
-def test_complete_closed_collect_session_does_not_send_rest_requests(monkeypatch, tmp_path):
+def test_complete_closed_collect_session_rechecks_missing_month_ratios(monkeypatch, tmp_path):
     from tradingagents import collect
     from tradingagents.dataflows import order_flow as module
     from tradingagents.dataflows.vendors import tcbs_market
 
     config = {"market_db_path": str(tmp_path / "market.db"), "results_dir": str(tmp_path)}
     conn = collect.connect(config)
-    # collect_month records the first successful month only. On later days it
-    # returns "already" and leaves no flow_ratio_1d run for that day; the
-    # day's successful flow_15m run still proves collection is complete.
+    # A completed day's collection still needs a month refresh when no
+    # flow_ratio_1d run exists for this exact session day.
     rows = [("FPT", "2026-11-06", kind, "ok") for kind in
             ("ticks", "flow_15m", "day_summary")]
     rows.extend((floor, "2026-11-06", "put_through", "empty") for floor in tcbs_market.FLOORS)
@@ -140,13 +139,19 @@ def test_complete_closed_collect_session_does_not_send_rest_requests(monkeypatch
     conn.commit()
     conn.close()
     data = module._Data(sessions=["2026-11-06"])
-    client = module._Client(get=lambda *args: pytest.fail("complete collect day must not call REST"))
+    calls = []
+    monkeypatch.setattr(collect, "bars_page", lambda *args: [])
+    monkeypatch.setattr(tcbs_market, "board", lambda **kwargs: None)
+    monkeypatch.setattr(collect, "fetch_month", lambda *args: (
+        calls.append(args[2]) or collect.Item(args[1], args[2], "flow_ratio_1d", "empty", "", [], 4)))
+    client = module._Client(get=lambda *args: pytest.fail("only the month gap should call REST"))
 
-    assert module._collection_complete(config, "FPT", "2026-11-06")
+    assert not module._collection_complete(config, "FPT", "2026-11-06")
     module._populate_rest(data, "FPT", client, config,
                           datetime.fromisoformat("2026-11-06T16:00:00+07:00"), "2026-11-06")
 
     assert client.requests == 0
+    assert calls == ["2026-11-06"]
 
 
 def test_complete_friday_collection_on_saturday_does_not_send_rest_requests(monkeypatch, tmp_path):
@@ -907,7 +912,7 @@ def test_live_fetches_rest_parts_without_readable_store(monkeypatch, tmp_path, u
 
     result = order_flow.build("FPT.VN", day, config=config, now=now, get=lambda *args: {})
 
-    assert calls == ["sqlite", ("flow", 250), "month",
+    assert calls == (["sqlite"] if unreadable else []) + [("flow", 250), "month",
                      *(("deals", floor, []) for floor in tcbs_market.FLOORS), ("ticks", 250)]
     assert result["session_day"] == day
     assert result["foreign"]["buy_volume"] == 9

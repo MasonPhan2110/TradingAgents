@@ -213,3 +213,41 @@ def test_a_lock_taken_during_the_requests_costs_at_most_five_seconds(tmp_path, l
 
     assert flow["active"]["day"]["buy_volume"] == 1200
     assert waited <= 5.5, f"waited {waited:.1f}s for the lock"
+
+
+@pytest.mark.parametrize("lock_mode", ["IMMEDIATE", "EXCLUSIVE"])
+def test_lock_after_partial_store_read_keeps_and_does_not_refetch_stored_figures(tmp_path, lock_mode):
+    """AC-27: preserve the first snapshot when storage locks during the board request."""
+    config = _config(tmp_path)
+    order_flow.build("FPT.VN", DAY, config=config, now=_at("16:00"), get=_served())
+    db = collect.db_path(config)
+    with sqlite3.connect(db) as conn:
+        conn.execute("DELETE FROM day_summary WHERE symbol = 'FPT' AND day = ?", (DAY,))
+        conn.execute("DELETE FROM collect_runs WHERE symbol = 'FPT' AND day = ? AND kind = 'day_summary'", (DAY,))
+
+    expected_calls = []
+    expected = order_flow.build("FPT.VN", DAY, config=config, now=_at("16:00"), get=_served(expected_calls))
+    with sqlite3.connect(db) as conn:
+        conn.execute("DELETE FROM day_summary WHERE symbol = 'FPT' AND day = ?", (DAY,))
+        conn.execute("DELETE FROM collect_runs WHERE symbol = 'FPT' AND day = ? AND kind = 'day_summary'", (DAY,))
+
+    locker = sqlite3.connect(db, timeout=0, isolation_level=None)
+    calls = []
+    served = _served()
+
+    def get(path, params):
+        calls.append((path, dict(params)))
+        if len(calls) == 1:
+            locker.execute(f"BEGIN {lock_mode}")
+        return served(path, params)
+
+    try:
+        actual = order_flow.build("FPT.VN", DAY, config=config, now=_at("16:00"), get=get)
+    finally:
+        locker.close()
+
+    for part in ("put_through", "large_trades", "price_levels", "average_price", "foreign"):
+        assert _figures(actual[part]) == _figures(expected[part])
+    assert [path for path, _ in calls] == expected_calls
+    assert all(path not in (tcbs_market.PUT_THROUGH_PATH,) and not path.endswith(("/bsa-ext", "/his/paging"))
+               for path, _ in calls)

@@ -96,6 +96,11 @@ class _Data:
     session_status: str | None = None
     items: list = field(default_factory=list)
     store_locked: bool = False
+    stored_statuses: dict[tuple[str, str], str] = field(default_factory=dict)
+    stored_bar_count: int = 0
+    stored_bar_volume: float = 0.0
+    previous_deals: dict[str, list] = field(default_factory=dict)
+    snapshot_loaded: bool = False
 
 
 def _code(symbol: str) -> str:
@@ -149,7 +154,20 @@ def _stored(path: Path, symbol: str, until: str) -> _Data:
                 return _Data()
 
             day, oldest = sessions[0], sessions[-1]
-            data = _Data(sessions=sessions)
+            data = _Data(sessions=sessions, snapshot_loaded=True)
+            if "collect_runs" in tables:
+                rows = _read(conn, "SELECT symbol, kind, status FROM collect_runs WHERE day = ?", (day,))
+                data.stored_statuses = {(row["symbol"], row["kind"]): row["status"] for row in rows}
+            if "bars_1m" in tables:
+                row = _read(conn, "SELECT COUNT(*) AS count, COALESCE(TOTAL(volume), 0) AS volume "
+                                  "FROM bars_1m WHERE symbol = ? AND day = ?", (symbol, day))[0]
+                data.stored_bar_count, data.stored_bar_volume = row["count"], row["volume"]
+            if "put_through" in tables:
+                for floor in ("HOSE", "HNX", "UPCOM"):
+                    data.previous_deals[floor] = _read(
+                        conn, "SELECT symbol, price, volume, value, time, accumulated_value FROM put_through "
+                              "WHERE floor = ? AND day = (SELECT MAX(day) FROM put_through "
+                              "WHERE floor = ? AND day < ?) ORDER BY seq", (floor, floor, day))
             for field_name, table, source in (
                 ("windows", "flow_15m", "bsa-ext"),
                 ("ratios", "flow_ratio_1d", "bsa-month"),
@@ -606,7 +624,9 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
         row = next((row for row in quote.get("rows", []) if row.get("symbol") == code), None) if quote else None
         if row and quote.get("trading_date") == session:
             session_bars = [r for r in bars if len(r) > 7 and r[2] == session]
-            if not session_bars and "store" not in data.missing:
+            if not session_bars and data.snapshot_loaded and session == data.sessions[0]:
+                bar_count, bar_volume = data.stored_bar_count, data.stored_bar_volume
+            elif not session_bars and "store" not in data.missing:
                 try:
                     with closing(sqlite3.connect(collect.db_path(config).resolve().as_uri() + "?mode=ro",
                                                  uri=True, timeout=1.0)) as conn:
@@ -654,10 +674,10 @@ def _fetch_missing(data: _Data, code: str, day: str, client: _Client, config: di
         return
     if day == now.date().isoformat() and (now.hour < 9 or now.weekday() >= 5):
         return
-    statuses = {}
-    before = {}
-    bar_count, bar_volume = 0, 0.0
-    if store_readable:
+    statuses = data.stored_statuses if data.snapshot_loaded else {}
+    before = data.previous_deals if data.snapshot_loaded else {}
+    bar_count, bar_volume = data.stored_bar_count, data.stored_bar_volume
+    if store_readable and not data.snapshot_loaded:
         path = collect.db_path(config)
         try:
             with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1.0)) as conn:
@@ -700,18 +720,6 @@ def _fetch_missing(data: _Data, code: str, day: str, client: _Client, config: di
               for row in data.ratios
               if (row.get("investor_group") if isinstance(row, dict) else row[2]) == "all"}
     recent.update(row.get("day") for row in data.windows if row.get("investor_group") == "all")
-    if store_readable:
-        try:
-            with closing(sqlite3.connect(collect.db_path(config).resolve().as_uri() + "?mode=ro", uri=True,
-                                         timeout=1.0)) as conn:
-                recent.update(row[0] for row in conn.execute(
-                    "SELECT DISTINCT day FROM flow_ratio_1d WHERE symbol = ? AND investor_group = 'all' "
-                    "AND day < ?", (code, day)))
-                recent.update(row[0] for row in conn.execute(
-                    "SELECT DISTINCT day FROM flow_15m WHERE symbol = ? AND investor_group = 'all' "
-                    "AND day < ?", (code, day)))
-        except (sqlite3.Error, OSError):
-            pass
     weekdays = []
     cursor = date.fromisoformat(day) - timedelta(days=1)
     while len(weekdays) < 20:
@@ -751,6 +759,9 @@ def _fetch_missing(data: _Data, code: str, day: str, client: _Client, config: di
             data.floor_statuses[floor] = item.status
             data.floor_status_day = day
             if item.rows:
+                data.put_through = [row for row in data.put_through
+                                    if not (row.get("floor") == floor and row.get("day") == day
+                                            and row.get("symbol") == code)]
                 data.put_through.extend([dict(zip(("floor", "day", "seq", "symbol", "price", "volume", "value",
                                                    "time", "accumulated_value"), row), source="put_through")
                                          for row in item.rows if len(row) > 3 and row[3] == code])
@@ -770,6 +781,8 @@ def _fetch_missing(data: _Data, code: str, day: str, client: _Client, config: di
             item = collect.fetch_ticks(client, code, day, bar_volume)
             data.items.append(item)
             if item.rows:
+                data.trades = [row for row in data.trades
+                               if not (row.get("symbol") == code and row.get("day") == day)]
                 data.trades.extend([dict(zip(("symbol", "day", "seq", "time", "price", "volume", "side", "buy_total",
                                               "sell_total"), row), source="ticks") for row in item.rows])
             elif item.status != "empty":

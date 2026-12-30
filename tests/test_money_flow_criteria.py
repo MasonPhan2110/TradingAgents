@@ -313,6 +313,33 @@ def test_ac46_an_unexpected_flow_value_never_raises(tmp_path, table, column):
     flow.summary(["FPT"])
 
 
+def _lost_minutes(config, symbol, day):
+    """What ``market_stream`` keeps for minutes it did not receive: every figure NULL."""
+    _sql(config, "INSERT INTO stream_1m(symbol, day, time) VALUES (?, ?, ?)",
+         [(symbol, day, "09:15"), (symbol, day, "09:16")])
+
+
+def test_ac6_a_day_of_lost_minutes_is_not_the_latest_session(tmp_path):
+    config = _config(tmp_path)
+    _full(config, "FPT", ["2026-11-04"])
+    _lost_minutes(config, "FPT", "2026-11-05")
+
+    lines = money_flow.read(config, ["FPT"], "2026-11-05", now=NOW).lines("FPT")
+
+    assert "Latest session 2026-11-04: buy ratio 60.00%" in lines, lines
+
+
+def test_ac6_lost_minutes_do_not_make_old_figures_current(tmp_path):
+    """The last figures are 15 days before D; the newer rows hold none."""
+    config = _config(tmp_path)
+    _full(config, "FPT", ["2026-11-05"])
+    _lost_minutes(config, "FPT", "2026-11-19")
+
+    flow = money_flow.read(config, ["FPT"], "2026-11-20", now=datetime(2026, 11, 23, 10))
+
+    assert not flow.has("FPT"), flow.lines("FPT")
+
+
 @pytest.mark.parametrize("column", ["close", "foreign_buy", "foreign_room"])
 def test_ac46_an_unexpected_stored_value_never_raises(tmp_path, column):
     config = _config(tmp_path)

@@ -100,6 +100,7 @@ class _Data:
     stored_bar_count: int = 0
     stored_bar_volume: float = 0.0
     previous_deals: dict[str, list] = field(default_factory=dict)
+    snapshot_day: str | None = None
     snapshot_loaded: bool = False
 
 
@@ -154,20 +155,30 @@ def _stored(path: Path, symbol: str, until: str) -> _Data:
                 return _Data()
 
             day, oldest = sessions[0], sessions[-1]
-            data = _Data(sessions=sessions, snapshot_loaded=True)
+            data = _Data(sessions=sessions, snapshot_day=day, snapshot_loaded=True)
             if "collect_runs" in tables:
-                rows = _read(conn, "SELECT symbol, kind, status FROM collect_runs WHERE day = ?", (day,))
-                data.stored_statuses = {(row["symbol"], row["kind"]): row["status"] for row in rows}
+                try:
+                    rows = _read(conn, "SELECT symbol, kind, status FROM collect_runs WHERE day = ?", (day,))
+                    data.stored_statuses = {(row["symbol"], row["kind"]): row["status"] for row in rows}
+                except sqlite3.Error:
+                    pass
             if "bars_1m" in tables:
-                row = _read(conn, "SELECT COUNT(*) AS count, COALESCE(TOTAL(volume), 0) AS volume "
-                                  "FROM bars_1m WHERE symbol = ? AND day = ?", (symbol, day))[0]
-                data.stored_bar_count, data.stored_bar_volume = row["count"], row["volume"]
+                try:
+                    row = _read(conn, "SELECT COUNT(*) AS count, COALESCE(TOTAL(volume), 0) AS volume "
+                                      "FROM bars_1m WHERE symbol = ? AND day = ?", (symbol, day))[0]
+                    data.stored_bar_count, data.stored_bar_volume = row["count"], row["volume"]
+                except sqlite3.Error:
+                    pass
             if "put_through" in tables:
                 for floor in ("HOSE", "HNX", "UPCOM"):
-                    data.previous_deals[floor] = _read(
-                        conn, "SELECT symbol, price, volume, value, time, accumulated_value FROM put_through "
-                              "WHERE floor = ? AND day = (SELECT MAX(day) FROM put_through "
-                              "WHERE floor = ? AND day < ?) ORDER BY seq", (floor, floor, day))
+                    try:
+                        rows = _read(conn, "SELECT symbol, price, volume, value, time, accumulated_value FROM put_through "
+                                      "WHERE floor = ? AND day = (SELECT MAX(day) FROM put_through "
+                                      "WHERE floor = ? AND day < ?) ORDER BY seq", (floor, floor, day))
+                        data.previous_deals[floor] = [tuple(row[key] for key in
+                            ("symbol", "price", "volume", "value", "time", "accumulated_value")) for row in rows]
+                    except sqlite3.Error:
+                        pass
             for field_name, table, source in (
                 ("windows", "flow_15m", "bsa-ext"),
                 ("ratios", "flow_ratio_1d", "bsa-month"),
@@ -624,7 +635,7 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
         row = next((row for row in quote.get("rows", []) if row.get("symbol") == code), None) if quote else None
         if row and quote.get("trading_date") == session:
             session_bars = [r for r in bars if len(r) > 7 and r[2] == session]
-            if not session_bars and data.snapshot_loaded and session == data.sessions[0]:
+            if not session_bars and data.snapshot_day == session:
                 bar_count, bar_volume = data.stored_bar_count, data.stored_bar_volume
             elif not session_bars and "store" not in data.missing:
                 try:
@@ -674,10 +685,12 @@ def _fetch_missing(data: _Data, code: str, day: str, client: _Client, config: di
         return
     if day == now.date().isoformat() and (now.hour < 9 or now.weekday() >= 5):
         return
-    statuses = data.stored_statuses if data.snapshot_loaded else {}
-    before = data.previous_deals if data.snapshot_loaded else {}
-    bar_count, bar_volume = data.stored_bar_count, data.stored_bar_volume
-    if store_readable and not data.snapshot_loaded:
+    snapshot_matches_day = data.snapshot_day == day
+    statuses = data.stored_statuses if snapshot_matches_day else {}
+    before = data.previous_deals if snapshot_matches_day else {}
+    bar_count, bar_volume = ((data.stored_bar_count, data.stored_bar_volume)
+                             if snapshot_matches_day else (0, 0.0))
+    if store_readable and not snapshot_matches_day:
         path = collect.db_path(config)
         try:
             with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1.0)) as conn:

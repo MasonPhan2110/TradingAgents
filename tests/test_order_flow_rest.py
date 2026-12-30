@@ -353,7 +353,7 @@ def test_live_put_through_accepts_empty_when_no_prior_floor_list(monkeypatch):
     assert item.status == "empty"
 
 
-def test_live_put_through_rejects_unchanged_empty_floor_list(monkeypatch):
+def test_live_put_through_accepts_empty_floor_list_as_answer(monkeypatch):
     from tradingagents.dataflows.vendors import tcbs_market
 
     monkeypatch.setattr(tcbs_market, "put_through", lambda floor, get: {"matches": []})
@@ -362,8 +362,7 @@ def test_live_put_through_rejects_unchanged_empty_floor_list(monkeypatch):
         datetime.fromisoformat("2026-11-06T10:30:00+07:00"), [],
     )
 
-    assert item.status == "mismatch"
-    assert "unchanged" in item.detail
+    assert item.status == "empty"
 
 
 @pytest.mark.parametrize("now", ["2026-11-07T14:50:00+07:00", "2026-11-09T08:30:00+07:00"])

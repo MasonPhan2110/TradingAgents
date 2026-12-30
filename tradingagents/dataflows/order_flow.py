@@ -460,7 +460,7 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
     # A fresh stream row is local evidence and remains useful even when REST is
     # disabled or TCBS cannot be reached.
     latest = None
-    if now.weekday() < 5 and rank.session_open(today, now) and "store" not in data.missing:
+    if now.weekday() < 5 and rank.session_open(today, now):
         try:
             from tradingagents import market_stream
 
@@ -474,6 +474,7 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
             data.session_status = "today"
             stored_today = True
             live_session = True
+            stored_session_known = stored_session in data.sessions
 
     if pre_open_or_weekend:
         data.session_status = "not_yet" if now.weekday() < 5 else "no_session"
@@ -516,7 +517,8 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
     asked_board = False
     # A thinly traded listing can have no minute bars on the latest market session.
     # Use a dated board for that listing as independent evidence, even outside trading hours.
-    if not stored_session_known and stored_session not in bar_days:
+    fresh_stream_proves_session = bool(latest and latest.get("day") == today)
+    if not stored_session_known and stored_session not in bar_days and not fresh_stream_proves_session:
         asked_board = True
         try:
             quote = tcbs_market.board(tickers=[code], get=client.call)
@@ -564,6 +566,7 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
             except Exception as exc:
                 logger.warning("TCBS board data unavailable (%s)", type(exc).__name__)
                 data.missing["day_summary"] = "TCBS returned an unexpected answer"
+                data.missing["rest"] = "TCBS returned an unexpected answer"
                 quote = None
             if quote:
                 row = next((row for row in quote.get("rows", []) if row.get("symbol") == code), None)
@@ -579,6 +582,13 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
             except NoMarketDataError:
                 if not has_listing_data and not bar_days:
                     raise
+                quote = None
+            except VendorError:
+                raise
+            except Exception as exc:
+                logger.warning("TCBS board data unavailable (%s)", type(exc).__name__)
+                data.missing["day_summary"] = "TCBS returned an unexpected answer"
+                data.missing["rest"] = "TCBS returned an unexpected answer"
                 quote = None
         row = next((row for row in quote.get("rows", []) if row.get("symbol") == code), None) if quote else None
         if row and quote.get("trading_date") == session:

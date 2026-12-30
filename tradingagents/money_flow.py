@@ -212,15 +212,24 @@ def _read_day_totals(conn, tables: set[str], symbols: tuple[str, ...], day: str,
     result["day"] = day
     if now.date().isoformat() == day and (now.hour, now.minute) < (15, 0):
         result["open"] = True
+        for item in result.values():
+            if isinstance(item, dict):
+                item["sources"] = ()
         return result
     placeholders = ", ".join("?" for _ in symbols)
     params = (*symbols, day)
     if "flow_15m" in tables:
-        for row in conn.execute(f"SELECT symbol, SUM(buy_volume) buy, SUM(sell_volume) sell FROM flow_15m "
-                                f"WHERE symbol IN ({placeholders}) AND day = ? AND investor_group = 'all' GROUP BY symbol", params):
-            if row["buy"] is not None and row["sell"] is not None:
-                result[row["symbol"]].update(active_buy=row["buy"], active_sell=row["sell"])
-                result[row["symbol"]]["sources"].add("collect")
+        from tradingagents.dataflows import order_flow
+
+        rows_by_symbol = {symbol: [] for symbol in symbols}
+        for raw in conn.execute(f"SELECT symbol, buy_volume, sell_volume FROM flow_15m "
+                                f"WHERE symbol IN ({placeholders}) AND day = ? AND investor_group = 'all'", params):
+            rows_by_symbol[raw["symbol"]].append(dict(raw))
+        for symbol, rows in rows_by_symbol.items():
+            if rows and all(_is_number(row.get("buy_volume")) and _is_number(row.get("sell_volume")) for row in rows):
+                total = order_flow._sum_volumes(rows)
+                result[symbol].update(active_buy=total["buy_volume"], active_sell=total["sell_volume"])
+                result[symbol]["sources"].add("collect")
     if "day_summary" in tables:
         for raw in conn.execute(f"SELECT symbol, close, foreign_buy, foreign_sell FROM day_summary "
                                 f"WHERE symbol IN ({placeholders}) AND day = ?", params):

@@ -847,6 +847,75 @@ def test_live_read_failure_still_uses_rest_board(monkeypatch, tmp_path):
     assert flow["foreign"]["buy_volume"] == 9
 
 
+@pytest.mark.parametrize("unreadable", [False, True])
+def test_live_fetches_rest_parts_without_readable_store(monkeypatch, tmp_path, unreadable):
+    from tradingagents import collect
+    from tradingagents.dataflows.vendors import tcbs_market
+
+    path = tmp_path / "market.db"
+    original = b"not a sqlite database"
+    if unreadable:
+        path.write_bytes(original)
+    day = "2026-11-06"
+    config = {"market_db_path": str(path), "results_dir": str(tmp_path)}
+    now = datetime.fromisoformat(f"{day}T10:30:00+07:00")
+    calls = []
+    sqlite_connect = order_flow.sqlite3.connect
+
+    def connect(*args, **kwargs):
+        calls.append("sqlite")
+        return sqlite_connect(*args, **kwargs)
+
+    monkeypatch.setattr(order_flow.sqlite3, "connect", connect)
+    monkeypatch.setattr(collect, "bars_page", lambda *args: [
+        ("FPT", f"{day} 10:25", day, 1, 1, 1, 1, 250),
+    ])
+    monkeypatch.setattr(tcbs_market, "board", lambda **kwargs: {
+        "trading_date": day, "rows": [{"symbol": "FPT", "foreign_buy": 9,
+                                        "foreign_sell": 2, "bids": [], "asks": []}],
+    })
+
+    def flow(client, symbol, session, volume):
+        calls.append(("flow", volume))
+        return collect.Item(symbol, session, "flow_15m", "ok", "", [
+            (symbol, session, "all", "10:15:00", 150, 100, 150, 100, .6, .4, 1.5),
+        ], 1)
+
+    def month(client, symbol, session, now):
+        calls.append("month")
+        return collect.Item(symbol, session, "flow_ratio_1d", "ok", "", [
+            (symbol, session, "all", .6, .4, 1.5, "bsa-ext"),
+        ], 1)
+
+    def deals(client, floor, session, now, before):
+        calls.append(("deals", floor, before))
+        return collect.Item(floor, session, "put_through", "empty", "", [], 1)
+
+    def ticks(client, symbol, session, volume):
+        calls.append(("ticks", volume))
+        return collect.Item(symbol, session, "ticks", "ok", "", [
+            (symbol, session, 1, "10:20:00", 100, 250, "buy", 150, 100),
+        ], 1)
+
+    monkeypatch.setattr(collect, "fetch_flow", flow)
+    monkeypatch.setattr(collect, "fetch_month", month)
+    monkeypatch.setattr(order_flow, "_fetch_live_deals", deals)
+    monkeypatch.setattr(collect, "fetch_ticks", ticks)
+
+    result = order_flow.build("FPT.VN", day, config=config, now=now, get=lambda *args: {})
+
+    assert calls == ["sqlite", ("flow", 250), "month",
+                     *(("deals", floor, []) for floor in tcbs_market.FLOORS), ("ticks", 250)]
+    assert result["session_day"] == day
+    assert result["foreign"]["buy_volume"] == 9
+    assert result["price_levels"]["levels"][0]["volume"] == 250
+    assert result["put_through"]["count"] == 0
+    if unreadable:
+        assert path.read_bytes() == original
+    else:
+        assert not path.exists()
+
+
 def test_after_close_text_has_no_provisional_notice(monkeypatch, tmp_path):
     config = {"market_db_path": str(tmp_path / "absent.db"), "results_dir": str(tmp_path)}
     monkeypatch.setattr(order_flow, "_stored", lambda *args: order_flow._Data(sessions=["2026-11-06"]))

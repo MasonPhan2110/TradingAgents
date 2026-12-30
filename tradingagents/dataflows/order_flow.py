@@ -568,32 +568,32 @@ def _fetch_missing(data: _Data, code: str, day: str, client: _Client, config: di
     from tradingagents import collect
     from tradingagents.dataflows.vendors import tcbs_market
 
-    if "store" in data.missing:
-        return
+    store_readable = "store" not in data.missing
     if day > now.date().isoformat():
         return
-    if day != now.date().isoformat() and _collection_complete(config, code, day):
+    if store_readable and day != now.date().isoformat() and _collection_complete(config, code, day):
         return
     if day == now.date().isoformat() and (now.hour < 9 or now.weekday() >= 5):
         return
     statuses = {}
     before = {}
     bar_count, bar_volume = 0, 0.0
-    path = collect.db_path(config)
-    try:
-        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1.0)) as conn:
-            statuses = {(row[0], row[1]): row[2] for row in conn.execute(
-                "SELECT symbol, kind, status FROM collect_runs WHERE day = ?", (day,))}
-            bar_count, bar_volume = conn.execute(
-                "SELECT COUNT(*), COALESCE(TOTAL(volume), 0) FROM bars_1m WHERE symbol = ? AND day = ?",
-                (code, day)).fetchone()
-            for floor in tcbs_market.FLOORS:
-                prior = conn.execute("SELECT symbol, price, volume, value, time, accumulated_value FROM put_through "
-                                     "WHERE floor = ? AND day = (SELECT MAX(day) FROM put_through "
-                                     "WHERE floor = ? AND day < ?) ORDER BY seq", (floor, floor, day)).fetchall()
-                before[floor] = prior
-    except (sqlite3.Error, OSError):
-        pass
+    if store_readable:
+        path = collect.db_path(config)
+        try:
+            with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1.0)) as conn:
+                statuses = {(row[0], row[1]): row[2] for row in conn.execute(
+                    "SELECT symbol, kind, status FROM collect_runs WHERE day = ?", (day,))}
+                bar_count, bar_volume = conn.execute(
+                    "SELECT COUNT(*), COALESCE(TOTAL(volume), 0) FROM bars_1m WHERE symbol = ? AND day = ?",
+                    (code, day)).fetchone()
+                for floor in tcbs_market.FLOORS:
+                    prior = conn.execute("SELECT symbol, price, volume, value, time, accumulated_value FROM put_through "
+                                         "WHERE floor = ? AND day = (SELECT MAX(day) FROM put_through "
+                                         "WHERE floor = ? AND day < ?) ORDER BY seq", (floor, floor, day)).fetchall()
+                    before[floor] = prior
+        except (sqlite3.Error, OSError):
+            pass
     session_bars = [row for row in bars if len(row) > 7 and row[2] == day]
     if session_bars:
         bar_count = len(session_bars)

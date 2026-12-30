@@ -110,11 +110,14 @@ def _rest_side(row: dict, prefix: str) -> list[dict] | None:
 
 
 def _stream_side(row: dict, side: str) -> list[dict] | None:
+    from tradingagents.dataflows.vendors import tcbs
+
     values = []
     received = False
     malformed = False
     for level in range(1, 4):
         price, volume = row.get(f"{side}{level}_price"), row.get(f"{side}{level}_volume")
+        price, volume = tcbs._number(price), tcbs._number(volume)
         if price is not None or volume is not None:
             received = True
         malformed |= price is not None and volume is None
@@ -123,10 +126,14 @@ def _stream_side(row: dict, side: str) -> list[dict] | None:
 
 
 def _stream_quote(row: dict) -> dict:
-    return {"price": row.get("price") or row.get("reference"), "ref": row.get("reference"),
-            "ceil": row.get("ceiling"), "floor": row.get("floor"), "high": None, "low": None,
-            "volume": row.get("volume_total"), "foreign_buy": row.get("foreign_buy"),
-            "foreign_sell": row.get("foreign_sell"), "bids": _stream_side(row, "bid"),
+    from tradingagents.dataflows.vendors import tcbs
+
+    price = tcbs._number(row.get("price")) or tcbs._number(row.get("reference"))
+    return {"price": price, "ref": tcbs._number(row.get("reference")),
+            "ceil": tcbs._number(row.get("ceiling")), "floor": tcbs._number(row.get("floor")),
+            "high": None, "low": None, "volume": tcbs._number(row.get("volume_total")),
+            "foreign_buy": tcbs._number(row.get("foreign_buy")),
+            "foreign_sell": tcbs._number(row.get("foreign_sell")), "bids": _stream_side(row, "bid"),
             "asks": _stream_side(row, "ask"), "source": "websocket"}
 
 

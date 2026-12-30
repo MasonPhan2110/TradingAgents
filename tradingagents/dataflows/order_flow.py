@@ -685,7 +685,7 @@ def _fetch_missing(data: _Data, code: str, day: str, client: _Client, config: di
     if day > now.date().isoformat():
         return
     if store_readable and day != now.date().isoformat():
-        if _collection_complete(config, code, day, data) or data.store_locked:
+        if _collection_complete(config, code, day, data):
             return
     if day == now.date().isoformat() and (now.hour < 9 or now.weekday() >= 5):
         return

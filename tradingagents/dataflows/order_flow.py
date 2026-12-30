@@ -528,6 +528,8 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
                         " bid1_price bid1_volume bid2_price bid2_volume bid3_price bid3_volume"
                         " ask1_price ask1_volume ask2_price ask2_volume ask3_price ask3_volume").split()
                 data.summaries.append(dict(zip(keys, values), source="board"))
+            else:
+                data.missing["day_summary"] = item.detail or item.status
     _fetch_missing(data, code, session, client, config, now, bars)
 
 

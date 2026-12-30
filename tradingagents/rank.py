@@ -625,7 +625,7 @@ def _listing_block(symbol: str, row: dict | None, card: Card, brokers: str = "",
 def committee_brief(symbols: list[str], rows: dict[str, dict], cards: dict[str, Card], dossiers: dict[str, dict],
                     context: str, book_text: str, history: str, recalled: dict[str, str] | None = None,
                     held: list[str] | None = None, brokers: dict[str, str] | None = None,
-                    flow: dict[str, str] | None = None) -> str:
+                    flow: dict[str, str] | None = None, basket: list[str] | None = None) -> str:
     """Everything the committee and the CIO read about the shortlist: with ``recalled``, the
     passages of each listing's earlier full analyses (thesis, risks, targets, stops); with
     ``held``, the cards of the listings held that did not make the shortlist, so keeping or
@@ -635,7 +635,8 @@ def committee_brief(symbols: list[str], rows: dict[str, dict], cards: dict[str, 
     flow_provided = flow is not None
     recalled, brokers, flow = recalled or {}, brokers or {}, flow or {}
     any_flow = any(flow.values())
-    basket_has_flow = any(flow.get(symbol) for symbol in symbols)
+    basket_symbols = basket if basket is not None else list(rows)
+    basket_has_flow = any(flow.get(symbol) for symbol in basket_symbols)
     parts = [context, book_text, history, "**Shortlist cards**"]
     if any_flow:
         parts.insert(3, money_flow.NOTE)
@@ -1426,7 +1427,8 @@ def run(basket: str = "VN30", as_of: str | None = None, top: int = 10, size: int
     brokers = {s: broker_views(config, s, as_of, by_symbol.get(s)) for s in list(chosen) + held}
     stance_text = f"**Market stance**\n{render_stance(market_stance)}" if market_stance else ""
     brief = committee_brief(chosen, by_symbol, cards, dossiers, "\n\n".join(p for p in (context_text, stance_text) if p),
-                            _book_text(book), history, recalled, held, brokers, flow_lines)
+                            _book_text(book), history, recalled, held, brokers, flow_lines,
+                            [r["symbol"] for r in rows])
     say("Committee debate")
     debate = committee(quick, deep_llm, brief, top, max_sector_pct)
     say("CIO decision")

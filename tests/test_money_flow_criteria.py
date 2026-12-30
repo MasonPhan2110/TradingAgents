@@ -240,6 +240,79 @@ def test_ac46_absent_table(tmp_path, table):
     flow.summary(["FPT"])
 
 
+def test_ac2_a_session_missing_from_the_calendar_keeps_the_sums_and_says_how_many(tmp_path):
+    """VCB has all five sessions; FPT lacks one of them, so its figures cover 4 of 5."""
+    config = _config(tmp_path)
+    days = _days("2026-11-10", 5)
+    _full(config, "VCB", days)
+    _full(config, "FPT", [day for day in days if day != days[2]])
+
+    flow = money_flow.read(config, ["FPT", "VCB"], "2026-11-10", now=NOW)
+    lines = flow.lines("FPT")
+    part = flow.results["FPT"]["groups"]["shark"]["net_5"]
+
+    assert part["sessions"] == 4
+    assert f"5-session {part['net_volume']:,.0f} (4 of 5 sessions) shares" in lines, lines
+    assert "5-session 120 (4 of 5 sessions) shares" in lines, lines  # foreign: 4 x (50 - 20)
+    assert "5-session average unavailable" not in lines, lines
+
+
+def _foreign_only_latest_after_websocket_days(config, symbol):
+    """Websocket minutes on earlier days; the latest day has only the collected board figures."""
+    _sql(config, "INSERT INTO stream_1m(symbol, day, time, volume, buy_volume, sell_volume) "
+                 "VALUES (?, ?, '09:15', 10, 6, 4)", [(symbol, "2026-11-03"), (symbol, "2026-11-04")])
+    _summary(config, symbol, "2026-11-05")
+
+
+def test_ac3_unknown_websocket_minutes_are_never_written_as_none(tmp_path):
+    config = _config(tmp_path)
+    _foreign_only_latest_after_websocket_days(config, "FPT")
+
+    lines = money_flow.read(config, ["FPT"], "2026-11-05", now=NOW).lines("FPT")
+
+    assert "Latest session 2026-11-05: buy ratio unavailable" in lines
+    assert "None" not in lines, lines
+
+
+def test_ac3_a_share_with_no_known_buy_ratio_is_not_written_as_zero(tmp_path):
+    config = _config(tmp_path)
+    _summary(config, "FPT", "2026-11-05")
+
+    summary = money_flow.read(config, ["FPT"], "2026-11-05", now=NOW).summary(["FPT"])
+
+    assert "0/0" not in summary, summary
+
+
+def test_ac2_large_figures_stay_within_600_characters_and_are_not_cut(tmp_path):
+    config = _config(tmp_path)
+    for day in _days("2026-11-10", 21):
+        _windows(config, "FPT", day, 900_000_000, 1)
+        _summary(config, "FPT", day, buy=1, sell=900_000_000, room=9_999_999_999)
+
+    lines = money_flow.read(config, ["FPT"], "2026-11-10", now=NOW).lines("FPT")
+
+    assert len(lines.splitlines()) == 4 and len(lines) <= 600
+    assert lines.endswith("Foreign room: 9,999,999,999 shares.")
+
+
+@pytest.mark.parametrize("table, column", [("flow_15m", "buy_volume"), ("flow_ratio_1d", "buy_ratio")])
+def test_ac46_an_unexpected_flow_value_never_raises(tmp_path, table, column):
+    config = _config(tmp_path)
+    _full(config, "FPT", ["2026-11-04", "2026-11-05"])
+    conn = sqlite3.connect(collect.db_path(config))
+    if table == "flow_ratio_1d":
+        conn.execute("INSERT INTO flow_ratio_1d(symbol, day, investor_group, buy_ratio) VALUES ('FPT', '2026-11-03', 'all', 'n/a')")
+    else:
+        conn.execute(f"UPDATE {table} SET {column} = 'n/a'")
+    conn.commit()
+    conn.close()
+
+    flow = money_flow.read(config, ["FPT"], "2026-11-05", now=NOW)
+
+    flow.lines("FPT")
+    flow.summary(["FPT"])
+
+
 @pytest.mark.parametrize("column", ["close", "foreign_buy", "foreign_room"])
 def test_ac46_an_unexpected_stored_value_never_raises(tmp_path, column):
     config = _config(tmp_path)

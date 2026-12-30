@@ -1057,10 +1057,16 @@ def flow_markdown(record: dict) -> str:
     if not record.get("has_source"):
         return f"Không có số liệu dòng tiền của ngày {day}. Chạy `tradingagents collect` để có."
     sources = record.get("sources") or {}
-    source_text = ", ".join((f"`{name}`" if name == "collect" else name) + f" {count} mã"
-                             for name, count in (("collect", sources.get("collect", 0)),
-                                                 ("websocket", sources.get("websocket", 0))) if count)
-    lines = [f"Nguồn: {source_text}. Có số liệu cho {record.get('count', 0)}/{record.get('total', 0)} mã."]
+    present = [(name, sources.get(name, 0)) for name in ("collect", "websocket") if sources.get(name, 0)]
+    if len(present) == 1:
+        name, _count = present[0]
+        source_text = "`collect`" if name == "collect" else "websocket (số cuối phiên)"
+        source_line = f"Nguồn: {source_text}."
+    else:
+        source_text = ", ".join((f"`{name}`" if name == "collect" else name) + f" {count} mã"
+                                 for name, count in present)
+        source_line = f"Nguồn: {source_text}."
+    lines = [f"{source_line} Có số liệu cho {record.get('count', 0)}/{record.get('total', 0)} mã."]
     items = record.get("items") or {}
 
     def listing(item, kind):
@@ -1090,8 +1096,10 @@ def flow_markdown(record: dict) -> str:
             parts.append(f"{symbol} {_billion(value)}{suffix}")
         return f"- **{label}**: " + "; ".join(parts)
 
-    active_unknown = not any(item.get("active_net") is not None for item in items.values())
-    foreign_unknown = not any(item.get("foreign_net") is not None for item in items.values())
+    active_unknown = not any(item.get("active_net") is not None and item.get("close") is not None
+                             for item in items.values())
+    foreign_unknown = not any(item.get("foreign_net") is not None and item.get("close") is not None
+                              for item in items.values())
     lines.append(text("Mua chủ động ròng", ranked(active, True), True, active_unknown))
     lines.append(text("Bán chủ động ròng", ranked(active, False), True, active_unknown))
     lines.append(text("Khối ngoại mua ròng", ranked(foreign, True), unavailable=foreign_unknown))

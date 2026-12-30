@@ -104,10 +104,10 @@ class Flow:
         sources = {"collect": 0, "websocket": 0}
         usable = 0
         for item in items.values():
+            for source in item.get("sources", ()):
+                sources[source] += 1
             if item.get("close") is not None and any(item.get(key) is not None for key in ("active_net", "foreign_net")):
                 usable += 1
-                for source in item.get("sources", ()):
-                    sources[source] += 1
         return {"day": self.day_totals.get("day") or self.basket_day, "items": items,
                 "count": usable, "total": len(requested), "sources": sources,
                 "open": bool(self.day_totals.get("open")),
@@ -118,13 +118,26 @@ def read(config: dict, symbols, day: str, *, before: bool = False, now: datetime
          day_totals: bool = False) -> Flow:
     """Read all requested listings from one SQLite snapshot; never fetch or raise."""
     requested = tuple(dict.fromkeys(_symbol(symbol) for symbol in symbols))
+    effective_now = now
+    if day_totals and effective_now is None:
+        try:
+            from tradingagents import rank
+            effective_now = rank.hanoi_now()
+        except Exception:  # pragma: no cover - only protects the missing-data fallback
+            effective_now = datetime.now()
+    if day_totals and effective_now is not None and effective_now.tzinfo is not None:
+        try:
+            from tradingagents import rank
+            effective_now = effective_now.astimezone(rank.HANOI)
+        except Exception:  # pragma: no cover - only protects the missing-data fallback
+            pass
     if not requested:
-        return Flow(requested=())
+        return Flow(requested=(), day_totals=_empty_day_totals(day, effective_now) if day_totals else {})
     try:
         from tradingagents import collect, rank
         from tradingagents.dataflows import order_flow
 
-        now = now or rank.hanoi_now()
+        now = effective_now or rank.hanoi_now()
         if now.tzinfo is not None:
             now = now.astimezone(rank.HANOI)
         cutoff = day
@@ -132,7 +145,7 @@ def read(config: dict, symbols, day: str, *, before: bool = False, now: datetime
             cutoff = _previous_day(day)
         path = collect.db_path(config)
         if not path.exists():
-            return Flow(requested=requested)
+            return Flow(requested=requested, day_totals=_empty_day_totals(day, now) if day_totals else {})
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1.0)) as conn:
             conn.row_factory = sqlite3.Row
             conn.execute("BEGIN")
@@ -185,7 +198,12 @@ def read(config: dict, symbols, day: str, *, before: bool = False, now: datetime
         return Flow(results=results, requested=requested, basket_day=basket_day, day_totals=day_results)
     except Exception as exc:
         logger.warning("Could not read money flow (%s)", type(exc).__name__)
-        return Flow(requested=requested, day_totals={"day": day} if day_totals else {})
+        return Flow(requested=requested, day_totals=_empty_day_totals(day, effective_now) if day_totals else {})
+
+
+def _empty_day_totals(day: str, now: datetime | None) -> dict:
+    """Preserve the report's date and open-session state when the store cannot be read."""
+    return {"day": day, "open": bool(now and now.date().isoformat() == day and (now.hour, now.minute) < (15, 0))}
 
 
 def _read_day_totals(conn, tables: set[str], symbols: tuple[str, ...], day: str, now: datetime) -> dict[str, dict]:
@@ -230,22 +248,28 @@ def _read_day_totals(conn, tables: set[str], symbols: tuple[str, ...], day: str,
             if board_alive and row.get("price") is not None and "close" not in item:
                 item["close"] = row["price"]
     if "stream_1m" in tables:
-        for symbol in symbols:
-            rows = [dict(row) for row in conn.execute(
-                "SELECT * FROM stream_1m WHERE symbol = ? AND day = ? AND time >= '14:45' ORDER BY time DESC LIMIT 1",
-                (symbol, day))]
+        rows_by_symbol = {symbol: [] for symbol in symbols}
+        for raw in conn.execute(f"SELECT * FROM stream_1m WHERE symbol IN ({placeholders}) AND day = ? "
+                                "AND time >= '14:45' ORDER BY time DESC", params):
+            rows_by_symbol[raw["symbol"]].append(dict(raw))
+        for symbol, rows in rows_by_symbol.items():
             if not rows:
                 continue
             row = rows[0]
             item = result[symbol]
-            if "active_buy" not in item and row.get("buy_total") is not None and row.get("sell_total") is not None:
-                item.update(active_buy=row["buy_total"], active_sell=row["sell_total"])
+            active_row = next((candidate for candidate in rows if candidate.get("buy_total") is not None
+                               and candidate.get("sell_total") is not None), None)
+            foreign_row = next((candidate for candidate in rows if candidate.get("foreign_buy") is not None
+                                and candidate.get("foreign_sell") is not None), None)
+            price_row = next((candidate for candidate in rows if candidate.get("price") is not None), None)
+            if "active_buy" not in item and active_row is not None:
+                item.update(active_buy=active_row["buy_total"], active_sell=active_row["sell_total"])
                 item["sources"].add("websocket")
-            if "foreign_buy" not in item and row.get("foreign_buy") is not None and row.get("foreign_sell") is not None:
-                item.update(foreign_buy=row["foreign_buy"], foreign_sell=row["foreign_sell"])
+            if "foreign_buy" not in item and foreign_row is not None:
+                item.update(foreign_buy=foreign_row["foreign_buy"], foreign_sell=foreign_row["foreign_sell"])
                 item["sources"].add("websocket")
-            if "close" not in item and row.get("price") is not None:
-                item["close"] = row["price"]
+            if "close" not in item and price_row is not None:
+                item["close"] = price_row["price"]
     if "bars_1m" in tables:
         bar_columns = {row[1] for row in conn.execute("PRAGMA table_info(bars_1m)")}
         clock_column = "time" if "time" in bar_columns else "ts"

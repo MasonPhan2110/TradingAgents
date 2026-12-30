@@ -710,7 +710,7 @@ def review_holdings(llm, holdings: list[dict], day: str, cash: float | None, cap
         if flow_present and not holding.get("flow"):
             block += f"\n- {missing_one}"
         blocks.append(block)
-    flow_rule = f"\n- {note}" if flow_present else f"\n- {missing_all}"
+    flow_rule = f"- {note}" if flow_present else f"- {missing_all}"
     prompt = f"""You manage a Vietnamese investor's holdings {session} {day}. For each listing held,
 decide what to do today and set its levels, from the numbers below.
 

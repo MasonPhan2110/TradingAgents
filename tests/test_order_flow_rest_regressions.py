@@ -60,11 +60,20 @@ def test_board_listing_missing_keeps_stored_figures(monkeypatch, tmp_path, clock
 
 def test_monday_preopen_recognizes_stored_friday_without_requests(monkeypatch, tmp_path):
     from tradingagents import collect
+    from tradingagents.dataflows.vendors import tcbs_market
 
+    config = {"market_db_path": str(tmp_path / "market.db"), "results_dir": str(tmp_path)}
+    conn = collect.connect(config)
+    rows = [("FPT", "2026-11-06", kind, "ok") for kind in ("ticks", "flow_15m", "day_summary")]
+    rows.extend((floor, "2026-11-06", "put_through", "empty") for floor in tcbs_market.FLOORS)
+    conn.executemany("INSERT INTO collect_runs (symbol, day, kind, status, rows, requests, detail, at) "
+                     "VALUES (?, ?, ?, ?, 0, 0, '', '')", rows)
+    conn.commit()
+    conn.close()
     monkeypatch.setattr(order_flow, "_stored", lambda *args: order_flow._Data(sessions=["2026-11-06"]))
     monkeypatch.setattr(collect, "bars_page", lambda *args: pytest.fail("stored Friday is already current"))
-    flow = order_flow.build("FPT.VN", "2026-11-09", config={"market_db_path": str(tmp_path / "absent.db"),
-        "results_dir": str(tmp_path)}, now=datetime.fromisoformat("2026-11-09T08:30:00+07:00"),
+    flow = order_flow.build("FPT.VN", "2026-11-09", config=config,
+        now=datetime.fromisoformat("2026-11-09T08:30:00+07:00"),
         get=lambda *args: pytest.fail("should not fetch"))
     assert flow["session_day"] == "2026-11-06"
 

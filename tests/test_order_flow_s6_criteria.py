@@ -187,3 +187,31 @@ def test_fresh_stream_row_needs_no_board_when_no_bar_is_served_yet(monkeypatch, 
                      get=lambda *args: {})
 
     assert boards == []
+
+
+def _unreadable_board(**kwargs):
+    raise ValueError("unreadable board")
+
+
+def test_board_crash_is_not_given_as_the_reason_for_an_empty_tape(monkeypatch, tmp_path):
+    """AC-20: the trades were answered (with none), so the board's failure is not their reason."""
+    monkeypatch.setattr(collect, "bars_page", lambda *args: [("FPT", f"{DAY} 14:45", DAY, 100, 100, 100, 100, 200)])
+    monkeypatch.setattr(tcbs_market, "board", _unreadable_board)
+
+    flow = order_flow.build("FPT.VN", DAY, config=_config(tmp_path),
+                            now=datetime.fromisoformat(f"{DAY}T16:00:00+07:00"), get=lambda *args: {})
+
+    assert "unexpected answer" not in flow["large_trades"]["missing"]
+
+
+def test_board_crash_before_today_is_proven_marks_the_order_book_unavailable(monkeypatch, tmp_path):
+    """AC-32: in session on Monday, Friday stored, no bar served yet and the board is unreadable."""
+    config = _config(tmp_path)
+    _store_day(config)
+    monkeypatch.setattr(collect, "bars_page", lambda *args: [])
+    monkeypatch.setattr(tcbs_market, "board", _unreadable_board)
+
+    flow = order_flow.build("FPT.VN", "2026-11-09", config=config,
+                            now=datetime.fromisoformat("2026-11-09T10:30:00+07:00"), get=lambda *args: {})
+
+    assert "DATA_UNAVAILABLE" in flow["order_book"]["missing"]

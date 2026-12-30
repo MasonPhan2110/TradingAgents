@@ -1017,9 +1017,11 @@ def _build(symbol, as_of, *, config=None, now=None, get=None, fetch=True, large_
     summary_reason = data.missing.get("day_summary") or missing_reason
     if summary_reason and isinstance(result.get("foreign"), dict) and result["foreign"].get("buy_volume") is None:
         result["foreign"]["day_missing"] = f"DATA_UNAVAILABLE: {summary_reason}"
-    if (live and fetch and day and rank.session_closed(day, now)
-            and data.items and not data.store_locked
-            and ("store" not in data.missing or not collect.db_path(config).exists())):
+    save_eligible = (live and fetch and day and rank.session_closed(day, now)
+                     and data.items and ("store" not in data.missing or not collect.db_path(config).exists()))
+    if save_eligible and data.store_locked:
+        logger.warning("Could not save TCBS order-flow data because market.db became locked during analysis")
+    elif save_eligible:
         try:
             collect.keep(config, data.items, bars=data.bars, wait=4)
         except (sqlite3.Error, OSError) as exc:

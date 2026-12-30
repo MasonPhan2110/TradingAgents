@@ -20,6 +20,7 @@ function Alerts({ o, open, toggle }: { o: Overview; open: boolean; toggle: () =>
   const shown = o.alerts.filter((a) => !level || a.level === level);
   const codes = new Set(o.tiles.map((t) => t.symbol));
   const filters: [Alert["level"] | null, string][] = [[null, "Tất cả"], ...LEVELS];
+  const missing = (o.phase ?? "open") === "open" && o.flow_missing;
   return (
     <section className="today-alerts" data-section="alerts" aria-label="Cảnh báo">
       {o.alerts.length === 0 ? <p className="muted">Chưa có cảnh báo hôm nay.</p> : (
@@ -27,6 +28,7 @@ function Alerts({ o, open, toggle }: { o: Overview; open: boolean; toggle: () =>
           {open ? "Ẩn cảnh báo" : `Xem ${o.alerts.length} cảnh báo hôm nay`}
         </button>
       )}
+      {missing && <p className="muted">{missing}</p>}
       {open && o.alerts.length > 0 && (
         <>
           <div className="buttons" role="group" aria-label="Lọc cảnh báo">
@@ -58,7 +60,7 @@ function Alerts({ o, open, toggle }: { o: Overview; open: boolean; toggle: () =>
 
 function Row({ t, o, kill }: { t: Tile; o: Overview; kill: boolean }) {
   const alert = rowAlert(t, o.alerts, kill);
-  const why = reason(t, alert, kill, o.now.slice(11, 16));
+  const why = reason(t, alert, kill, o.now.slice(11, 16), o.alerts);
   // a price that is neither today's nor the day the screen's prices are from is dated
   const priced = t.price != null ? t.as_of?.slice(0, 10) : undefined;
   const old = priced && priced !== o.day && priced !== o.price?.at ? priced : null;

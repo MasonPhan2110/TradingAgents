@@ -305,7 +305,7 @@ function Head({ symbol, data, alerts }: { symbol: string; data: ChartData; alert
   const priced = (tile ? tile.as_of : data.as_of)?.slice(0, 10);
   const ref = refFor(data, all, priced ?? day);
   const alert = tile ? rowAlert(tile, alerts, kill) : null;
-  const why = tile ? reason(tile, alert, kill, data.now?.slice(11, 16)) : "";
+  const why = tile ? reason(tile, alert, kill, data.now?.slice(11, 16), alerts) : "";
   const held = tile?.held ?? data.held;
   return (
     <>

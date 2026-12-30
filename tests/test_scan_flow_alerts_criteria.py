@@ -265,3 +265,16 @@ def test_an_unexpected_stored_value_does_not_stop_the_scan(config, monkeypatch, 
 
     assert result.rows[0]["symbol"] == "HDB"
     assert daily.read_day(config, "VN30", DAY)["scans"]["runs"] == 1
+
+
+@pytest.mark.parametrize("column", ["floor", "ceiling", "reference", "price"])
+def test_a_damaged_price_field_falls_back_to_rest_and_keeps_the_floor_alert(config, monkeypatch, column):
+    """As with no stored data (AC-46): the listing is near its floor at REST, so the existing alert must stay."""
+    _members(config, "HDB")
+    _store(config, _row("HDB", **({"price": 19_600} | {column: "damaged"})))
+    Rest(monkeypatch, basket=["HDB"], price=19_600)
+
+    result = _scan(config, _book(0, HDB=10))
+
+    assert result.quotes["HDB"]["source"] == "rest"
+    assert any(a.kind == "floor" and a.level == "action" for a in result.alerts)

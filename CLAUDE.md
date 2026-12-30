@@ -55,6 +55,7 @@ vnstock and vnstock_quant are installed from vnstocks.com's own index (`--extra-
    - `executions.py`: real TCBS fills captured into the journal; odd-lot calibration.
    - `warehouse.py`: a SQLite file derived from the JSON records (`tradingagents db`).
    - `collect.py`: one-minute bars, the whole market's trade tape, each listing's 15-minute supply and demand by investor group (and a month of its ratios), its day summary (foreign trading, room, order book) and the three floors' matched put-through deals in `data/market.db`, a record that cannot be rebuilt (all but the bars and the month of ratios exist only on their day); paced, resumable, read by date (`flow_days`, `day_summaries`, ...).
+   - `order_flow.py`: computes dated TCBS order-flow figures for the Market Analyst's `get_order_flow` tool from the stored market data and current-day REST gaps; analysis writes to `market.db` only after the close.
    - `market_stream.py`: `tradingagents stream`, also a background thread of `ui` (`market_stream` setting): one process (lock beside the TCBS sign-in) holds both websockets through the session and keeps the latest state and a per-minute series of the VN30, the holdings and the indices in the `stream_*` tables of `market.db`; a record that cannot be rebuilt, gaps stay empty. Others read it (`latest`, `minutes`, ...) without a connection.
    - `upkeep.py`: housekeeping and backup.
    - `services.py`: `up`, `down`, `status`: DocGraph and the bot apart from any terminal; `down` stops only what `up` started.

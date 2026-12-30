@@ -353,6 +353,18 @@ def test_live_put_through_accepts_empty_when_no_prior_floor_list(monkeypatch):
     assert item.status == "empty"
 
 
+def test_live_put_through_accepts_empty_floor_list_as_answer(monkeypatch):
+    from tradingagents.dataflows.vendors import tcbs_market
+
+    monkeypatch.setattr(tcbs_market, "put_through", lambda floor, get: {"matches": []})
+    item = order_flow._fetch_live_deals(
+        order_flow._Client(get=lambda *args: {}), "MAIN", "2026-11-06",
+        datetime.fromisoformat("2026-11-06T10:30:00+07:00"), [],
+    )
+
+    assert item.status == "empty"
+
+
 @pytest.mark.parametrize("now", ["2026-11-07T14:50:00+07:00", "2026-11-09T08:30:00+07:00"])
 def test_prior_session_put_through_never_uses_undated_live_path(monkeypatch, tmp_path, now):
     from tradingagents import collect
@@ -536,6 +548,76 @@ def test_sign_in_failure_keeps_stored_figures_and_marks_missing_parts(monkeypatc
     assert "120" in rendered
     assert "DATA_UNAVAILABLE" in rendered
     assert "tradingagents login tcbs" in rendered
+
+
+@pytest.mark.parametrize("ticks_stored", [True, False])
+def test_sign_in_failure_on_first_missing_floor_keeps_hint_and_stops_requests(monkeypatch, tmp_path, ticks_stored):
+    from tradingagents import collect
+
+    day = "2026-11-06"
+    config = {"market_db_path": str(tmp_path / "market.db"), "results_dir": str(tmp_path)}
+    conn = collect.connect(config)
+    conn.execute("INSERT INTO bars_1m VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                 ("FPT", f"{day} 14:59", day, 100, 100, 100, 100, 200))
+    conn.execute("INSERT INTO flow_15m VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 ("FPT", day, "all", "14:45:00", 120, 80, 120, 80, .6, .4, 1.5))
+    conn.execute("INSERT INTO day_summary VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 ("FPT", day, 100, 100, 100, 100, 100, 100, 200, 20000, 10, 5, 500,
+                  99, 10, 98, 10, 97, 10, 101, 10, 102, 10, 103, 10))
+    ratio_days = []
+    cursor = datetime.fromisoformat(day) - timedelta(days=1)
+    while len(ratio_days) < 20:
+        if cursor.weekday() < 5:
+            ratio_days.append(cursor.date().isoformat())
+        cursor -= timedelta(days=1)
+    conn.executemany("INSERT INTO flow_ratio_1d VALUES (?, ?, 'all', .5, .5, 1, 'bsa-month')",
+                     [("FPT", ratio_day) for ratio_day in ratio_days])
+    stored_runs = [("FPT", day, kind, "ok", 1, 0, "", "") for kind in
+                   ("flow_15m", "day_summary", "flow_ratio_1d")]
+    if ticks_stored:
+        conn.execute("INSERT INTO ticks VALUES (?, ?, 1, '14:59:00', 100, 200, 'B', 120, 80)",
+                     ("FPT", day))
+        stored_runs.append(("FPT", day, "ticks", "ok", 1, 0, "", ""))
+    conn.executemany("INSERT INTO collect_runs VALUES (?, ?, ?, ?, ?, ?, ?, ?)", stored_runs)
+    conn.commit()
+    conn.close()
+
+    requests = []
+
+    def signed_out(path, params):
+        requests.append((path, params))
+        raise VendorNotConfiguredError("not signed in")
+
+    flow = order_flow.build("FPT.VN", day, config=config,
+                            now=datetime.fromisoformat(f"{day}T16:00:00+07:00"), get=signed_out)
+    rendered = order_flow.render(flow)
+
+    assert "120" in rendered
+    put_through_line = next(line for line in rendered.splitlines() if line.startswith("Put-through:"))
+    assert "DATA_UNAVAILABLE" in put_through_line
+    assert "tradingagents login tcbs" in put_through_line
+    assert len(requests) == 1
+
+
+def test_unexpected_put_through_error_uses_safe_reason_and_does_not_leak_vendor_text(monkeypatch, tmp_path):
+    from tradingagents import collect
+
+    config = {"market_db_path": str(tmp_path / "absent.db"), "results_dir": str(tmp_path)}
+    data = order_flow._Data(sessions=["2026-11-06"])
+    monkeypatch.setattr(collect, "fetch_flow", lambda *args: collect.Item(
+        "FPT", args[2], "flow_15m", "empty", "", [], 1))
+    monkeypatch.setattr(collect, "fetch_month", lambda *args: collect.Item(
+        "FPT", args[1], "flow_ratio_1d", "empty", "", [], 1))
+    monkeypatch.setattr(collect, "fetch_deals", lambda *args: (_ for _ in ()).throw(
+        RuntimeError("secret-token-vendor-payload")))
+    monkeypatch.setattr(collect, "fetch_ticks", lambda *args: collect.Item(
+        "FPT", args[2], "ticks", "empty", "", [], 1))
+
+    order_flow._fetch_missing(data, "FPT", "2026-11-06", order_flow._Client(get=lambda *args: {}), config,
+                              datetime.fromisoformat("2026-11-06T16:00:00+07:00"))
+
+    assert data.missing["put_through"] == "TCBS returned an unexpected answer"
+    assert "secret-token-vendor-payload" not in str(data.missing)
 
 
 def test_clients_share_eight_per_second_pacing_across_threads(monkeypatch):

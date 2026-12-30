@@ -91,6 +91,7 @@ class _Data:
     floor_status_day: str | None = None
     missing: dict[str, str] = field(default_factory=dict)
     session_status: str | None = None
+    items: list = field(default_factory=list)
 
 
 def _code(symbol: str) -> str:
@@ -410,7 +411,7 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
     preceding_weekday = _preceding_weekday(now)
     if pre_open_or_weekend:
         data.session_status = "not_yet" if now.weekday() < 5 else "no_session"
-    if stored_today and not live_session and not probe_unknown_bare or (
+    if stored_today and not live_session and _collection_complete(config, code, today) and not probe_unknown_bare or (
             pre_open_or_weekend and data.sessions and data.sessions[0] == preceding_weekday and not probe_unknown_bare):
         return
 
@@ -503,20 +504,20 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
             except NoMarketDataError:
                 if not bar_days and probe_unknown_bare and not has_listing_data:
                     raise
-                return
-            row = next((row for row in quote.get("rows", []) if row.get("symbol") == code), None)
-            if row and quote.get("trading_date") == today:
-                data.summaries.append(_board_summary(row, today))
+                quote = None
+            if quote:
+                row = next((row for row in quote.get("rows", []) if row.get("symbol") == code), None)
+                if row and quote.get("trading_date") == today:
+                    data.summaries.append(_board_summary(row, today))
     elif rank.session_closed(session, now):
-        if asked_board and not quote:
-            return
-        try:
-            quote = quote or tcbs_market.board(tickers=[code], get=client.call)
-        except NoMarketDataError:
-            if not has_listing_data and not bar_days:
-                raise
-            return
-        row = next((row for row in quote.get("rows", []) if row.get("symbol") == code), None)
+        if not (asked_board and not quote):
+            try:
+                quote = quote or tcbs_market.board(tickers=[code], get=client.call)
+            except NoMarketDataError:
+                if not has_listing_data and not bar_days:
+                    raise
+                quote = None
+        row = next((row for row in quote.get("rows", []) if row.get("symbol") == code), None) if quote else None
         if row and quote.get("trading_date") == session:
             session_bars = [r for r in bars if len(r) > 7 and r[2] == session]
             item = collect.summary_item(code, session, row, quote["trading_date"], len(session_bars),
@@ -527,6 +528,146 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
                         " bid1_price bid1_volume bid2_price bid2_volume bid3_price bid3_volume"
                         " ask1_price ask1_volume ask2_price ask2_volume ask3_price ask3_volume").split()
                 data.summaries.append(dict(zip(keys, values), source="board"))
+            else:
+                data.missing["day_summary"] = item.detail or item.status
+    _fetch_missing(data, code, session, client, config, now, bars)
+
+
+def _fetch_missing(data: _Data, code: str, day: str, client: _Client, config: dict, now: datetime,
+                   bars: list[tuple] = ()) -> None:
+    """Fetch today's unstored parts through collect's shared checks, without writing them."""
+    from contextlib import closing
+    from tradingagents import collect
+    from tradingagents.dataflows.vendors import tcbs_market
+
+    if day != now.date().isoformat() or now.hour < 9 or now.weekday() >= 5:
+        return
+    statuses = {}
+    before = {}
+    bar_count, bar_volume = 0, 0.0
+    path = collect.db_path(config)
+    try:
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1.0)) as conn:
+            statuses = {(row[0], row[1]): row[2] for row in conn.execute(
+                "SELECT symbol, kind, status FROM collect_runs WHERE day = ?", (day,))}
+            bar_count, bar_volume = conn.execute(
+                "SELECT COUNT(*), COALESCE(TOTAL(volume), 0) FROM bars_1m WHERE symbol = ? AND day = ?",
+                (code, day)).fetchone()
+            for floor in tcbs_market.FLOORS:
+                prior = conn.execute("SELECT symbol, price, volume, value, time, accumulated_value FROM put_through "
+                                     "WHERE floor = ? AND day = (SELECT MAX(day) FROM put_through "
+                                     "WHERE floor = ? AND day < ?) ORDER BY seq", (floor, floor, day)).fetchall()
+                before[floor] = prior
+    except (sqlite3.Error, OSError):
+        pass
+    session_bars = [row for row in bars if len(row) > 7 and row[2] == day]
+    if session_bars:
+        bar_count = len(session_bars)
+        bar_volume = sum((row[7] or 0) for row in session_bars)
+
+    if statuses.get((code, "flow_15m")) not in ("ok", "empty"):
+        item = collect.fetch_flow(client, code, day, bar_volume)
+        data.items.append(item)
+        if item.status in ("ok", "partial"):
+            data.windows.extend([dict(zip(("symbol", "day", "investor_group", "time", "buy_volume", "sell_volume",
+                                           "buy_total", "sell_total", "buy_ratio", "sell_ratio", "buy_sell_ratio"), row),
+                                   source="bsa-ext") for row in item.rows])
+        else:
+            data.missing["flow_15m"] = item.detail or item.status
+
+    recent = {row.get("day") if isinstance(row, dict) else row[0]
+              for row in data.ratios
+              if (row.get("investor_group") if isinstance(row, dict) else row[2]) == "all"}
+    weekdays = []
+    cursor = date.fromisoformat(day) - timedelta(days=1)
+    while len(weekdays) < 20:
+        if cursor.weekday() < 5:
+            weekdays.append(cursor.isoformat())
+        cursor -= timedelta(days=1)
+    has_today_ok = statuses.get((code, "flow_ratio_1d")) == "ok"
+    needs_month = not has_today_ok and (not weekdays or not set(weekdays).issubset(recent))
+    if needs_month:
+        item = collect.fetch_month(client, code, day, now)
+        data.items.append(item)
+        if item.rows:
+            data.ratios.extend([dict(zip(("symbol", "day", "investor_group", "buy_ratio", "sell_ratio",
+                                          "buy_sell_ratio", "source"), row)) for row in item.rows])
+        if item.status not in ("ok", "partial"):
+            data.missing["flow_ratio_1d"] = item.detail or item.status
+
+    for floor in tcbs_market.FLOORS:
+        if statuses.get((floor, "put_through")) in ("ok", "empty"):
+            data.floor_statuses[floor] = statuses[(floor, "put_through")]
+            data.floor_status_day = day
+            continue
+        try:
+            if now.hour < 15:
+                item = _fetch_live_deals(client, floor, day, now, before.get(floor, []))
+            else:
+                item = collect.fetch_deals(client, floor, day, now, before.get(floor, []))
+            data.items.append(item)
+            data.floor_statuses[floor] = item.status
+            data.floor_status_day = day
+            if item.rows:
+                data.put_through.extend([dict(zip(("floor", "day", "seq", "symbol", "price", "volume", "value",
+                                                   "time", "accumulated_value"), row), source="put_through")
+                                         for row in item.rows])
+        except Exception as exc:
+            data.missing["put_through"] = str(exc) or type(exc).__name__
+
+    if statuses.get((code, "ticks")) not in ("ok", "empty") and bar_count:
+        item = collect.fetch_ticks(client, code, day, bar_volume)
+        data.items.append(item)
+        if item.rows:
+            data.trades.extend([dict(zip(("symbol", "day", "seq", "time", "price", "volume", "side", "buy_total",
+                                          "sell_total"), row), source="ticks") for row in item.rows])
+        elif item.status != "empty":
+            data.missing["ticks"] = item.detail or item.status
+
+
+def _fetch_live_deals(client: _Client, floor: str, day: str, now: datetime, before: list[tuple]):
+    """Accept a live floor list only when its clock times are current and it changed."""
+    from tradingagents.collect import Item
+    from tradingagents.dataflows.vendors import tcbs_market
+
+    start = client.requests
+    matches = tcbs_market.put_through(floor, get=client.call)["matches"]
+    rows = [(row["symbol"], row["price"], row["volume"], row["value"], row["time"], row["accumulated_value"])
+            for row in matches]
+    future = False
+    for row in matches:
+        try:
+            stamp = datetime.strptime(row["time"], "%H:%M:%S").time()
+        except (TypeError, ValueError):
+            future = True
+            break
+        if stamp > now.time().replace(tzinfo=None):
+            future = True
+            break
+    if future or rows == before:
+        return Item(floor, day, "put_through", "mismatch", "live floor list is future-dated or unchanged", [],
+                    client.requests - start)
+    kept = [(floor, day, seq, *row) for seq, row in enumerate(rows)]
+    status = "ok" if kept else "empty"
+    return Item(floor, day, "put_through", status, "", kept, client.requests - start)
+
+
+def _collection_complete(config: dict, code: str, day: str) -> bool:
+    """Whether collect already answered every day-scoped part for this listing and its floors."""
+    from contextlib import closing
+    from tradingagents import collect
+    from tradingagents.dataflows.vendors.tcbs_market import FLOORS
+
+    try:
+        with closing(sqlite3.connect(collect.db_path(config).resolve().as_uri() + "?mode=ro", uri=True,
+                                     timeout=1.0)) as conn:
+            statuses = {(symbol, kind): status for symbol, kind, status in conn.execute(
+                "SELECT symbol, kind, status FROM collect_runs WHERE day = ?", (day,))}
+        required = ((code, "ticks"), (code, "flow_15m"), (code, "day_summary"), (code, "flow_ratio_1d"),
+                    *((floor, "put_through") for floor in FLOORS))
+        return all(statuses.get(key) in ("ok", "empty") for key in required)
+    except (sqlite3.Error, OSError):
+        return False
 
 
 def _board_summary(row: dict, day: str) -> dict:
@@ -583,7 +724,10 @@ def _build(symbol, as_of, *, config=None, now=None, get=None, fetch=True, large_
         except NoMarketDataError:
             raise
         except VendorError as exc:
-            data.missing["rest"] = str(exc)
+            reason = str(exc) or "TCBS request failed"
+            if isinstance(exc, VendorNotConfiguredError):
+                reason += "; run tradingagents login tcbs"
+            data.missing["rest"] = reason
         except Exception as exc:
             # Bad vendor payloads and optional local stream failures affect only this source.
             logger.warning("TCBS order-flow data unavailable (%s)", type(exc).__name__)
@@ -610,6 +754,21 @@ def _build(symbol, as_of, *, config=None, now=None, get=None, fetch=True, large_
         result["average_price"] = _average_price(data, day)
         result["order_book"] = _order_book(data, day, provisional, live and day == today)
         result["put_through"] = _put_through(data, day)
+    missing_reason = data.missing.get("rest")
+    part_reasons = {
+        "active": data.missing.get("flow_15m", missing_reason),
+        "intraday": data.missing.get("flow_15m", missing_reason),
+        "groups": data.missing.get("flow_15m", missing_reason),
+        "foreign": missing_reason,
+        "large_trades": data.missing.get("ticks", missing_reason),
+        "price_levels": data.missing.get("ticks", missing_reason),
+        "average_price": data.missing.get("ticks", missing_reason),
+        "order_book": missing_reason,
+        "put_through": data.missing.get("put_through", missing_reason),
+    }
+    for name, reason in part_reasons.items():
+        if reason and isinstance(result.get(name), dict) and _is_missing(result[name]):
+            result[name]["missing"] = f"DATA_UNAVAILABLE: {reason}"
     if any("missing" not in result[part] for part in
            ("active", "intraday", "groups", "foreign", "large_trades", "price_levels", "average_price",
             "order_book", "put_through")):

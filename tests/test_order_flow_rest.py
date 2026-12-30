@@ -141,6 +141,55 @@ def test_complete_closed_collect_session_does_not_send_rest_requests(monkeypatch
     assert client.requests == 0
 
 
+def test_complete_friday_collection_on_saturday_does_not_send_rest_requests(monkeypatch, tmp_path):
+    from tradingagents import collect
+    from tradingagents.dataflows.vendors import tcbs_market
+
+    config = {"market_db_path": str(tmp_path / "market.db"), "results_dir": str(tmp_path)}
+    conn = collect.connect(config)
+    rows = [("FPT", "2026-11-06", kind, "ok") for kind in
+            ("ticks", "flow_15m", "day_summary", "flow_ratio_1d")]
+    rows.extend((floor, "2026-11-06", "put_through", "empty") for floor in tcbs_market.FLOORS)
+    conn.executemany("INSERT INTO collect_runs (symbol, day, kind, status, rows, requests, detail, at) "
+                     "VALUES (?, ?, ?, ?, 0, 0, '', '')", rows)
+    conn.commit()
+    conn.close()
+    data = order_flow._Data(sessions=["2026-11-06"])
+    client = order_flow._Client(get=lambda *args: pytest.fail("complete Friday must not call REST on Saturday"))
+
+    order_flow._populate_rest(data, "FPT", client, config,
+                              datetime.fromisoformat("2026-11-07T12:00:00+07:00"), "2026-11-07")
+
+    assert client.requests == 0
+
+
+def test_rejected_board_summary_keeps_collect_validation_reason(monkeypatch, tmp_path):
+    from tradingagents import collect
+    from tradingagents.dataflows.vendors import tcbs_market
+
+    config = {"market_db_path": str(tmp_path / "market.db"), "results_dir": str(tmp_path)}
+    data = order_flow._Data(sessions=["2026-11-06"])
+    monkeypatch.setattr(tcbs_market, "board", lambda **kwargs: {
+        "trading_date": "2026-11-06", "rows": [{"symbol": "FPT", "average": 100}]
+    })
+    monkeypatch.setattr(collect, "summary_item", lambda *args: collect.Item(
+        "FPT", "2026-11-06", "day_summary", "mismatch", "board trading date does not match", [], 1))
+    monkeypatch.setattr(collect, "fetch_flow", lambda *args: collect.Item(
+        "FPT", args[2], "flow_15m", "empty", "", [], 1))
+    monkeypatch.setattr(collect, "fetch_month", lambda *args: collect.Item(
+        "FPT", args[2], "flow_ratio_1d", "ok", "", [], 1))
+    monkeypatch.setattr(collect, "fetch_deals", lambda *args: collect.Item(
+        args[1], args[2], "put_through", "empty", "", [], 1))
+    monkeypatch.setattr(collect, "fetch_ticks", lambda *args: collect.Item(
+        "FPT", args[2], "ticks", "empty", "", [], 1))
+
+    order_flow._populate_rest(data, "FPT", order_flow._Client(get=lambda *args: {}), config,
+                              datetime.fromisoformat("2026-11-06T16:00:00+07:00"), "2026-11-06")
+
+    assert not data.summaries
+    assert data.missing.get("day_summary") == "board trading date does not match"
+
+
 def test_live_month_recheck_handles_stored_ratio_rows(monkeypatch, tmp_path):
     from tradingagents import collect
 

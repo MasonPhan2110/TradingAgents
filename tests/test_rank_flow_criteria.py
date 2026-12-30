@@ -184,3 +184,18 @@ def test_a_failure_reading_flow_ends_as_the_missing_data_case(ranked, monkeypatc
     assert all(p.count(money_flow.MISSING_ONE) == 1 for p in _card_prompts(ranked).values())
     assert _cio_prompt(ranked).count(money_flow.MISSING_ALL) == 1
     assert result.regime.count(money_flow.MISSING_ALL) == 1
+
+
+@pytest.mark.parametrize("held", [False, True])
+def test_a_basket_with_flow_is_never_said_to_have_none_in_the_brief(ranked, held):
+    # VIC is in the basket, dropped by its card, so never shortlisted; it is the only listing with data.
+    make_market_db(ranked.config, symbols=["VIC"], days=DAYS)
+    book = _book()
+    if held:
+        book.positions[0].ticker = "VIC.VN"
+    result = rank.run("VN30", as_of=AS_OF, top=3, size=4, config=ranked.config, book=book, context=False)
+    assert "VIC" not in result.shortlist
+    assert f"1/{len(BASKET)} listings" in result.regime          # the basket does have data
+    brief = _cio_prompt(ranked)
+    assert (f"- Money flow: {HEADING}" in brief) is held
+    assert money_flow.MISSING_ALL not in brief

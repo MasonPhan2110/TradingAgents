@@ -413,7 +413,11 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
     if pre_open_or_weekend:
         data.session_status = "not_yet" if now.weekday() < 5 else "no_session"
     complete_session = (data.sessions[0] if data.sessions else None)
-    if (not live_session and complete_session and _collection_complete(config, code, complete_session)
+    complete = (complete_session and "store" not in data.missing
+                and _collection_complete(config, code, complete_session))
+    complete_is_current = (complete_session == today and rank.session_closed(today, now))
+    complete_is_nearest = pre_open_or_weekend and complete_session == preceding_weekday
+    if (not live_session and complete and (complete_is_current or complete_is_nearest)
             and not probe_unknown_bare):
         return
 
@@ -437,7 +441,8 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
 
     if pre_open_or_weekend:
         data.session_status = "not_yet" if now.weekday() < 5 else "no_session"
-    stored_count, _, latest_bar = _stored_bar_stats(config, code, today)
+    stored_count, _, latest_bar = ((0, 0.0, None) if "store" in data.missing
+                                   else _stored_bar_stats(config, code, today))
     bars_are_current = stored_count > 0 and (not live_session or
         (latest_bar is not None and latest_bar >= (now - timedelta(minutes=5)).strftime("%Y-%m-%d %H:%M")))
     try:
@@ -518,8 +523,9 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
                 if row and quote.get("trading_date") == today:
                     data.summaries.append(_board_summary(row, today))
     elif rank.session_closed(session, now):
-        has_stored_summary = any(row.get("symbol") == code and row.get("day") == session
-                                 for row in data.summaries) or _part_held(config, code, session, "day_summary")
+        has_stored_summary = (any(row.get("symbol") == code and row.get("day") == session
+                                  for row in data.summaries) or
+                              ("store" not in data.missing and _part_held(config, code, session, "day_summary")))
         if not has_stored_summary and not (asked_board and not quote):
             try:
                 quote = quote or tcbs_market.board(tickers=[code], get=client.call)
@@ -530,7 +536,7 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
         row = next((row for row in quote.get("rows", []) if row.get("symbol") == code), None) if quote else None
         if row and quote.get("trading_date") == session:
             session_bars = [r for r in bars if len(r) > 7 and r[2] == session]
-            if not session_bars:
+            if not session_bars and "store" not in data.missing:
                 try:
                     with closing(sqlite3.connect(collect.db_path(config).resolve().as_uri() + "?mode=ro",
                                                  uri=True, timeout=1.0)) as conn:
@@ -562,6 +568,8 @@ def _fetch_missing(data: _Data, code: str, day: str, client: _Client, config: di
     from tradingagents import collect
     from tradingagents.dataflows.vendors import tcbs_market
 
+    if "store" in data.missing:
+        return
     if day > now.date().isoformat():
         return
     if day != now.date().isoformat() and _collection_complete(config, code, day):

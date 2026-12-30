@@ -926,6 +926,8 @@ def _build(symbol, as_of, *, config=None, now=None, get=None, fetch=True, large_
         until = _preceding_weekday(now)
     config = get_config() if config is None else config
     data = _stored(collect.db_path(config), code, until)
+    if "store" in data.missing and collect.db_path(config).exists():
+        logger.warning("Could not read market.db for TCBS order-flow data")
     if live and (now.hour < 9 or now.weekday() >= 5):
         data.session_status = "not_yet" if now.weekday() < 5 else "no_session"
     if live and not fetch and now.weekday() < 5 and rank.session_open(today, now) and "store" not in data.missing:
@@ -1011,6 +1013,12 @@ def _build(symbol, as_of, *, config=None, now=None, get=None, fetch=True, large_
     summary_reason = data.missing.get("day_summary") or missing_reason
     if summary_reason and isinstance(result.get("foreign"), dict) and result["foreign"].get("buy_volume") is None:
         result["foreign"]["day_missing"] = f"DATA_UNAVAILABLE: {summary_reason}"
+    if (live and fetch and day == today and rank.session_closed(today, now)
+            and data.items and ("store" not in data.missing or not collect.db_path(config).exists())):
+        try:
+            collect.keep(config, data.items, bars=data.bars, wait=4)
+        except (sqlite3.Error, OSError) as exc:
+            logger.warning("Could not save TCBS order-flow data (%s)", type(exc).__name__)
     if any("missing" not in result[part] for part in
            ("active", "intraday", "groups", "foreign", "large_trades", "price_levels", "average_price",
             "order_book", "put_through")):

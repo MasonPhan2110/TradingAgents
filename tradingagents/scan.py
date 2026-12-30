@@ -395,7 +395,7 @@ def _sell_window_state(now: datetime, rows: list[dict]) -> tuple[list[dict] | No
         return None, len(finished) >= 30
     end = complete[-1]
     if finished.index(finished[-1]) - finished.index(end) > 3:
-        return None, schedule.index(end) >= 29
+        return None, True
     end_index = schedule.index(end)
     if end_index < 29:
         return None, False

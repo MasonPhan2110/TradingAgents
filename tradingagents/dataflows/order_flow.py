@@ -122,6 +122,10 @@ def _read(conn: sqlite3.Connection, query: str, params=()) -> list[dict]:
     return [dict(row) for row in conn.execute(query, params)]
 
 
+def _stored_tables(conn: sqlite3.Connection) -> set[str]:
+    return {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+
+
 def _sessions(conn: sqlite3.Connection, tables: set[str], until: str) -> list[str]:
     days = set()
     if "bars_1m" in tables:
@@ -150,7 +154,7 @@ def _stored(path: Path, symbol: str, until: str) -> _Data:
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1.0)) as conn:
             conn.row_factory = sqlite3.Row
             conn.execute("BEGIN")
-            tables = {row["name"] for row in _read(conn, "SELECT name FROM sqlite_master WHERE type = 'table'")}
+            tables = _stored_tables(conn)
             sessions = _sessions(conn, tables, until)
             if not sessions:
                 return _Data()
@@ -643,17 +647,8 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
             session_bars = [r for r in bars if len(r) > 7 and r[2] == session]
             if not session_bars and data.snapshot_day == session:
                 bar_count, bar_volume = data.stored_bar_count, data.stored_bar_volume
-            elif not session_bars and "store" not in data.missing:
-                try:
-                    with closing(sqlite3.connect(collect.db_path(config).resolve().as_uri() + "?mode=ro",
-                                                 uri=True, timeout=1.0)) as conn:
-                        count, volume = conn.execute(
-                            "SELECT COUNT(*), COALESCE(TOTAL(volume), 0) FROM bars_1m WHERE symbol = ? AND day = ?",
-                            (code, session)).fetchone()
-                    bar_count, bar_volume = count, volume
-                except (sqlite3.Error, OSError):
-                    data.store_locked = True
-                    bar_count, bar_volume = 0, 0
+            elif not session_bars and "store" not in data.missing and not data.store_locked:
+                bar_count, bar_volume, _ = _stored_bar_stats(config, code, session, data)
             else:
                 bar_count, bar_volume = len(session_bars), sum((r[7] or 0) for r in session_bars)
             try:
@@ -700,16 +695,21 @@ def _fetch_missing(data: _Data, code: str, day: str, client: _Client, config: di
         path = collect.db_path(config)
         try:
             with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1.0)) as conn:
-                statuses = {(row[0], row[1]): row[2] for row in conn.execute(
-                    "SELECT symbol, kind, status FROM collect_runs WHERE day = ?", (day,))}
-                bar_count, bar_volume = conn.execute(
-                    "SELECT COUNT(*), COALESCE(TOTAL(volume), 0) FROM bars_1m WHERE symbol = ? AND day = ?",
-                    (code, day)).fetchone()
-                for floor in tcbs_market.FLOORS:
-                    prior = conn.execute("SELECT symbol, price, volume, value, time, accumulated_value FROM put_through "
-                                         "WHERE floor = ? AND day = (SELECT MAX(day) FROM put_through "
-                                         "WHERE floor = ? AND day < ?) ORDER BY seq", (floor, floor, day)).fetchall()
-                    before[floor] = prior
+                conn.execute("BEGIN")
+                tables = _stored_tables(conn)
+                if "collect_runs" in tables:
+                    statuses = {(row[0], row[1]): row[2] for row in conn.execute(
+                        "SELECT symbol, kind, status FROM collect_runs WHERE day = ?", (day,))}
+                if "bars_1m" in tables:
+                    bar_count, bar_volume = conn.execute(
+                        "SELECT COUNT(*), COALESCE(TOTAL(volume), 0) FROM bars_1m WHERE symbol = ? AND day = ?",
+                        (code, day)).fetchone()
+                if "put_through" in tables:
+                    for floor in tcbs_market.FLOORS:
+                        prior = conn.execute("SELECT symbol, price, volume, value, time, accumulated_value FROM put_through "
+                                             "WHERE floor = ? AND day = (SELECT MAX(day) FROM put_through "
+                                             "WHERE floor = ? AND day < ?) ORDER BY seq", (floor, floor, day)).fetchall()
+                        before[floor] = prior
         except (sqlite3.Error, OSError):
             data.store_locked = True
     session_bars = [row for row in bars if len(row) > 7 and row[2] == day]
@@ -918,6 +918,9 @@ def _stored_bar_stats(config: dict, symbol: str, day: str, data: _Data | None = 
     try:
         with closing(sqlite3.connect(collect.db_path(config).resolve().as_uri() + "?mode=ro", uri=True,
                                      timeout=1.0)) as conn:
+            conn.execute("BEGIN")
+            if "bars_1m" not in _stored_tables(conn):
+                return 0, 0.0, None
             count, volume, latest = conn.execute(
                 "SELECT COUNT(*), COALESCE(TOTAL(volume), 0), MAX(ts) FROM bars_1m WHERE symbol = ? AND day = ?",
                 (symbol, day)).fetchone()

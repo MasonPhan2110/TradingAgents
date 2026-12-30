@@ -49,7 +49,8 @@ class Flow:
         room_day = f" ({room.get('day')})" if isinstance(room, dict) and room.get("day") and room.get("day") != day else ""
         lines = [
             f"Latest session {day}: buy ratio {_value_or_unavailable(ratio)}; 5-session average {averages.split('; ')[0]}; 20-session average {averages.split('; ')[1]}"
-            + (f" (from websocket, {active.get('minutes')} minutes)." if active.get("source") == "stream" else "."),
+            + (f" (from websocket, {active.get('minutes')} minutes)."
+               if active.get("day", {}).get("source") == "stream" and _is_number(active.get("minutes")) else "."),
             f"Large institutions (shark) net: latest {_with_unit(shark_values.split('; ')[0], 'shares')}; 5-session {_with_unit(shark_values.split('; ')[1], 'shares')}; 20-session {_with_unit(shark_values.split('; ')[2], 'shares')}.",
             f"Foreign net: latest {_with_unit(foreign_values.split('; ')[0], 'shares')}; 5-session {_with_unit(foreign_values.split('; ')[1], 'shares')}; 20-session {_with_unit(foreign_values.split('; ')[2], 'shares')}.",
             f"Foreign room: {_value_or_unavailable(room_text)}{room_day} shares.",
@@ -81,8 +82,10 @@ class Flow:
         bought = max((item for item in shark_values if item[1] > 0), key=lambda item: item[1], default=None)
         sold = min((item for item in shark_values if item[1] < 0), key=lambda item: item[1], default=None)
         missing_value = len(matching) - len(foreign_values)
+        ratio_line = (f"Buy ratio above 0.5: {sum(v > 0.5 for v in ratios)}/{len(ratios)}."
+                      if ratios else "Buy ratio above 0.5: unavailable.")
         lines = [f"Basket money flow: {len(matching)}/{len(symbols)} listings with data (latest session {basket_day}).",
-                 f"Buy ratio above 0.5: {sum(v > 0.5 for v in ratios)}/{len(ratios) or 0}.",
+                 ratio_line,
                  f"Foreign net value: {_value_or_unavailable(_number(foreign_total))} VND" + (f"; {missing_value} listing(s) missing price or foreign value." if missing_value else ".")]
         if bought:
             lines.append(f"Largest institutional buying: {bought[0]} {_number(bought[1])} VND.")
@@ -192,7 +195,7 @@ def _figure(value, kind):
 def _period_value(part, kind, label=None):
     if isinstance(part, (int, float)):
         return _figure(part, kind) or "unavailable"
-    if not isinstance(part, dict) or part.get("missing"):
+    if not isinstance(part, dict) or isinstance(part.get("missing"), str):
         return "unavailable"
     value = part.get("value")
     if value is None:

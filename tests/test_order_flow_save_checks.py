@@ -251,3 +251,45 @@ def test_lock_after_partial_store_read_keeps_and_does_not_refetch_stored_figures
     assert [path for path, _ in calls] == expected_calls
     assert all(path not in (tcbs_market.PUT_THROUGH_PATH,) and not path.endswith(("/bsa-ext", "/his/paging"))
                for path, _ in calls)
+
+
+BEFORE = "2026-11-05"  # the Thursday before DAY
+
+
+def test_an_earlier_day_held_in_the_store_does_not_stand_for_today(tmp_path):
+    """AC-23: yesterday's complete records must not stop today's parts being asked for and saved."""
+    config = _config(tmp_path)
+    order_flow.build("FPT.VN", DAY, config=config, now=_at("16:00"), get=_served())
+    with sqlite3.connect(collect.db_path(config)) as conn:
+        for table in ("bars_1m", "ticks", "flow_15m", "day_summary", "put_through", "collect_runs"):
+            conn.execute(f"UPDATE {table} SET day = ? WHERE day = ?", (BEFORE, DAY))
+        conn.execute("UPDATE bars_1m SET ts = REPLACE(ts, ?, ?)", (DAY, BEFORE))
+        conn.execute("UPDATE put_through SET volume = 400")  # yesterday's list differs from today's
+    calls = []
+
+    live = order_flow.build("FPT.VN", DAY, config=config, now=_at("16:00"), get=_served(calls))
+
+    assert any(path.endswith("/bsa-ext") for path in calls)
+    assert any(path.endswith("/his/paging") for path in calls)
+    assert calls.count(tcbs_market.PUT_THROUGH_PATH) == 3
+    assert live["session_day"] == DAY
+    assert live["active"]["day"]["buy_volume"] == 1200
+    assert live["large_trades"]["count"] == 1
+    assert live["put_through"]["volume"] == 500
+
+
+def test_an_earlier_days_list_is_not_saved_as_todays(tmp_path):
+    """AC-23: only what passes collect's checks is saved; an unchanged floor list does not."""
+    config = _config(tmp_path)
+    order_flow.build("FPT.VN", DAY, config=config, now=_at("16:00"), get=_served())
+    with sqlite3.connect(collect.db_path(config)) as conn:
+        conn.execute("UPDATE put_through SET day = ?", (BEFORE,))
+        conn.execute("DELETE FROM collect_runs WHERE kind = 'put_through'")
+
+    live = order_flow.build("FPT.VN", DAY, config=config, now=_at("16:00"), get=_served())
+
+    with sqlite3.connect(collect.db_path(config)) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM put_through WHERE day = ?", (DAY,)).fetchone()[0] == 0
+        assert conn.execute("SELECT status FROM collect_runs WHERE symbol = 'HOSE' AND day = ? "
+                            "AND kind = 'put_through'", (DAY,)).fetchone()[0] == "mismatch"
+    assert "missing" in live["put_through"]

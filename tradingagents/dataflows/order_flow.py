@@ -135,7 +135,7 @@ def _sessions(conn: sqlite3.Connection, tables: set[str], until: str) -> list[st
 
 def _stored(path: Path, symbol: str, until: str) -> _Data:
     if not path.exists():
-        return _Data(missing={"store": "No order flow figures were stored on or before the requested day"})
+        return _Data(missing={"store": "No data stored on or before the requested day"})
     try:
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1.0)) as conn:
             conn.row_factory = sqlite3.Row
@@ -383,6 +383,28 @@ def _order_book(data: _Data, day: str, provisional: bool, today: bool) -> dict:
                 imbalance=imbalance)
 
 
+def _fetch_session_bars(collect, client: _Client, code: str, now: datetime, today: str) -> list[tuple]:
+    """Fetch preceding minute pages while a full page still belongs to today."""
+    from tradingagents import rank
+
+    rows = []
+    to = int(now.timestamp())
+    for _ in range(collect.MAX_BAR_PAGES):
+        page = collect.bars_page(client, code, to)
+        if not page:
+            break
+        rows.extend(page)
+        oldest = page[0]
+        if len(page) < collect.BARS_PER_CALL or len(oldest) <= 2 or oldest[2] != today:
+            break
+        try:
+            to = int(datetime.strptime(oldest[1], "%Y-%m-%d %H:%M").replace(
+                tzinfo=rank.HANOI).timestamp()) - 60
+        except (TypeError, ValueError):
+            break
+    return sorted(rows, key=lambda row: row[1])
+
+
 def _put_through(data: _Data, day: str) -> dict:
     deals = [row for row in data.put_through if row.get("day") == day]
     if not deals:
@@ -450,31 +472,7 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
     try:
         # Session evidence from another listing or stream does not prove that
         # this listing's own minute bars are present or current.
-        bars = []
-        if not bars_are_current:
-            to = int(now.timestamp())
-            oldest_seen = None
-            for _ in range(20):
-                page = collect.bars_page(client, code, to)
-                if not page:
-                    break
-                page = [row for row in page if isinstance(row, (tuple, list)) and len(row) > 7]
-                if not page:
-                    break
-                oldest = min(row[1] for row in page if isinstance(row[1], str))
-                if oldest_seen is not None and oldest >= oldest_seen:
-                    break
-                bars.extend(page)
-                oldest_seen = oldest
-                if len(page) < 250:
-                    break
-                try:
-                    oldest_at = datetime.strptime(oldest, "%Y-%m-%d %H:%M").replace(tzinfo=rank.HANOI)
-                except ValueError:
-                    break
-                if oldest_at.date().isoformat() < today:
-                    break
-                to = int(oldest_at.timestamp()) - 1
+        bars = [] if bars_are_current else _fetch_session_bars(collect, client, code, now, today)
     except VendorError:
         raise
     except Exception:
@@ -699,10 +697,14 @@ def _fetch_missing(data: _Data, code: str, day: str, client: _Client, config: di
 def _fetch_live_deals(client: _Client, floor: str, day: str, now: datetime, before: list[tuple]):
     """Accept a live floor list only when its clock times are current and it changed."""
     from tradingagents.collect import Item
+    from tradingagents.dataflows.errors import NoMarketDataError
     from tradingagents.dataflows.vendors import tcbs_market
 
     start = client.requests
-    matches = tcbs_market.put_through(floor, get=client.call)["matches"]
+    try:
+        matches = tcbs_market.put_through(floor, get=client.call)["matches"]
+    except NoMarketDataError:
+        matches = []
     rows = [(row["symbol"], row["price"], row["volume"], row["value"], row["time"], row["accumulated_value"])
             for row in matches]
     future = False

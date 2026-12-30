@@ -122,14 +122,15 @@ def test_live_stored_session_fetches_missing_flow_parts_in_collect_validation_or
     assert data.items and all(item.status in {"ok", "empty"} for item in data.items)
 
 
-def test_closed_collect_session_rechecks_missing_ratio_day(monkeypatch, tmp_path):
+def test_complete_closed_collect_session_rechecks_missing_month_ratios(monkeypatch, tmp_path):
     from tradingagents import collect
     from tradingagents.dataflows import order_flow as module
     from tradingagents.dataflows.vendors import tcbs_market
 
     config = {"market_db_path": str(tmp_path / "market.db"), "results_dir": str(tmp_path)}
     conn = collect.connect(config)
-    # A collected flow part does not stand in for a missing ratio day.
+    # A completed day's collection still needs a month refresh when no
+    # flow_ratio_1d run exists for this exact session day.
     rows = [("FPT", "2026-11-06", kind, "ok") for kind in
             ("ticks", "flow_15m", "day_summary")]
     rows.extend((floor, "2026-11-06", "put_through", "empty") for floor in tcbs_market.FLOORS)
@@ -137,17 +138,40 @@ def test_closed_collect_session_rechecks_missing_ratio_day(monkeypatch, tmp_path
                      "VALUES (?, ?, ?, ?, 0, 0, '', '')", rows)
     conn.commit()
     conn.close()
-    client = module._Client(get=lambda *args: pytest.fail("month fetch is patched below"))
+    data = module._Data(sessions=["2026-11-06"])
+    calls = []
+    monkeypatch.setattr(collect, "bars_page", lambda *args: [])
+    monkeypatch.setattr(tcbs_market, "board", lambda **kwargs: None)
+    monkeypatch.setattr(collect, "fetch_month", lambda *args: (
+        calls.append(args[2]) or collect.Item(args[1], args[2], "flow_ratio_1d", "empty", "", [], 4)))
+    client = module._Client(get=lambda *args: pytest.fail("only the month gap should call REST"))
 
     assert not module._collection_complete(config, "FPT", "2026-11-06")
-    month_calls = []
-    monkeypatch.setattr(collect, "bars_page", lambda *args: [])
-    monkeypatch.setattr(collect, "fetch_month", lambda *args: (
-        month_calls.append(args[2]) or collect.Item("FPT", args[2], "flow_ratio_1d", "empty", "", [], 1)))
-    flow = module.build("FPT.VN", "2026-11-06", config=config,
-                        now=datetime.fromisoformat("2026-11-06T16:00:00+07:00"), get=client.get)
+    module._populate_rest(data, "FPT", client, config,
+                          datetime.fromisoformat("2026-11-06T16:00:00+07:00"), "2026-11-06")
+    assert calls == ["2026-11-06"]
+    assert client.requests == 0
 
-    assert month_calls == ["2026-11-06"]
+
+def test_closed_collect_recheck_keeps_computed_result(monkeypatch, tmp_path):
+    from tradingagents import collect
+    from tradingagents.dataflows import order_flow as module
+    from tradingagents.dataflows.vendors import tcbs_market
+
+    config = {"market_db_path": str(tmp_path / "market.db"), "results_dir": str(tmp_path)}
+    conn = collect.connect(config)
+    rows = [("FPT", "2026-11-06", kind, "ok") for kind in ("ticks", "flow_15m", "day_summary")]
+    rows.extend((floor, "2026-11-06", "put_through", "empty") for floor in tcbs_market.FLOORS)
+    conn.executemany("INSERT INTO collect_runs (symbol, day, kind, status, rows, requests, detail, at) "
+                     "VALUES (?, ?, ?, ?, 0, 0, '', '')", rows)
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(collect, "bars_page", lambda *args: [])
+    monkeypatch.setattr(tcbs_market, "board", lambda **kwargs: None)
+    monkeypatch.setattr(collect, "fetch_month", lambda *args:
+                        collect.Item(args[1], args[2], "flow_ratio_1d", "empty", "", [], 4))
+    flow = module.build("FPT.VN", "2026-11-06", config=config,
+                        now=datetime.fromisoformat("2026-11-06T16:00:00+07:00"), get=lambda *args: {})
     assert flow["session_day"] == "2026-11-06"
 
 

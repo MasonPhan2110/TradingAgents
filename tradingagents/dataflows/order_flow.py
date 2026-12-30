@@ -95,6 +95,7 @@ class _Data:
     missing: dict[str, str] = field(default_factory=dict)
     session_status: str | None = None
     items: list = field(default_factory=list)
+    store_locked: bool = False
 
 
 def _code(symbol: str) -> str:
@@ -481,8 +482,8 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
 
     if pre_open_or_weekend:
         data.session_status = "not_yet" if now.weekday() < 5 else "no_session"
-    stored_count, _, latest_bar = ((0, 0.0, None) if "store" in data.missing
-                                   else _stored_bar_stats(config, code, stored_session))
+    stored_count, _, latest_bar = ((0, 0.0, None) if "store" in data.missing or data.store_locked
+                                   else _stored_bar_stats(config, code, stored_session, data))
     bars_are_current = stored_count > 0 and (not live_session or
         (latest_bar is not None and latest_bar >= (now - timedelta(minutes=5)).strftime("%Y-%m-%d %H:%M")))
     try:
@@ -614,6 +615,7 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
                             (code, session)).fetchone()
                     bar_count, bar_volume = count, volume
                 except (sqlite3.Error, OSError):
+                    data.store_locked = True
                     bar_count, bar_volume = 0, 0
             else:
                 bar_count, bar_volume = len(session_bars), sum((r[7] or 0) for r in session_bars)
@@ -645,7 +647,7 @@ def _fetch_missing(data: _Data, code: str, day: str, client: _Client, config: di
     from tradingagents import collect, rank
     from tradingagents.dataflows.vendors import tcbs_market
 
-    store_readable = "store" not in data.missing
+    store_readable = "store" not in data.missing and not data.store_locked
     if day > now.date().isoformat():
         return
     if store_readable and day != now.date().isoformat() and _collection_complete(config, code, day):
@@ -670,7 +672,7 @@ def _fetch_missing(data: _Data, code: str, day: str, client: _Client, config: di
                                          "WHERE floor = ? AND day < ?) ORDER BY seq", (floor, floor, day)).fetchall()
                     before[floor] = prior
         except (sqlite3.Error, OSError):
-            pass
+            data.store_locked = True
     session_bars = [row for row in bars if len(row) > 7 and row[2] == day]
     if session_bars:
         bar_count = len(session_bars)
@@ -877,7 +879,7 @@ def _part_held(config: dict, symbol: str, day: str, kind: str) -> bool:
         return False
 
 
-def _stored_bar_stats(config: dict, symbol: str, day: str) -> tuple[int, float, str | None]:
+def _stored_bar_stats(config: dict, symbol: str, day: str, data: _Data | None = None) -> tuple[int, float, str | None]:
     from contextlib import closing
     from tradingagents import collect
 
@@ -889,6 +891,8 @@ def _stored_bar_stats(config: dict, symbol: str, day: str) -> tuple[int, float, 
                 (symbol, day)).fetchone()
         return count, volume, latest
     except (sqlite3.Error, OSError):
+        if data is not None:
+            data.store_locked = True
         return 0, 0.0, None
 
 
@@ -926,6 +930,8 @@ def _build(symbol, as_of, *, config=None, now=None, get=None, fetch=True, large_
         until = _preceding_weekday(now)
     config = get_config() if config is None else config
     data = _stored(collect.db_path(config), code, until)
+    if "store" in data.missing and collect.db_path(config).exists():
+        logger.warning("Could not read market.db for TCBS order-flow data")
     if live and (now.hour < 9 or now.weekday() >= 5):
         data.session_status = "not_yet" if now.weekday() < 5 else "no_session"
     if live and not fetch and now.weekday() < 5 and rank.session_open(today, now) and "store" not in data.missing:
@@ -1011,6 +1017,15 @@ def _build(symbol, as_of, *, config=None, now=None, get=None, fetch=True, large_
     summary_reason = data.missing.get("day_summary") or missing_reason
     if summary_reason and isinstance(result.get("foreign"), dict) and result["foreign"].get("buy_volume") is None:
         result["foreign"]["day_missing"] = f"DATA_UNAVAILABLE: {summary_reason}"
+    save_eligible = (live and fetch and day and rank.session_closed(day, now)
+                     and data.items and ("store" not in data.missing or not collect.db_path(config).exists()))
+    if save_eligible and data.store_locked:
+        logger.warning("Could not save TCBS order-flow data because market.db became locked during analysis")
+    elif save_eligible:
+        try:
+            collect.keep(config, data.items, bars=data.bars, wait=4)
+        except (sqlite3.Error, OSError) as exc:
+            logger.warning("Could not save TCBS order-flow data (%s)", type(exc).__name__)
     if any("missing" not in result[part] for part in
            ("active", "intraday", "groups", "foreign", "large_trades", "price_levels", "average_price",
             "order_book", "put_through")):

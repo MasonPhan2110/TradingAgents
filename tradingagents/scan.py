@@ -39,6 +39,12 @@ INDEX_WATCH, INDEX_ACT = -0.015, -0.03
 STOPS_FOR_REPLAN = 3
 BROAD_UP_SHARE = 0.10        # at most this share of the basket up, on a falling index, is a broad fall
 LATE = (14, 15)              # from here a stop is decided today: the closing auction is near
+# Initial estimates, not calibrated against historical data.
+BID_DRY_PRICE = 1.02
+BID_DRY_RATIO = 0.20
+BID_DRY_ASK_VALUE = 1_000_000_000
+FOREIGN_SELL_RATIO = 0.15
+FOREIGN_SELL_VALUE = 10_000_000_000
 
 LEVEL_VI = {"action": "CẦN XỬ LÝ", "watch": "theo dõi", "info": "thông tin"}
 _ORDER = {"action": 0, "watch": 1, "info": 2}
@@ -92,34 +98,42 @@ def _rest_side(row: dict, prefix: str) -> list[dict] | None:
 
     values = []
     received = False
+    malformed = False
     for level in range(1, 4):
         price, volume = row.get(f"{prefix}Price0{level}"), row.get(f"{prefix}Qtty0{level}")
         price, volume = (tcbs._number(price), tcbs._number(volume))
         if price is not None or volume is not None:
             received = True
-        if price is None or volume is None:
-            values.append(None)
-        else:
-            values.append({"price": price, "volume": volume})
-    return values if received and all(value is not None for value in values) else (values if received else None)
+        malformed |= price is not None and volume is None
+        values.append(None if price is None or volume is None else {"price": price, "volume": volume})
+    return values if received and not malformed else None
 
 
 def _stream_side(row: dict, side: str) -> list[dict] | None:
+    from tradingagents.dataflows.vendors import tcbs
+
     values = []
     received = False
+    malformed = False
     for level in range(1, 4):
         price, volume = row.get(f"{side}{level}_price"), row.get(f"{side}{level}_volume")
+        price, volume = tcbs._number(price), tcbs._number(volume)
         if price is not None or volume is not None:
             received = True
+        malformed |= price is not None and volume is None
         values.append(None if price is None or volume is None else {"price": price, "volume": volume})
-    return values if received else None
+    return values if received and not malformed else None
 
 
 def _stream_quote(row: dict) -> dict:
-    return {"price": row.get("price") or row.get("reference"), "ref": row.get("reference"),
-            "ceil": row.get("ceiling"), "floor": row.get("floor"), "high": None, "low": None,
-            "volume": row.get("volume_total"), "foreign_buy": row.get("foreign_buy"),
-            "foreign_sell": row.get("foreign_sell"), "bids": _stream_side(row, "bid"),
+    from tradingagents.dataflows.vendors import tcbs
+
+    price = tcbs._number(row.get("price")) or tcbs._number(row.get("reference"))
+    return {"price": price, "ref": tcbs._number(row.get("reference")),
+            "ceil": tcbs._number(row.get("ceiling")), "floor": tcbs._number(row.get("floor")),
+            "high": None, "low": None, "volume": tcbs._number(row.get("volume_total")),
+            "foreign_buy": tcbs._number(row.get("foreign_buy")),
+            "foreign_sell": tcbs._number(row.get("foreign_sell")), "bids": _stream_side(row, "bid"),
             "asks": _stream_side(row, "ask"), "source": "websocket"}
 
 
@@ -158,6 +172,7 @@ def _known_basket(config: dict, basket: str, day: str) -> list[str]:
 
 def _websocket_quotes(config: dict, basket: str, symbols: list[str], day: str, now: datetime) -> tuple[dict, list[str]]:
     from tradingagents import collect, market_stream
+    from tradingagents.dataflows.vendors import tcbs
 
     try:
         stored, _minutes = market_stream.scan_state(collect.db_path(config), day, now=now, symbols=symbols)
@@ -168,8 +183,11 @@ def _websocket_quotes(config: dict, basket: str, symbols: list[str], day: str, n
     use_stream = rank.session_open(day, now) and day == now.date().isoformat()
     known = set(_known_basket(config, basket, day))
     for code, row in stored.items():
+        parsed = {key: tcbs._number(row.get(key)) for key in ("price", "reference", "ceiling", "floor")}
+        price_is_damaged = row.get("price") is not None and parsed["price"] is None
+        has_levels = all(parsed[key] is not None for key in ("reference", "ceiling", "floor"))
         if use_stream and row.get("day") == day and row.get("age") is not None and row["age"] <= 60 \
-                and all(row.get(key) is not None for key in ("reference", "ceiling", "floor")):
+                and not price_is_damaged and has_levels:
             fresh[code] = {**_stream_quote(row), "in_basket": code in known}
     return fresh, [code for code in symbols if code not in fresh]
 
@@ -343,6 +361,54 @@ def evaluate(w: rank.Watch | None, held: dict[str, dict], table: dict[str, dict]
     return rows, alerts, replan
 
 
+def flow_alerts(rows: list[dict], live: dict[str, dict], day: str, now: datetime,
+                minutes: dict[str, list[dict]] | None = None) -> tuple[list[Alert], str | None]:
+    """Raise the two book/foreign-flow alerts that can be computed without a request."""
+    if not rank.session_open(day, now):
+        return [], None
+    continuous = (now.hour, now.minute) >= (9, 15) and (
+        (now.hour, now.minute) < (11, 30) or (now.hour, now.minute) >= (13, 0) and (now.hour, now.minute) < (14, 30)
+    )
+    alerts, missing = [], []
+    for item in rows:
+        symbol, price = item.get("symbol"), item.get("price")
+        quote = live.get(symbol) or {}
+        near_floor = (continuous and price is not None and quote.get("floor") is not None
+                      and price <= quote["floor"] * BID_DRY_PRICE)
+        if near_floor:
+            bids, asks = quote.get("bids"), quote.get("asks")
+            if bids is None or asks is None:
+                missing.append(symbol)
+            else:
+                ask_levels = [level for level in asks if level is not None and level["volume"]]
+                bid_levels = [level for level in bids if level is not None and level["volume"]]
+                ask_value = sum(level["price"] * level["volume"] for level in ask_levels)
+                bid_volume = sum(level["volume"] for level in bid_levels)
+                ask_volume = sum(level["volume"] for level in ask_levels)
+                if ask_value >= BID_DRY_ASK_VALUE and (not bid_levels or bid_volume <= BID_DRY_RATIO * ask_volume):
+                    if not bid_levels:
+                        message = (f"không còn lệnh mua ở ba giá tốt nhất, bên bán đang chờ "
+                                   f"{ask_value / 1e9:.1f} tỷ đồng; "
+                                   f"giá {price:,.0f}, giá sàn {quote['floor']:,.0f}.")
+                    else:
+                        ratio = bid_volume / ask_volume * 100 if ask_volume else 0
+                        message = (f"ba giá mua tốt nhất còn {bid_volume:,.0f} cổ phiếu, bằng "
+                                   f"{ratio:.1f}% ba giá bán tốt nhất "
+                                   f"({ask_value / 1e9:.1f} tỷ đồng); giá {price:,.0f}, giá sàn {quote['floor']:,.0f}.")
+                    alerts.append(Alert("watch", symbol, "bid_dry", message))
+        volume, foreign_buy, foreign_sell = quote.get("volume"), quote.get("foreign_buy"), quote.get("foreign_sell")
+        if price and volume and foreign_buy is not None and foreign_sell is not None:
+            net = foreign_sell - foreign_buy
+            ratio = net / volume
+            value = net * price
+            if ratio >= FOREIGN_SELL_RATIO and value >= FOREIGN_SELL_VALUE:
+                message = (f"khối ngoại bán ròng {value / 1e9:.1f} tỷ đồng từ đầu phiên, "
+                           f"bằng {ratio:.1%} khối lượng khớp.")
+                alerts.append(Alert("watch", symbol, "foreign_sell", message))
+    missing_text = f"Thiếu số liệu: chưa xét được bên mua gần sàn của {', '.join(missing)}." if missing else None
+    return alerts, missing_text
+
+
 # --- a scan ----------------------------------------------------------------------------------------
 
 def run(*args, review: bool = False, **kwargs) -> Scan:
@@ -403,6 +469,12 @@ def _scan(config: dict, basket: str = "VN30", book=None, day: str | None = None,
     if book is not None:
         capital = (book.cash or 0) + sum(h["shares"] * (live.get(c, {}).get("price") or 0) for c, h in held.items())
     rows, alerts, replan = evaluate(w, held, live, indices, width, latest_levels(config, basket, day), now, capital)
+    try:
+        extra, _missing = flow_alerts(rows, live, day, now)
+        alerts.extend(extra)
+        alerts.sort(key=lambda a: _ORDER[a.level])
+    except Exception as exc:  # noqa: BLE001 — flow must never stop the scan
+        logger.warning("Flow alerts could not be computed: %s", exc)
     result = Scan(basket.upper(), day, now.strftime("%H:%M"), indices, width, rows, alerts, replan)
     result.quotes = {s: live[s] for s in symbols if s in live}
 

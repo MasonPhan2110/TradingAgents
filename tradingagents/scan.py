@@ -379,29 +379,40 @@ def _trading_minutes(day: str) -> list[str]:
             [f"{day} 14:{minute:02d}" for minute in range(30)])
 
 
-def sell_window(now: datetime, rows: list[dict]) -> tuple[float, float] | None:
-    """Return active buying and selling in the latest complete 30 trading-minute window."""
+def _sell_window_state(now: datetime, rows: list[dict]) -> tuple[list[dict] | None, bool]:
+    """Return the window and whether its absence should be reported as missing data."""
     day = now.date().isoformat()
     schedule = _trading_minutes(day)
     current = f"{day} {now:%H:%M}"
     finished = [stamp for stamp in schedule if stamp < current]
     if not finished:
-        return None
+        return None, False
     known = {f"{row.get('day', day)} {row.get('time', '')}": row for row in rows
              if row.get("day", day) == day and row.get("time")}
     complete = [stamp for stamp in finished if (known.get(stamp) or {}).get("buy_volume") is not None
                 and (known.get(stamp) or {}).get("sell_volume") is not None]
     if not complete:
-        return None
+        return None, len(finished) >= 30
     end = complete[-1]
     if finished.index(finished[-1]) - finished.index(end) > 3:
-        return None
+        return None, schedule.index(end) >= 29
     end_index = schedule.index(end)
     if end_index < 29:
-        return None
+        return None, False
     window_stamps = schedule[end_index - 29:end_index + 1]
     values = [known.get(stamp) for stamp in window_stamps]
     if any(row is None or row.get("buy_volume") is None or row.get("sell_volume") is None for row in values):
+        return None, True
+    if any(not isinstance(row[side], (int, float)) or isinstance(row[side], bool)
+           for row in values for side in ("buy_volume", "sell_volume")):
+        return None, True
+    return values, True
+
+
+def sell_window(now: datetime, rows: list[dict]) -> tuple[float, float] | None:
+    """Return active buying and selling in the latest complete 30 trading-minute window."""
+    values, _report_missing = _sell_window_state(now, rows)
+    if values is None:
         return None
     return (sum(row["buy_volume"] for row in values), sum(row["sell_volume"] for row in values))
 
@@ -430,10 +441,14 @@ def flow_alerts(rows: list[dict], live: dict[str, dict], day: str, now: datetime
         stop = item.get("stop")
         near_stop = stop is not None and price is not None and price <= stop * SELL_PRESSURE_PRICE
         if near_stop and sell_eligible:
-            window = sell_window(now, (minutes or {}).get(symbol, [])) if minutes is not None else None
-            if window is None:
+            window_rows = (minutes or {}).get(symbol, []) if minutes is not None else []
+            window_values, report_missing = _sell_window_state(now, window_rows)
+            window = ((sum(row["buy_volume"] for row in window_values),
+                       sum(row["sell_volume"] for row in window_values))
+                      if window_values is not None else None)
+            if window is None and report_missing:
                 selling_missing.append(symbol)
-            else:
+            elif window is not None:
                 buying, selling = window
                 total = buying + selling
                 if total and selling / total >= SELL_PRESSURE_RATIO and total * price >= SELL_PRESSURE_VALUE:

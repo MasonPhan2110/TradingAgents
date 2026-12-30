@@ -438,7 +438,8 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
                            (data.windows, data.ratios, data.summaries, data.trades) for row in rows)
     probe_unknown_bare = bare_symbol and re.fullmatch(r"[A-Z0-9]{3}", code) is not None and not has_listing_data
     pre_open_or_weekend = now.hour < 9 or now.weekday() >= 5
-    live_session = stored_today and now.weekday() < 5 and rank.session_open(today, now)
+    in_session = now.weekday() < 5 and rank.session_open(today, now)
+    live_session = stored_today and in_session
     preceding_weekday = _preceding_weekday(now)
     if pre_open_or_weekend:
         data.session_status = "not_yet" if now.weekday() < 5 else "no_session"
@@ -452,7 +453,8 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
     if (not live_session and complete and (complete_is_current or complete_is_nearest)
             and not probe_unknown_bare):
         return
-    if (not live_session and complete_session and _collection_day_parts_complete(config, code, complete_session)
+    if (not live_session and complete_session and "store" not in data.missing
+            and _collection_day_parts_complete(config, code, complete_session)
             and (complete_is_current or complete_is_nearest) and not probe_unknown_bare):
         _fetch_missing(data, code, complete_session, client, config, now)
         return
@@ -460,7 +462,7 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
     # A fresh stream row is local evidence and remains useful even when REST is
     # disabled or TCBS cannot be reached.
     latest = None
-    if now.weekday() < 5 and rank.session_open(today, now):
+    if in_session and "store" not in data.missing:
         try:
             from tradingagents import market_stream
 
@@ -530,6 +532,8 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
         except Exception as exc:
             logger.warning("TCBS board data unavailable (%s)", type(exc).__name__)
             data.missing["day_summary"] = "TCBS returned an unexpected answer"
+            if in_session:
+                data.missing["order_book"] = data.missing["day_summary"]
         if quote:
             quote_day = quote.get("trading_date")
             try:
@@ -550,7 +554,7 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
     if data.floor_status_day != session:
         data.floor_statuses = {}
         data.floor_status_day = None
-    if session == today and now.weekday() < 5 and rank.session_open(today, now):
+    if session == today and in_session:
         if latest and latest.get("day") == today:
             if not any(row.get("source") == "stream_latest" and row.get("day") == today for row in data.summaries):
                 data.summaries.append(dict(latest, day=today, source="stream_latest"))
@@ -566,7 +570,7 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
             except Exception as exc:
                 logger.warning("TCBS board data unavailable (%s)", type(exc).__name__)
                 data.missing["day_summary"] = "TCBS returned an unexpected answer"
-                data.missing["rest"] = "TCBS returned an unexpected answer"
+                data.missing["order_book"] = data.missing["day_summary"]
                 quote = None
             if quote:
                 row = next((row for row in quote.get("rows", []) if row.get("symbol") == code), None)
@@ -588,7 +592,6 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
             except Exception as exc:
                 logger.warning("TCBS board data unavailable (%s)", type(exc).__name__)
                 data.missing["day_summary"] = "TCBS returned an unexpected answer"
-                data.missing["rest"] = "TCBS returned an unexpected answer"
                 quote = None
         row = next((row for row in quote.get("rows", []) if row.get("symbol") == code), None) if quote else None
         if row and quote.get("trading_date") == session:
@@ -969,7 +972,7 @@ def _build(symbol, as_of, *, config=None, now=None, get=None, fetch=True, large_
         "large_trades": data.missing.get("ticks", missing_reason),
         "price_levels": data.missing.get("ticks", missing_reason),
         "average_price": data.missing.get("ticks", missing_reason),
-        "order_book": missing_reason,
+        "order_book": data.missing.get("order_book", missing_reason),
         "put_through": data.missing.get("put_through", missing_reason),
     }
     for name, reason in part_reasons.items():

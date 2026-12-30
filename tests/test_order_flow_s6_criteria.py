@@ -176,6 +176,7 @@ def test_in_session_board_crash_marks_the_order_book_unavailable(monkeypatch, tm
 def test_fresh_stream_row_needs_no_board_when_no_bar_is_served_yet(monkeypatch, tmp_path):
     """AC-14: the stream row already holds the session, the book and foreign trading."""
     config = _config(tmp_path)
+    collect.connect(config).close()
     boards = []
     row = {"day": DAY, "foreign_buy": 8, "foreign_sell": 3, "foreign_room": 40,
            "bid1_price": 99, "bid1_volume": 4, "ask1_price": 101, "ask1_volume": 2}

@@ -365,6 +365,8 @@ def _scan(config: dict, basket: str = "VN30", book=None, day: str | None = None,
     held = {c: {"shares": positions[c].quantity, "cost": positions[c].average_price} for c in codes}
     symbols = list(dict.fromkeys(codes + [p["symbol"] for p in (w.picks if w else [])]))
     rest_basket = None
+    rest_answered = False
+    rest_error = None
     if table is not None:
         live = table()
     else:
@@ -374,12 +376,18 @@ def _scan(config: dict, basket: str = "VN30", book=None, day: str | None = None,
         basket_needed = not known_basket or any(code in missing for code in known_basket)
         if basket_needed:
             try:
-                rest = quotes(basket, [code for code in missing if code not in known_basket])
+                rest = quotes(basket, [code for code in missing if code in symbols])
+                rest_answered = True
             except Exception as exc:  # noqa: BLE001 — fresh websocket rows remain usable
                 logger.warning("The basket quote could not be read: %s", exc)
                 rest = {}
+                rest_error = exc
             live.update({code: quote for code, quote in rest.items() if code not in live or code in missing})
             rest_basket = [code for code, quote in rest.items() if quote.get("in_basket")]
+            if rest_answered:
+                members = set(rest_basket)
+                for code, quote in live.items():
+                    quote["in_basket"] = code in members
         else:
             for code in missing:
                 try:
@@ -387,6 +395,8 @@ def _scan(config: dict, basket: str = "VN30", book=None, day: str | None = None,
                         live[code] = quote
                 except Exception as exc:  # noqa: BLE001 — this listing keeps its no_quote alert
                     logger.warning("No quote for %s: %s", code, exc)
+    if rest_error is not None and not any(quote.get("price") for quote in live.values()):
+        raise rest_error
     indices = index_levels(day, index_bars)
     width = basket_width(live)
     capital = None

@@ -1057,6 +1057,8 @@ def _print_scan(result) -> None:
         console.print(f"  [{color[a.level]}]{LEVEL_VI[a.level]}[/{color[a.level]}] {mark}{a.symbol}: {escape(a.message)}")
     if not result.alerts:
         console.print("  [green]Không có gì cần chú ý.[/green]")
+    if getattr(result, "missing", None):
+        console.print(f"[dim]  {escape(result.missing)}[/dim]")
     if result.replan:
         console.print(f"[bold yellow]Có thể cần xếp hạng lại:[/bold yellow] {escape('; '.join(result.replan))}. Xem lại sau "
                       f"phiên, hoặc chạy `tradingagents rank {result.basket} --portfolio tcbs` nếu không thể chờ.")

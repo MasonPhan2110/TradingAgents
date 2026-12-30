@@ -61,7 +61,8 @@ class _Client:
                     return self.get(path, params)
                 except VendorNotConfiguredError:
                     self.failed = True
-                    raise
+                    raise VendorNotConfiguredError(
+                        "TCBS sign-in unavailable; run tradingagents login tcbs") from None
                 except collect.Refused:
                     self.failed = True
                     raise VendorUnavailableError("TCBS request failed") from None
@@ -490,9 +491,10 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
         bars = [] if bars_are_current else _fetch_session_bars(collect, client, code, now, today)
     except VendorError:
         raise
-    except Exception:
+    except Exception as exc:
         # A malformed bars payload should not prevent the independently dated
         # board quote from proving today's session.
+        logger.warning("TCBS minute bars unavailable (%s)", type(exc).__name__)
         bars = []
     if not isinstance(bars, list):
         bars = []
@@ -546,6 +548,10 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
                 session = max(session or quote_day, quote_day)
                 if session < today and not pre_open_or_weekend:
                     data.session_status = "no_session"
+            elif valid_day and any(row.get("symbol") == code for row in quote.get("rows", [])):
+                data.missing["day_summary"] = f"board dated {quote_day}, expected no later than {last_possible_day}"
+                if in_session:
+                    data.missing["order_book"] = data.missing["day_summary"]
     if session == today:
         data.session_status = "today"
     if session is None:
@@ -576,6 +582,9 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
                 row = next((row for row in quote.get("rows", []) if row.get("symbol") == code), None)
                 if row and quote.get("trading_date") == today:
                     data.summaries.append(_board_summary(row, today))
+                elif row:
+                    data.missing["day_summary"] = f"board dated {quote.get('trading_date')}, expected {today}"
+                    data.missing["order_book"] = data.missing["day_summary"]
     elif rank.session_closed(session, now):
         has_stored_summary = (any(row.get("symbol") == code and row.get("day") == session
                                   for row in data.summaries) or
@@ -624,6 +633,8 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
             except Exception as exc:
                 logger.warning("TCBS board summary unavailable (%s)", type(exc).__name__)
                 data.missing["day_summary"] = "TCBS returned an unexpected answer"
+        elif row:
+            data.missing["day_summary"] = f"board dated {quote.get('trading_date')}, expected {session}"
     _fetch_missing(data, code, session, client, config, now, bars)
 
 
@@ -766,6 +777,8 @@ def _fetch_missing(data: _Data, code: str, day: str, client: _Client, config: di
         except Exception as exc:
             logger.warning("TCBS tick data unavailable (%s)", type(exc).__name__)
             data.missing["ticks"] = "TCBS returned an unexpected answer"
+    elif statuses.get((code, "ticks")) not in ("ok", "empty"):
+        data.missing["ticks"] = "No minute bars available to prove the session's matched trades"
 
 
 def _fetch_live_deals(client: _Client, floor: str, day: str, now: datetime, before: list[tuple]):
@@ -933,9 +946,10 @@ def _build(symbol, as_of, *, config=None, now=None, get=None, fetch=True, large_
         except NoMarketDataError:
             raise
         except VendorError as exc:
-            reason = str(exc) or "TCBS request failed"
             if isinstance(exc, VendorNotConfiguredError):
-                reason += "; run tradingagents login tcbs"
+                reason = "TCBS sign-in unavailable; run tradingagents login tcbs"
+            else:
+                reason = str(exc) or "TCBS request failed"
             data.missing["rest"] = reason
         except Exception as exc:
             # Bad vendor payloads and optional local stream failures affect only this source.
@@ -975,6 +989,11 @@ def _build(symbol, as_of, *, config=None, now=None, get=None, fetch=True, large_
         "order_book": data.missing.get("order_book", missing_reason),
         "put_through": data.missing.get("put_through", missing_reason),
     }
+    ratio_reason = data.missing.get("flow_ratio_1d", data.missing.get("rest"))
+    if ratio_reason and isinstance(result.get("active"), dict):
+        for name in ("avg_5", "avg_20"):
+            if _is_missing(result["active"].get(name, {})):
+                result["active"][name]["missing"] = f"DATA_UNAVAILABLE: {ratio_reason}"
     for name, reason in part_reasons.items():
         if reason and isinstance(result.get(name), dict) and _is_missing(result[name]):
             result[name]["missing"] = f"DATA_UNAVAILABLE: {reason}"

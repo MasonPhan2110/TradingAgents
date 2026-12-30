@@ -292,6 +292,22 @@ def test_an_evening_before_1500_and_one_with_no_data_finish_with_one_line(tmp_pa
 
 
 @pytest.mark.unit
+def test_an_evening_before_1500_with_a_stored_market_db_finishes_and_is_journalled(tmp_path, monkeypatch):
+    monkeypatch.setattr(rank, "hanoi_now", lambda: MORNING)
+    config = _config(tmp_path)
+    _plan(config)
+    conn = _db(config)
+    _collected(conn, "HDB", 2_000_000, 1_000_000)          # an ordinary store, read during the session
+    conn.commit()
+    conn.close()
+
+    result = _evening(config, DAY)
+
+    assert daily.evening_parts(result)[0][2][1][2] == OPEN_LINE
+    assert daily.read_day(config, "VN30", DAY)["evening"]["breadth"]
+
+
+@pytest.mark.unit
 def test_a_failing_read_leaves_the_evening_to_finish(tmp_path, monkeypatch):
     def fail(*_args, **_kwargs):
         raise RuntimeError("unexpected value")

@@ -172,6 +172,7 @@ def _known_basket(config: dict, basket: str, day: str) -> list[str]:
 
 def _websocket_quotes(config: dict, basket: str, symbols: list[str], day: str, now: datetime) -> tuple[dict, list[str]]:
     from tradingagents import collect, market_stream
+    from tradingagents.dataflows.vendors import tcbs
 
     try:
         stored, _minutes = market_stream.scan_state(collect.db_path(config), day, now=now, symbols=symbols)
@@ -182,8 +183,11 @@ def _websocket_quotes(config: dict, basket: str, symbols: list[str], day: str, n
     use_stream = rank.session_open(day, now) and day == now.date().isoformat()
     known = set(_known_basket(config, basket, day))
     for code, row in stored.items():
+        parsed = {key: tcbs._number(row.get(key)) for key in ("price", "reference", "ceiling", "floor")}
+        price_is_damaged = row.get("price") is not None and parsed["price"] is None
+        has_levels = all(parsed[key] is not None for key in ("reference", "ceiling", "floor"))
         if use_stream and row.get("day") == day and row.get("age") is not None and row["age"] <= 60 \
-                and all(row.get(key) is not None for key in ("reference", "ceiling", "floor")):
+                and not price_is_damaged and has_levels:
             fresh[code] = {**_stream_quote(row), "in_basket": code in known}
     return fresh, [code for code in symbols if code not in fresh]
 

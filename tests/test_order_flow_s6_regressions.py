@@ -120,6 +120,8 @@ def test_past_run_with_absent_store_explains_nothing_was_stored(monkeypatch, tmp
     else:
         rendered = ""
 
-    assert "No data stored on or before the requested day" in rendered
+    assert "No order flow figures were stored for this listing on or before the requested day" in rendered
+    assert "TCBS serves only the current day" in rendered
     assert "Could not read market.db" not in rendered
+    assert not (tmp_path / "does-not-exist.db").exists()
 

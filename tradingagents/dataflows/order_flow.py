@@ -23,6 +23,7 @@ _GROUPS = ("sheep", "wolf", "shark")
 _RANGES = (5, 20)
 _HISTORY = max(_RANGES) + 1  # Leave room for the session day while it is open.
 _UNIMPLEMENTED = ("large_trades", "price_levels", "average_price", "order_book", "put_through")
+_NO_STORED_FIGURES = "No order flow figures were stored for this listing on or before the requested day"
 logger = logging.getLogger(__name__)
 _PACE_LOCK = threading.Lock()
 _PACE_LAST = None
@@ -135,9 +136,7 @@ def _sessions(conn: sqlite3.Connection, tables: set[str], until: str) -> list[st
 
 def _stored(path: Path, symbol: str, until: str) -> _Data:
     if not path.exists():
-        return _Data(missing={
-            "store": "No data stored on or before the requested day for this listing"
-        })
+        return _Data(missing={"store": _NO_STORED_FIGURES})
     try:
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1.0)) as conn:
             conn.row_factory = sqlite3.Row
@@ -847,7 +846,7 @@ def _build(symbol, as_of, *, config=None, now=None, get=None, fetch=True, large_
     result = dict(symbol=code, as_of=as_of, session_day=day, provisional=provisional,
                   taken_at=now.isoformat() if live else None, session_status=data.session_status)
     if day is None:
-        reason = data.missing.get("store", "No data stored on or before the requested day")
+        reason = data.missing.get("store", _NO_STORED_FIGURES)
         result.update((part, _missing(reason)) for part in ("active", "intraday", "groups", "foreign", *_UNIMPLEMENTED))
     else:
         closed = [date for date in data.sessions if rank.session_closed(date, now)]
@@ -893,8 +892,7 @@ def _build(symbol, as_of, *, config=None, now=None, get=None, fetch=True, large_
             "order_book", "put_through")):
         return result, None
 
-    reason = data.missing.get("rest") or data.missing.get("store") or \
-        "No order flow figures were stored for this listing on or before the requested day"
+    reason = data.missing.get("rest") or data.missing.get("store") or _NO_STORED_FIGURES
     if not live:
         reason += ". TCBS serves only the current day"
     error_type = VendorNotConfiguredError if "login tcbs" in reason else VendorUnavailableError

@@ -34,7 +34,7 @@ def test_empty_basket_flow_is_one_line_in_brief_and_regime():
 
     regime = rank.regime_with_flow("base", "")
     assert regime.count(money_flow.MISSING_ALL) == 1
-    assert money_flow.NOTE in regime
+    assert money_flow.NOTE not in regime
 
 
 def test_run_reads_flow_once_and_does_not_change_screen_outputs(monkeypatch, tmp_path):

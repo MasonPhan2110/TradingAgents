@@ -485,7 +485,7 @@ def regime_with_flow(regime: str, summary: str) -> str:
     """Append the basket flow to the strategist's market regime, or one missing line."""
     from tradingagents import money_flow
 
-    return regime + "\n\n" + money_flow.NOTE + "\n" + (summary or money_flow.MISSING_ALL)
+    return regime + "\n\n" + (money_flow.NOTE + "\n" + summary if summary else money_flow.MISSING_ALL)
 
 
 def render_stance(stance: MarketStance) -> str:
@@ -507,7 +507,7 @@ def card_prompt(row: dict, news: str, prior: str, context: str, as_of: str, brok
     symbol = row["symbol"]
     from tradingagents import money_flow
 
-    flow_text = (f"Money flow (supporting evidence only):\n{money_flow.NOTE}\n{flow}"
+    flow_text = (f"Money flow for {symbol}:\n{money_flow.NOTE}\n{flow}"
                  if flow else money_flow.MISSING_ONE)
     return f"""You are an equity analyst writing the first-look card for {symbol}.VN ({sector(symbol)}) in a ranking of
 the VN30 as of {as_of}. Thirty listings compete for ten places: judge it against its peers, not alone.
@@ -517,7 +517,6 @@ short {_pct(row.get('short'))}, long {_pct(row.get('long'))}, combined {_pct(row
 {screen.reasons(row)}
 {price_line(row)}
 
-Money flow for {symbol}:
 {flow_text}
 
 {context}
@@ -633,11 +632,14 @@ def committee_brief(symbols: list[str], rows: dict[str, dict], cards: dict[str, 
     selling each is decided on its own numbers."""
     from tradingagents import money_flow
 
+    flow_provided = flow is not None
     recalled, brokers, flow = recalled or {}, brokers or {}, flow or {}
-    note = money_flow.NOTE
+    any_flow = any(flow.values())
     basket_has_flow = any(flow.get(symbol) for symbol in symbols)
-    parts = [context, book_text, history, note, "**Shortlist cards**"]
-    if flow and not basket_has_flow:
+    parts = [context, book_text, history, "**Shortlist cards**"]
+    if any_flow:
+        parts.insert(3, money_flow.NOTE)
+    if flow_provided and not basket_has_flow:
         parts.append(money_flow.MISSING_ALL)
     for symbol in symbols:
         flow_text = (flow.get(symbol, "") or money_flow.MISSING_ONE) if basket_has_flow else None
@@ -651,7 +653,6 @@ def committee_brief(symbols: list[str], rows: dict[str, dict], cards: dict[str, 
     if outside:
         parts.append("**Holdings outside the shortlist** (held now; decide for each whether to keep, trim or sell, "
                      "from its card):")
-        any_flow = any(flow.values())
         parts += [_listing_block(s, rows.get(s), cards[s], brokers.get(s, ""),
                                  flow.get(s) or (money_flow.MISSING_ONE if any_flow else None)) for s in outside]
     return "\n\n".join(p for p in parts if p)
@@ -1340,7 +1341,7 @@ def run(basket: str = "VN30", as_of: str | None = None, top: int = 10, size: int
         from tradingagents import money_flow
 
         flow_read = money_flow.read(config, [r["symbol"] for r in rows] + held, as_of)
-        flow_lines = {symbol: flow_read.lines(symbol) for symbol in by_symbol | set(held)}
+        flow_lines = {symbol: flow_read.lines(symbol) for symbol in set(by_symbol) | set(held)}
         basket_flow_summary = flow_read.summary([r["symbol"] for r in rows])
     except Exception as exc:  # noqa: BLE001 — ranking continues without supporting evidence
         logger.warning("Money flow unavailable: %s", exc)

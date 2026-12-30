@@ -129,8 +129,11 @@ def test_complete_closed_collect_session_does_not_send_rest_requests(monkeypatch
 
     config = {"market_db_path": str(tmp_path / "market.db"), "results_dir": str(tmp_path)}
     conn = collect.connect(config)
+    # collect_month records the first successful month only. On later days it
+    # returns "already" and leaves no flow_ratio_1d run for that day; the
+    # day's successful flow_15m run still proves collection is complete.
     rows = [("FPT", "2026-11-06", kind, "ok") for kind in
-            ("ticks", "flow_15m", "day_summary", "flow_ratio_1d")]
+            ("ticks", "flow_15m", "day_summary")]
     rows.extend((floor, "2026-11-06", "put_through", "empty") for floor in tcbs_market.FLOORS)
     conn.executemany("INSERT INTO collect_runs (symbol, day, kind, status, rows, requests, detail, at) "
                      "VALUES (?, ?, ?, ?, 0, 0, '', '')", rows)

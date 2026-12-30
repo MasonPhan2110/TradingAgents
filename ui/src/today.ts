@@ -12,14 +12,15 @@ const RANK = { action: 0, watch: 1, info: 2 };
 const SAYS: Record<string, string> = {
   stop: "dưới cắt lỗ", near_stop: "gần cắt lỗ", take_profit: "tới mức chốt lời", floor: "sát sàn", ceiling: "sát trần",
   move: "biến động mạnh", in_zone: "trong vùng mua", buy_under_stop: "dưới cắt lỗ của kế hoạch", no_quote: "không đọc được giá",
+  sell_pressure: "bị bán mạnh gần cắt lỗ", bid_dry: "bên mua cạn gần sàn",
 };
 const WORK = ["sell", "trim", "buy"];
 /** Which kind holds a row among alerts of one level; a kind left out comes last. */
 const FIRST: Record<string, number> = {
-  stop: 0, take_profit: 1, floor: 1, ceiling: 1, near_stop: 2, buy_under_stop: 3, move: 4,
+  stop: 0, take_profit: 1, floor: 1, ceiling: 1, near_stop: 2, buy_under_stop: 3, bid_dry: 4, sell_pressure: 5, move: 6,
 };
 const after = (a: Alert, b: Alert) =>
-  RANK[a.level] - RANK[b.level] || (FIRST[a.kind] ?? 5) - (FIRST[b.kind] ?? 5) || b.at.localeCompare(a.at);
+  RANK[a.level] - RANK[b.level] || (FIRST[a.kind] ?? 7) - (FIRST[b.kind] ?? 7) || b.at.localeCompare(a.at);
 /** HOSE's closing auction, "HH:MM" in Hanoi. */
 const ATC = { from: "14:30", to: "14:45" };
 
@@ -249,7 +250,7 @@ function waitingText(w: TileData["waiting_for"]): string {
   return `Chờ đợt ${w.tranche}: ${said}${same ? inARow(rules[0].sessions) : ""}.`;
 }
 
-function planText(t: TileData, alert: Alert | null, kill: boolean): string {
+function planText(t: TileData, alert: Alert | null, kill: boolean, stopDistanceSaid = false): string {
   const review = t.review;
   const order = t.order ? ` Theo báo cáo sáng: ${actionVi[t.order.side]} ${vnd(t.order.shares)} cổ phiếu.` : "";
   if (t.todo === "buy" && kill) return "KILL đang bật, không mua mới.";
@@ -291,13 +292,23 @@ function planText(t: TileData, alert: Alert | null, kill: boolean): string {
   }
   if (!t.held) return t.action ? "Trong kế hoạch, chưa có việc." : "Không có trong kế hoạch và chưa nắm giữ.";
   // a stop alert has already said the distance
-  if (alert?.kind === "stop" || alert?.kind === "near_stop") return "";
+  if (stopDistanceSaid || alert?.kind === "stop" || alert?.kind === "near_stop") return "";
   if (t.stop == null) return "Chưa có mức cắt lỗ.";
   return toStop(t) ?? (alert?.kind === "no_quote" ? "" : "Không đọc được giá.");
 }
 
 /** Why a listing is where it is: its alert, then what the plan says, both from the price now. */
-export function reason(t: TileData, alert: Alert | null, kill: boolean, time = ""): string {
+export function reason(t: TileData, alert: Alert | null, kill: boolean, time = "", activeAlerts: Alert[] = []): string {
   if (t.todo === undefined) return "";     // a server older than the page
-  return [alert ? alertText(t, alert, time) : "", planText(t, alert, kill)].filter(Boolean).join(" ");
+  const alerts = (activeAlerts.length ? activeAlerts : alert ? [alert] : [])
+    .filter((a) => a.symbol === t.symbol && a.active !== false);
+  const bidDry = alerts.find((a) => a.kind === "bid_dry");
+  const selling = alerts.some((a) => a.kind === "sell_pressure");
+  const flowAlert = alert?.kind === "bid_dry" || alert?.kind === "sell_pressure";
+  const primary = alert && !flowAlert ? alertText(t, alert, time) : "";
+  const bid = bidDry ? (alert?.kind === "floor" ? "Bên mua đang cạn." : "Bên mua đang cạn khi giá gần sàn.") : "";
+  const sell = selling ? "Bên bán đang áp đảo trong 30 phút qua." : "";
+  const distance = selling && alert?.kind !== "stop" && alert?.kind !== "near_stop" ? toStop(t) ?? "" : "";
+  const stopDistanceSaid = !!distance || alert?.kind === "stop" || alert?.kind === "near_stop";
+  return [primary, bid, sell, distance, planText(t, alert, kill, stopDistanceSaid)].filter(Boolean).join(" ");
 }

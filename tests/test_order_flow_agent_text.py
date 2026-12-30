@@ -94,6 +94,19 @@ def test_past_without_stored_data_is_unavailable_and_names_current_day_limit(tmp
     finally:
         monkeypatch.undo()
     assert text.startswith("DATA_UNAVAILABLE")
+    assert "No order flow figures were stored" in text
+    assert "TCBS serves only the current day" in text
+
+
+def test_past_without_market_database_says_nothing_was_stored(tmp_path, monkeypatch):
+    monkeypatch.setattr(order_flow, "get_config", lambda: {"market_db_path": str(tmp_path / "missing.db")})
+    monkeypatch.setattr(rank, "hanoi_now", lambda: datetime(2026, 11, 6, 10, tzinfo=rank.HANOI))
+    with pytest.raises(VendorUnavailableError) as raised:
+        order_flow.get_order_flow("FPT.VN", "2026-11-04")
+    text = router.vendor_unavailable("get_order_flow", raised.value)
+
+    assert text.startswith("DATA_UNAVAILABLE")
+    assert "No order flow figures were stored" in text
     assert "TCBS serves only the current day" in text
 
 

@@ -142,6 +142,8 @@ unknown number is `None`, never 0.
   its part is missing with the reason. One part failing does not affect the others.
 - AC-21: Put-through deals served in session are used as today's only if none has a time later than `now` and the list
   is not identical to the floor's latest stored list. On a day without a session, or before the open, they are not used.
+  The comparison applies only to a served list with at least one deal. In session, a floor that answers with no deals
+  is always `empty`, never `mismatch`, whatever is or is not stored for it, and counts as answered (AC-11, AC-14).
 - AC-22: In a past run where nothing is stored for D, the text says so and names the latest session it uses instead.
 
 ### Saving
@@ -245,6 +247,11 @@ unknown number is `None`, never 0.
   American listings. A bare 3-letter code stays ambiguous, as for the price tools; `FPT` must keep working.
 - **An analysis is kept apart from `collect` on the web page** (AC-29). The page takes the newest `ok` record for the last
   collection. One saved listing would make the day look collected, and a day not collected is lost.
+- **An empty live floor list is an answer, not an unchanged list** (AC-21). The comparison is there to keep an earlier
+  day's deals from passing for today's, and an empty list holds none. `collect._check_deals` also returns `empty` before
+  it compares. So "nothing stored" and "a stored empty list" need no telling apart, and `_fetch_live_deals` needs no
+  further argument. A test that expects `mismatch` for an empty served list contradicts AC-21 and is to be removed or
+  corrected. The figure stays provisional, as every in-session figure (AC-19).
 - **One retry instead of `collect`'s 5, 15 and 45 seconds** (AC-31): the analysts wait for this tool.
 - **`fetch=False`** is there for `flow-in-routines`, which goes through many listings and may want the store alone.
 - **The text is in English**, like all tool output; the report's language is set by `get_language_instruction()`.

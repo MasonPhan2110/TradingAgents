@@ -38,7 +38,7 @@ class Flow:
         active, groups, foreign = result["active"], result["groups"], result["foreign"]
         day = result["day"]
         ratio = _figure(active.get("day", {}).get("buy_ratio"), "ratio")
-        averages = "; ".join(_period_value(active.get(f"avg_{n}"), "ratio") for n in (5, 20))
+        averages = "; ".join(_period_value(active.get(f"avg_{n}"), "ratio", n) for n in (5, 20))
         shark = groups.get("shark", {})
         shark_values = "; ".join(_period_value(shark.get("net_volume") if n == "day" else shark.get(f"net_{n}"), "shares", n)
                                    for n in ("day", 5, 20))
@@ -46,38 +46,42 @@ class Flow:
                                      for n in ("day", 5, 20))
         room = foreign.get("room", {})
         room_text = _number(room.get("volume")) if isinstance(room, dict) else None
-        room_day = f" ({room.get('day')})" if isinstance(room, dict) and room.get("day") != day else ""
+        room_day = f" ({room.get('day')})" if isinstance(room, dict) and room.get("day") and room.get("day") != day else ""
         lines = [
-            f"Latest session {day}: buy ratio {_value_or_unavailable(ratio)}; 5-session avg {averages.split('; ')[0]}; 20-session avg {averages.split('; ')[1]}"
+            f"Latest session {day}: buy ratio {_value_or_unavailable(ratio)}; 5-session average {averages.split('; ')[0]}; 20-session average {averages.split('; ')[1]}"
             + (f" (from websocket, {active.get('minutes')} minutes)." if active.get("source") == "stream" else "."),
-            f"Large institutions (shark) net: {shark_values}.",
-            f"Foreign net: {foreign_values}.",
+            f"Large institutions (shark) net: latest {_with_unit(shark_values.split('; ')[0], 'shares')}; 5-session {_with_unit(shark_values.split('; ')[1], 'shares')}; 20-session {_with_unit(shark_values.split('; ')[2], 'shares')}.",
+            f"Foreign net: latest {_with_unit(foreign_values.split('; ')[0], 'shares')}; 5-session {_with_unit(foreign_values.split('; ')[1], 'shares')}; 20-session {_with_unit(foreign_values.split('; ')[2], 'shares')}.",
             f"Foreign room: {_value_or_unavailable(room_text)}{room_day} shares.",
         ]
         return "\n".join(lines)[:600]
 
     def summary(self, basket) -> str:
         symbols = [_symbol(symbol) for symbol in basket]
-        if not symbols or not self.basket_day:
+        basket_results = [self.results[s] for s in symbols if self.results.get(s, {}).get("has")]
+        basket_day = max((result.get("day") for result in basket_results), default=None)
+        if not symbols or not basket_day:
             return ""
-        matching = [self.results[s] for s in symbols if self.results.get(s, {}).get("has") and self.results[s].get("day") == self.basket_day]
+        matching = [result for result in basket_results if result.get("day") == basket_day]
         if not matching:
             return ""
         ratios = [r["active"].get("day", {}).get("buy_ratio") for r in matching]
         ratios = [v for v in ratios if v is not None]
-        values = []
+        foreign_values = []
+        shark_values = []
         for result in matching:
             close = result.get("close")
             foreign = result["foreign"].get("net_volume")
             shark = result["groups"].get("shark", {}).get("net_volume")
-            if close is not None and foreign is not None:
-                values.append((result["symbol"], foreign * close, shark * close if shark is not None else None))
-        foreign_total = sum(v[1] for v in values) if values else None
-        shark_values = [(symbol, value) for symbol, _, value in values if value is not None]
-        bought = max(shark_values, key=lambda item: item[1], default=None)
-        sold = min(shark_values, key=lambda item: item[1], default=None)
-        missing_value = len(matching) - len(values)
-        lines = [f"Basket money flow: {len(matching)}/{len(symbols)} listings with data (latest session {self.basket_day}).",
+            if _is_number(close) and _is_number(foreign):
+                foreign_values.append((result["symbol"], foreign * close))
+            if _is_number(close) and _is_number(shark):
+                shark_values.append((result["symbol"], shark * close))
+        foreign_total = sum(value for _, value in foreign_values) if foreign_values else None
+        bought = max((item for item in shark_values if item[1] > 0), key=lambda item: item[1], default=None)
+        sold = min((item for item in shark_values if item[1] < 0), key=lambda item: item[1], default=None)
+        missing_value = len(matching) - len(foreign_values)
+        lines = [f"Basket money flow: {len(matching)}/{len(symbols)} listings with data (latest session {basket_day}).",
                  f"Buy ratio above 0.5: {sum(v > 0.5 for v in ratios)}/{len(ratios) or 0}.",
                  f"Foreign net value: {_value_or_unavailable(_number(foreign_total))} VND" + (f"; {missing_value} listing(s) missing price or foreign value." if missing_value else ".")]
         if bought:
@@ -176,11 +180,11 @@ def _missing(value) -> bool:
 
 
 def _number(value) -> str | None:
-    return f"{value:,.0f}" if value is not None else None
+    return f"{value:,.0f}" if _is_number(value) else None
 
 
 def _figure(value, kind):
-    if value is None:
+    if not _is_number(value):
         return None
     return f"{value:.2%}" if kind == "ratio" else _number(value)
 
@@ -201,3 +205,11 @@ def _period_value(part, kind, label=None):
 
 def _value_or_unavailable(value):
     return value if value is not None else "unavailable"
+
+
+def _is_number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _with_unit(value, unit):
+    return value if value == "unavailable" or value.endswith(unit) else f"{value} {unit}"

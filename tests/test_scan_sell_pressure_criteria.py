@@ -251,3 +251,20 @@ def test_a_missing_minute_table_is_as_missing(config, monkeypatch):
     result = _scan(config, _book(0, HDB=10))
 
     assert result.quotes["HDB"]["source"] == "websocket" and result.missing == LINE
+
+
+@pytest.mark.parametrize("clock", [(9, 48), (10, 30), (13, 30), (14, 45)])
+def test_a_stream_that_stopped_early_is_named_as_missing(clock):
+    """AC-38: minutes end at 09:20, far more than the allowed delay ago, so selling cannot be computed."""
+    assert _alerts(_minutes("09:15", "09:20"), now=_at(*clock)) == ([], LINE)
+
+
+def test_a_slow_scan_merging_late_keeps_the_newer_line(config, monkeypatch):
+    _members(config, "HDB")
+    monkeypatch.setattr(scan, "stop_of", lambda *a: 100_000)
+    daily.write_top(config, "VN30", DAY, "scans", {"runs": 1, "alerts": [], "last_at": "23:59", "missing": None})
+
+    result = _scan(config, _book(0, HDB=10), table=lambda: {"HDB": {"price": 100_000, "in_basket": True}})
+
+    assert result.missing == LINE
+    assert daily.read_day(config, "VN30", DAY)["scans"]["missing"] is None

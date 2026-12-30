@@ -385,18 +385,23 @@ def _order_book(data: _Data, day: str, provisional: bool, today: bool) -> dict:
 
 
 def _fetch_session_bars(collect, client: _Client, code: str, now: datetime, today: str) -> list[tuple]:
-    """Fetch preceding minute pages while a full page still belongs to today."""
+    """Fetch preceding minute pages while the oldest row remains on the latest session."""
     from tradingagents import rank
 
     rows = []
     to = int(now.timestamp())
+    latest_session_day = None
     for _ in range(collect.MAX_BAR_PAGES):
         page = collect.bars_page(client, code, to)
         if not page:
             break
         rows.extend(page)
         oldest = page[0]
-        if len(page) < collect.BARS_PER_CALL or len(oldest) <= 2 or oldest[2] != today:
+        if latest_session_day is None:
+            session_days = [row[2] for row in page if len(row) > 2 and isinstance(row[2], str)
+                            and row[2] <= today]
+            latest_session_day = max(session_days, default=None)
+        if len(page) < collect.BARS_PER_CALL or len(oldest) <= 2 or oldest[2] != latest_session_day:
             break
         try:
             to = int(datetime.strptime(oldest[1], "%Y-%m-%d %H:%M").replace(
@@ -444,6 +449,10 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
     complete_is_nearest = pre_open_or_weekend and complete_session == preceding_weekday
     if (not live_session and complete and (complete_is_current or complete_is_nearest)
             and not probe_unknown_bare):
+        return
+    if (not live_session and complete_session and _collection_day_parts_complete(config, code, complete_session)
+            and (complete_is_current or complete_is_nearest) and not probe_unknown_bare):
+        _fetch_missing(data, code, complete_session, client, config, now)
         return
 
     # A fresh stream row is local evidence and remains useful even when REST is
@@ -640,14 +649,25 @@ def _fetch_missing(data: _Data, code: str, day: str, client: _Client, config: di
               for row in data.ratios
               if (row.get("investor_group") if isinstance(row, dict) else row[2]) == "all"}
     recent.update(row.get("day") for row in data.windows if row.get("investor_group") == "all")
+    if store_readable:
+        try:
+            with closing(sqlite3.connect(collect.db_path(config).resolve().as_uri() + "?mode=ro", uri=True,
+                                         timeout=1.0)) as conn:
+                recent.update(row[0] for row in conn.execute(
+                    "SELECT DISTINCT day FROM flow_ratio_1d WHERE symbol = ? AND investor_group = 'all' "
+                    "AND day < ?", (code, day)))
+                recent.update(row[0] for row in conn.execute(
+                    "SELECT DISTINCT day FROM flow_15m WHERE symbol = ? AND investor_group = 'all' "
+                    "AND day < ?", (code, day)))
+        except (sqlite3.Error, OSError):
+            pass
     weekdays = []
     cursor = date.fromisoformat(day) - timedelta(days=1)
     while len(weekdays) < 20:
         if cursor.weekday() < 5:
             weekdays.append(cursor.isoformat())
         cursor -= timedelta(days=1)
-    has_today_ok = statuses.get((code, "flow_ratio_1d")) == "ok"
-    needs_month = not has_today_ok and (not weekdays or not set(weekdays).issubset(recent))
+    needs_month = not weekdays or not set(weekdays).issubset(recent)
     if needs_month:
         item = collect.fetch_month(client, code, day, now)
         data.items.append(item)
@@ -676,7 +696,7 @@ def _fetch_missing(data: _Data, code: str, day: str, client: _Client, config: di
             if item.rows:
                 data.put_through.extend([dict(zip(("floor", "day", "seq", "symbol", "price", "volume", "value",
                                                    "time", "accumulated_value"), row), source="put_through")
-                                         for row in item.rows])
+                                         for row in item.rows if len(row) > 3 and row[3] == code])
             elif item.status not in ("empty", "ok"):
                 data.missing["put_through"] = item.detail or item.status
         except NoMarketDataError:
@@ -737,12 +757,44 @@ def _collection_complete(config: dict, code: str, day: str) -> bool:
                                      timeout=1.0)) as conn:
             statuses = {(symbol, kind): status for symbol, kind, status in conn.execute(
                 "SELECT symbol, kind, status FROM collect_runs WHERE day = ?", (day,))}
+            ratios = {row[0] for row in conn.execute(
+                "SELECT DISTINCT day FROM flow_ratio_1d WHERE symbol = ? AND investor_group = 'all' AND day < ?",
+                (code, day))}
         required = ((code, "ticks"), (code, "flow_15m"), (code, "day_summary"),
                     *((floor, "put_through") for floor in FLOORS))
         ratio_status = statuses.get((code, "flow_ratio_1d"))
-        return all(statuses.get(key) in ("ok", "empty") for key in required) and ratio_status == "ok"
+        return (all(statuses.get(key) in ("ok", "empty") for key in required)
+                and (ratio_status == "ok" or _ratio_window_complete(ratios, day)))
     except (sqlite3.Error, OSError):
         return False
+
+
+def _collection_day_parts_complete(config: dict, code: str, day: str) -> bool:
+    """Whether collection answered the day's tape, flow, summary and all floors."""
+    from contextlib import closing
+    from tradingagents import collect
+    from tradingagents.dataflows.vendors.tcbs_market import FLOORS
+
+    try:
+        with closing(sqlite3.connect(collect.db_path(config).resolve().as_uri() + "?mode=ro", uri=True,
+                                     timeout=1.0)) as conn:
+            statuses = {(symbol, kind): status for symbol, kind, status in conn.execute(
+                "SELECT symbol, kind, status FROM collect_runs WHERE day = ?", (day,))}
+        required = ((code, "ticks"), (code, "flow_15m"), (code, "day_summary"),
+                    *((floor, "put_through") for floor in FLOORS))
+        return all(statuses.get(key) in ("ok", "empty") for key in required)
+    except (sqlite3.Error, OSError):
+        return False
+
+
+def _ratio_window_complete(ratio_days: set[str], day: str) -> bool:
+    weekdays = []
+    cursor = date.fromisoformat(day) - timedelta(days=1)
+    while len(weekdays) < 20:
+        if cursor.weekday() < 5:
+            weekdays.append(cursor.isoformat())
+        cursor -= timedelta(days=1)
+    return set(weekdays).issubset(ratio_days)
 
 
 def _part_held(config: dict, symbol: str, day: str, kind: str) -> bool:

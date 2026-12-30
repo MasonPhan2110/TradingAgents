@@ -215,6 +215,44 @@ def test_a_lock_taken_during_the_requests_costs_at_most_five_seconds(tmp_path, l
     assert waited <= 5.5, f"waited {waited:.1f}s for the lock"
 
 
+@pytest.mark.parametrize(("day", "clock"), [("2026-11-07", "10:00"), ("2026-11-09", "08:30")],
+                         ids=["saturday", "pre-open"])
+def test_lock_on_first_request_with_session_snapshot_does_not_add_reopen_waits(tmp_path, caplog, day, clock):
+    """AC-27: a session known through another listing must not lead to repeated locked reads or a save."""
+    config = _config(tmp_path)
+    # Seed valid data for another listing, making Friday the store's known session day.
+    order_flow.build("FPT.VN", DAY, config=config, now=_at("16:00"), get=_served())
+    db = collect.db_path(config)
+    with sqlite3.connect(db) as conn:
+        for table in ("bars_1m", "ticks", "flow_15m", "day_summary", "put_through", "collect_runs"):
+            conn.execute(f"UPDATE {table} SET symbol = 'OTHER' WHERE symbol = 'FPT'")
+        conn.execute("UPDATE collect_runs SET symbol = 'OTHER' WHERE symbol = 'HOSE'")
+
+    (tmp_path / "free").mkdir()
+    free = order_flow.build("FPT.VN", day, config=_config(tmp_path / "free"), now=_at(clock, day), get=_served())
+    locker = sqlite3.connect(db, timeout=0, isolation_level=None)
+    served, calls = _served(), []
+
+    def get(path, params):
+        calls.append(path)
+        if len(calls) == 1:
+            locker.execute("BEGIN EXCLUSIVE")
+        return served(path, params)
+
+    try:
+        with caplog.at_level(logging.WARNING):
+            started = time.monotonic()
+            actual = order_flow.build("FPT.VN", day, config=config, now=_at(clock, day), get=get)
+            waited = time.monotonic() - started
+    finally:
+        locker.close()
+
+    assert actual["session_day"] == free["session_day"] == DAY
+    assert {part: actual[part] for part in DAY_PARTS} == {part: free[part] for part in DAY_PARTS}
+    assert waited <= 5.5, f"waited {waited:.1f}s for the lock"
+    assert "became locked" in caplog.text
+
+
 @pytest.mark.parametrize("made_by", ["empty-file", "stream-recorder", "stream-recorder-with-minutes"])
 def test_a_store_without_collects_tables_is_not_taken_for_a_locked_one(tmp_path, caplog, made_by):
     """AC-23: a file nobody holds, which `collect` has never written to, still receives the save."""

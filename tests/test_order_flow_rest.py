@@ -936,6 +936,17 @@ def test_get_order_flow_safely_wraps_unexpected_computation_error(monkeypatch):
     assert "123456" not in str(error.value)
 
 
+def test_get_order_flow_safely_wraps_sqlite_read_error(monkeypatch):
+    import sqlite3
+
+    monkeypatch.setattr(order_flow, "_build", lambda *args, **kwargs: (_ for _ in ()).throw(
+        sqlite3.OperationalError("database locked; token=secret account=123456")))
+    with pytest.raises(VendorUnavailableError, match="TCBS order-flow data is unavailable") as error:
+        order_flow.get_order_flow("FPT.VN", "2026-11-06")
+    assert "secret" not in str(error.value)
+    assert "123456" not in str(error.value)
+
+
 def test_client_turns_collect_refused_into_safe_vendor_error(monkeypatch):
     from tradingagents import collect
 

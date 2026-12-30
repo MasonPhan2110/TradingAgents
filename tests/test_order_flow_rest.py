@@ -84,6 +84,11 @@ def test_live_stored_session_fetches_missing_flow_parts_in_collect_validation_or
     from tradingagents import collect
 
     config = {"market_db_path": str(tmp_path / "absent.db"), "results_dir": str(tmp_path)}
+    conn = collect.connect(config)
+    conn.execute("INSERT INTO bars_1m (symbol, ts, day, open, high, low, close, volume) "
+                 "VALUES ('FPT', '2026-11-06 10:00', '2026-11-06', 1, 1, 1, 1, 250)")
+    conn.commit()
+    conn.close()
     data = order_flow._Data(sessions=["2026-11-06"])
     calls = []
 
@@ -112,8 +117,8 @@ def test_live_stored_session_fetches_missing_flow_parts_in_collect_validation_or
     order_flow._fetch_missing(data, "FPT", "2026-11-06", client, config,
                               datetime.fromisoformat("2026-11-06T16:00:00+07:00"))
 
-    assert [call[0] for call in calls] == ["flow", "month", "deals", "deals", "deals"]
-    assert calls[0] == ("flow", "FPT", "2026-11-06", 0)
+    assert [call[0] for call in calls] == ["flow", "month", "deals", "deals", "deals", "ticks"]
+    assert calls[0] == ("flow", "FPT", "2026-11-06", 250)
     assert data.items and all(item.status in {"ok", "empty"} for item in data.items)
 
 
@@ -524,7 +529,17 @@ def test_live_stored_session_still_fetches_missing_book_and_foreign(monkeypatch,
     ("2026-11-07", "2026-11-07T10:30:00+07:00", "2026-11-06"),
 ])
 def test_live_preopen_and_weekend_text_identifies_latest_session(monkeypatch, tmp_path, day, clock, expected):
+    from tradingagents import collect
+    from tradingagents.dataflows.vendors import tcbs_market
+
     config = {"market_db_path": str(tmp_path / "absent.db"), "results_dir": str(tmp_path)}
+    conn = collect.connect(config)
+    rows = [("FPT", expected, kind, "ok") for kind in ("ticks", "flow_15m", "day_summary", "flow_ratio_1d")]
+    rows.extend((floor, expected, "put_through", "empty") for floor in tcbs_market.FLOORS)
+    conn.executemany("INSERT INTO collect_runs (symbol, day, kind, status, rows, requests, detail, at) "
+                     "VALUES (?, ?, ?, ?, 0, 0, '', '')", rows)
+    conn.commit()
+    conn.close()
     monkeypatch.setattr(order_flow, "_stored", lambda *args: order_flow._Data(sessions=[expected]))
 
     flow = order_flow.build("FPT.VN", day, config=config,
@@ -539,6 +554,80 @@ def test_live_preopen_and_weekend_text_identifies_latest_session(monkeypatch, tm
     for part in ("active", "intraday", "groups", "foreign", "large_trades", "price_levels",
                  "average_price", "order_book", "put_through"):
         assert day not in repr(flow[part])
+
+
+def test_live_flow_uses_only_this_listings_stored_bar_volume(monkeypatch, tmp_path):
+    from tradingagents import collect
+
+    config = {"market_db_path": str(tmp_path / "market.db"), "results_dir": str(tmp_path)}
+    conn = collect.connect(config)
+    conn.execute("INSERT INTO bars_1m (symbol, ts, day, open, high, low, close, volume) "
+                 "VALUES ('VCB', '2026-11-06 10:00', '2026-11-06', 1, 1, 1, 1, 99)")
+    conn.commit()
+    conn.close()
+    data = order_flow._Data(sessions=["2026-11-06"])
+    calls = []
+
+    monkeypatch.setattr(collect, "fetch_flow", lambda client, symbol, day, volume: (
+        calls.append((symbol, volume)) or collect.Item(symbol, day, "flow_15m", "empty", "", [], 1)))
+    monkeypatch.setattr(collect, "fetch_month", lambda *args: collect.Item("FPT", args[2], "flow_ratio_1d", "empty", "", [], 1))
+    monkeypatch.setattr(collect, "fetch_deals", lambda *args: collect.Item(args[1], args[2], "put_through", "empty", "", [], 1))
+    monkeypatch.setattr(collect, "fetch_ticks", lambda *args: collect.Item("FPT", args[2], "ticks", "empty", "", [], 1))
+
+    order_flow._fetch_missing(data, "FPT", "2026-11-06", order_flow._Client(get=lambda *args: {}), config,
+                              datetime.fromisoformat("2026-11-06T10:30:00+07:00"))
+
+    assert calls == [("FPT", 0)]
+
+
+def test_live_session_fetches_bars_when_this_listing_has_none(monkeypatch, tmp_path):
+    from tradingagents import collect
+    from tradingagents.dataflows.vendors import tcbs_market
+
+    config = {"market_db_path": str(tmp_path / "market.db"), "results_dir": str(tmp_path)}
+    conn = collect.connect(config)
+    conn.execute("INSERT INTO bars_1m (symbol, ts, day, open, high, low, close, volume) "
+                 "VALUES ('VCB', '2026-11-06 10:00', '2026-11-06', 1, 1, 1, 1, 99)")
+    conn.commit()
+    conn.close()
+    data = order_flow._Data(sessions=["2026-11-06"])
+    bars_calls = []
+    flow_volumes = []
+
+    monkeypatch.setattr(collect, "bars_page", lambda *args: (
+        bars_calls.append(args[1]) or [("FPT", "2026-11-06 10:00", "2026-11-06", 1, 1, 1, 1, 250)]))
+    monkeypatch.setattr(collect, "fetch_flow", lambda client, symbol, day, volume: (
+        flow_volumes.append(volume) or collect.Item(symbol, day, "flow_15m", "empty", "", [], 1)))
+    monkeypatch.setattr(collect, "fetch_month", lambda *args: collect.Item("FPT", args[2], "flow_ratio_1d", "empty", "", [], 1))
+    monkeypatch.setattr(collect, "fetch_deals", lambda *args: collect.Item(args[1], args[2], "put_through", "empty", "", [], 1))
+    monkeypatch.setattr(collect, "fetch_ticks", lambda *args: collect.Item("FPT", args[2], "ticks", "empty", "", [], 1))
+    monkeypatch.setattr(tcbs_market, "board", lambda **kwargs: {
+        "trading_date": "2026-11-06", "rows": [{"symbol": "FPT", "foreign_buy": 0, "foreign_sell": 0}],
+    })
+
+    order_flow._populate_rest(data, "FPT", order_flow._Client(get=lambda *args: {}), config,
+                              datetime.fromisoformat("2026-11-06T10:30:00+07:00"), "2026-11-06")
+
+    assert bars_calls == ["FPT"]
+    assert flow_volumes == [250]
+
+
+def test_rest_month_days_become_known_sessions(monkeypatch, tmp_path):
+    from tradingagents import collect
+
+    config = {"market_db_path": str(tmp_path / "absent.db"), "results_dir": str(tmp_path)}
+    data = order_flow._Data(sessions=["2026-11-06"])
+    month_days = ["2026-11-05", "2026-11-04", "2026-11-03"]
+    monkeypatch.setattr(collect, "fetch_flow", lambda *args: collect.Item("FPT", args[2], "flow_15m", "empty", "", [], 1))
+    monkeypatch.setattr(collect, "fetch_month", lambda *args: collect.Item("FPT", args[2], "flow_ratio_1d", "ok", "", [
+        ("FPT", day, "all", 0.5, 0.5, 1.0, "bsa-month") for day in month_days], 1))
+    monkeypatch.setattr(collect, "fetch_deals", lambda *args: collect.Item(args[1], args[2], "put_through", "empty", "", [], 1))
+    monkeypatch.setattr(collect, "fetch_ticks", lambda *args: collect.Item("FPT", args[2], "ticks", "empty", "", [], 1))
+
+    order_flow._fetch_missing(data, "FPT", "2026-11-06", order_flow._Client(get=lambda *args: {}), config,
+                              datetime.fromisoformat("2026-11-06T16:00:00+07:00"))
+
+    assert set(month_days).issubset(data.sessions)
 
 
 def test_preopen_bare_code_probe_does_not_accept_board_date_today(monkeypatch, tmp_path):
@@ -600,7 +689,9 @@ def test_fresh_stream_proves_session_when_tcbs_is_signed_out(monkeypatch, tmp_pa
            "bid1_price": 99, "bid1_volume": 4, "ask1_price": 101, "ask1_volume": 2}
     monkeypatch.setattr(market_stream, "latest", lambda *args, **kwargs: {"FPT": row})
     from tradingagents import collect
-    monkeypatch.setattr(collect, "bars_page", lambda *args: pytest.fail("stream should prove today's session"))
+    monkeypatch.setattr(collect, "bars_page", lambda *args: [
+        ("FPT", "2026-11-06 10:00", "2026-11-06", 1, 1, 1, 1, 100),
+    ])
     flow = order_flow.build("FPT.VN", "2026-11-06", config=config,
                             now=datetime.fromisoformat("2026-11-06T10:30:00+07:00"),
                             get=lambda *args: (_ for _ in ()).throw(VendorNotConfiguredError("signed out")))

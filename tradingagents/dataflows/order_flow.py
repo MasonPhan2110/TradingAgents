@@ -85,6 +85,7 @@ class _Data:
     ratios: list[dict] = field(default_factory=list)
     summaries: list[dict] = field(default_factory=list)
     minutes: list[dict] = field(default_factory=list)
+    bars: list = field(default_factory=list)
     trades: list[dict] = field(default_factory=list)
     put_through: list[dict] = field(default_factory=list)
     floor_statuses: dict[str, str] = field(default_factory=dict)
@@ -411,8 +412,9 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
     preceding_weekday = _preceding_weekday(now)
     if pre_open_or_weekend:
         data.session_status = "not_yet" if now.weekday() < 5 else "no_session"
-    if stored_today and not live_session and _collection_complete(config, code, today) and not probe_unknown_bare or (
-            pre_open_or_weekend and data.sessions and data.sessions[0] == preceding_weekday and not probe_unknown_bare):
+    complete_session = (data.sessions[0] if data.sessions else None)
+    if (not live_session and complete_session and _collection_complete(config, code, complete_session)
+            and not probe_unknown_bare):
         return
 
     # A fresh stream row is local evidence and remains useful even when REST is
@@ -435,8 +437,13 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
 
     if pre_open_or_weekend:
         data.session_status = "not_yet" if now.weekday() < 5 else "no_session"
+    stored_count, _, latest_bar = _stored_bar_stats(config, code, today)
+    bars_are_current = stored_count > 0 and (not live_session or
+        (latest_bar is not None and latest_bar >= (now - timedelta(minutes=5)).strftime("%Y-%m-%d %H:%M")))
     try:
-        bars = [] if stored_today else collect.bars_page(client, code, int(now.timestamp()))
+        # Session evidence from another listing or stream does not prove that
+        # this listing's own minute bars are present or current.
+        bars = [] if bars_are_current else collect.bars_page(client, code, int(now.timestamp()))
     except VendorError:
         raise
     except Exception:
@@ -446,6 +453,7 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
     if not isinstance(bars, list):
         bars = []
     bars = [row for row in bars if isinstance(row, (tuple, list)) and len(row) > 7]
+    data.bars.extend(bars)
     bar_days = []
     for row in bars:
         if len(row) <= 7 or not isinstance(row[2], str):
@@ -510,7 +518,9 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
                 if row and quote.get("trading_date") == today:
                     data.summaries.append(_board_summary(row, today))
     elif rank.session_closed(session, now):
-        if not (asked_board and not quote):
+        has_stored_summary = any(row.get("symbol") == code and row.get("day") == session
+                                 for row in data.summaries) or _part_held(config, code, session, "day_summary")
+        if not has_stored_summary and not (asked_board and not quote):
             try:
                 quote = quote or tcbs_market.board(tickers=[code], get=client.call)
             except NoMarketDataError:
@@ -520,8 +530,20 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
         row = next((row for row in quote.get("rows", []) if row.get("symbol") == code), None) if quote else None
         if row and quote.get("trading_date") == session:
             session_bars = [r for r in bars if len(r) > 7 and r[2] == session]
-            item = collect.summary_item(code, session, row, quote["trading_date"], len(session_bars),
-                                        sum((r[7] or 0) for r in bars if r[2] == session), now)
+            if not session_bars:
+                try:
+                    with closing(sqlite3.connect(collect.db_path(config).resolve().as_uri() + "?mode=ro",
+                                                 uri=True, timeout=1.0)) as conn:
+                        count, volume = conn.execute(
+                            "SELECT COUNT(*), COALESCE(TOTAL(volume), 0) FROM bars_1m WHERE symbol = ? AND day = ?",
+                            (code, session)).fetchone()
+                    bar_count, bar_volume = count, volume
+                except (sqlite3.Error, OSError):
+                    bar_count, bar_volume = 0, 0
+            else:
+                bar_count, bar_volume = len(session_bars), sum((r[7] or 0) for r in session_bars)
+            item = collect.summary_item(code, session, row, quote["trading_date"], bar_count, bar_volume, now)
+            data.items.append(item)
             if item.status == "ok" and item.rows:
                 values = item.rows[0]
                 keys = ("symbol day reference open high low close average volume value foreign_buy foreign_sell foreign_room"
@@ -540,7 +562,11 @@ def _fetch_missing(data: _Data, code: str, day: str, client: _Client, config: di
     from tradingagents import collect
     from tradingagents.dataflows.vendors import tcbs_market
 
-    if day != now.date().isoformat() or now.hour < 9 or now.weekday() >= 5:
+    if day > now.date().isoformat():
+        return
+    if day != now.date().isoformat() and _collection_complete(config, code, day):
+        return
+    if day == now.date().isoformat() and (now.hour < 9 or now.weekday() >= 5):
         return
     statuses = {}
     before = {}
@@ -569,6 +595,8 @@ def _fetch_missing(data: _Data, code: str, day: str, client: _Client, config: di
         item = collect.fetch_flow(client, code, day, bar_volume)
         data.items.append(item)
         if item.status in ("ok", "partial"):
+            data.windows = [row for row in data.windows
+                            if not (row.get("symbol") == code and row.get("day") == day)]
             data.windows.extend([dict(zip(("symbol", "day", "investor_group", "time", "buy_volume", "sell_volume",
                                            "buy_total", "sell_total", "buy_ratio", "sell_ratio", "buy_sell_ratio"), row),
                                    source="bsa-ext") for row in item.rows])
@@ -578,6 +606,7 @@ def _fetch_missing(data: _Data, code: str, day: str, client: _Client, config: di
     recent = {row.get("day") if isinstance(row, dict) else row[0]
               for row in data.ratios
               if (row.get("investor_group") if isinstance(row, dict) else row[2]) == "all"}
+    recent.update(row.get("day") for row in data.windows if row.get("investor_group") == "all")
     weekdays = []
     cursor = date.fromisoformat(day) - timedelta(days=1)
     while len(weekdays) < 20:
@@ -590,8 +619,11 @@ def _fetch_missing(data: _Data, code: str, day: str, client: _Client, config: di
         item = collect.fetch_month(client, code, day, now)
         data.items.append(item)
         if item.rows:
-            data.ratios.extend([dict(zip(("symbol", "day", "investor_group", "buy_ratio", "sell_ratio",
-                                          "buy_sell_ratio", "source"), row)) for row in item.rows])
+            fetched_ratios = [dict(zip(("symbol", "day", "investor_group", "buy_ratio", "sell_ratio",
+                                        "buy_sell_ratio", "source"), row)) for row in item.rows]
+            data.ratios.extend(fetched_ratios)
+            data.sessions = sorted(set(data.sessions + [row["day"] for row in fetched_ratios
+                                                        if row.get("day") <= day]), reverse=True)
         if item.status not in ("ok", "partial"):
             data.missing["flow_ratio_1d"] = item.detail or item.status
 
@@ -612,6 +644,8 @@ def _fetch_missing(data: _Data, code: str, day: str, client: _Client, config: di
                 data.put_through.extend([dict(zip(("floor", "day", "seq", "symbol", "price", "volume", "value",
                                                    "time", "accumulated_value"), row), source="put_through")
                                          for row in item.rows])
+            elif item.status not in ("empty", "ok"):
+                data.missing["put_through"] = item.detail or item.status
         except Exception as exc:
             data.missing["put_through"] = str(exc) or type(exc).__name__
 
@@ -663,11 +697,43 @@ def _collection_complete(config: dict, code: str, day: str) -> bool:
                                      timeout=1.0)) as conn:
             statuses = {(symbol, kind): status for symbol, kind, status in conn.execute(
                 "SELECT symbol, kind, status FROM collect_runs WHERE day = ?", (day,))}
-        required = ((code, "ticks"), (code, "flow_15m"), (code, "day_summary"), (code, "flow_ratio_1d"),
+        required = ((code, "ticks"), (code, "flow_15m"), (code, "day_summary"),
                     *((floor, "put_through") for floor in FLOORS))
-        return all(statuses.get(key) in ("ok", "empty") for key in required)
+        ratio_status = statuses.get((code, "flow_ratio_1d"))
+        if ratio_status not in ("ok", "empty"):
+            ratio_status = statuses.get((code, "flow_15m"))
+        return all(statuses.get(key) in ("ok", "empty") for key in required) and ratio_status in ("ok", "empty")
     except (sqlite3.Error, OSError):
         return False
+
+
+def _part_held(config: dict, symbol: str, day: str, kind: str) -> bool:
+    from contextlib import closing
+    from tradingagents import collect
+
+    try:
+        with closing(sqlite3.connect(collect.db_path(config).resolve().as_uri() + "?mode=ro", uri=True,
+                                     timeout=1.0)) as conn:
+            row = conn.execute("SELECT status FROM collect_runs WHERE symbol = ? AND day = ? AND kind = ?",
+                               (symbol, day, kind)).fetchone()
+        return bool(row and row[0] in ("ok", "empty"))
+    except (sqlite3.Error, OSError):
+        return False
+
+
+def _stored_bar_stats(config: dict, symbol: str, day: str) -> tuple[int, float, str | None]:
+    from contextlib import closing
+    from tradingagents import collect
+
+    try:
+        with closing(sqlite3.connect(collect.db_path(config).resolve().as_uri() + "?mode=ro", uri=True,
+                                     timeout=1.0)) as conn:
+            count, volume, latest = conn.execute(
+                "SELECT COUNT(*), COALESCE(TOTAL(volume), 0), MAX(ts) FROM bars_1m WHERE symbol = ? AND day = ?",
+                (symbol, day)).fetchone()
+        return count, volume, latest
+    except (sqlite3.Error, OSError):
+        return 0, 0.0, None
 
 
 def _board_summary(row: dict, day: str) -> dict:
@@ -759,7 +825,7 @@ def _build(symbol, as_of, *, config=None, now=None, get=None, fetch=True, large_
         "active": data.missing.get("flow_15m", missing_reason),
         "intraday": data.missing.get("flow_15m", missing_reason),
         "groups": data.missing.get("flow_15m", missing_reason),
-        "foreign": missing_reason,
+        "foreign": data.missing.get("day_summary", missing_reason),
         "large_trades": data.missing.get("ticks", missing_reason),
         "price_levels": data.missing.get("ticks", missing_reason),
         "average_price": data.missing.get("ticks", missing_reason),
@@ -769,15 +835,31 @@ def _build(symbol, as_of, *, config=None, now=None, get=None, fetch=True, large_
     for name, reason in part_reasons.items():
         if reason and isinstance(result.get(name), dict) and _is_missing(result[name]):
             result[name]["missing"] = f"DATA_UNAVAILABLE: {reason}"
+    flow_reason = data.missing.get("flow_15m") or missing_reason
+    if flow_reason:
+        if not _is_missing(result.get("active", {}).get("day", {})) and result["active"].get("day", {}).get("buy_volume") is None:
+            result["active"]["day"] = _missing(f"DATA_UNAVAILABLE: {flow_reason}")
+        if _is_missing(result.get("intraday", {})):
+            result["intraday"]["missing"] = f"DATA_UNAVAILABLE: {flow_reason}"
+        groups = result.get("groups", {})
+        if not _is_missing(groups):
+            for group in _GROUPS:
+                if groups[group].get("net_volume") is None:
+                    groups[group]["day_missing"] = f"DATA_UNAVAILABLE: {flow_reason}"
+    summary_reason = data.missing.get("day_summary") or missing_reason
+    if summary_reason and isinstance(result.get("foreign"), dict) and result["foreign"].get("buy_volume") is None:
+        result["foreign"]["day_missing"] = f"DATA_UNAVAILABLE: {summary_reason}"
     if any("missing" not in result[part] for part in
            ("active", "intraday", "groups", "foreign", "large_trades", "price_levels", "average_price",
             "order_book", "put_through")):
         return result, None
 
-    reason = data.missing.get("store", "No order flow figures were stored for this listing on or before the requested day")
+    reason = data.missing.get("rest") or data.missing.get("store") or \
+        "No order flow figures were stored for this listing on or before the requested day"
     if not live:
         reason += ". TCBS serves only the current day"
-    return result, VendorUnavailableError(reason)
+    error_type = VendorNotConfiguredError if "login tcbs" in reason else VendorUnavailableError
+    return result, error_type(reason)
 
 
 def build(symbol, as_of, *, config=None, now=None, get=None, fetch=True, large_trade_value=200_000_000) -> dict:
@@ -892,7 +974,8 @@ def render(flow: dict) -> str:
         for key, description in descriptions:
             group = groups.get(key, {})
             if group.get("net_volume") is None:
-                lines.append(f"{description} ({key}) net flow: unavailable — no matched volumes for {group.get('day', day)}.")
+                lines.append(f"{description} ({key}) net flow: unavailable — "
+                             f"{group.get('day_missing') or 'no matched volumes for ' + str(group.get('day', day))}.")
             else:
                 lines.append(f"{description} ({key}) net flow ({group.get('day', day)}; {_source(groups)}): "
                              f"{_number(group['net_volume'], 'share')}.")
@@ -913,9 +996,12 @@ def render(flow: dict) -> str:
             lines.append(_missing_line(name, part if isinstance(part, dict) else {}))
             continue
         if name == "Foreign flow":
-            values = [_figure("foreign net volume", part.get("net_volume"), "share"),
-                      _figure("foreign buy volume", part.get("buy_volume"), "share"),
-                      _figure("foreign sell volume", part.get("sell_volume"), "share")]
+            values = [_figure("foreign net volume", part.get("net_volume"), "share",
+                              part.get("day_missing", "the source did not provide this figure")),
+                      _figure("foreign buy volume", part.get("buy_volume"), "share",
+                              part.get("day_missing", "the source did not provide this figure")),
+                      _figure("foreign sell volume", part.get("sell_volume"), "share",
+                              part.get("day_missing", "the source did not provide this figure"))]
             lines.append(f"Foreign flow ({_period(part)}; {_source(part)}): " + ", ".join(values) + ".")
             for horizon in (5, 20):
                 sub = part.get(f"net_{horizon}", {})

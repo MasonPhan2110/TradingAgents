@@ -26,6 +26,7 @@ class Flow:
     results: dict[str, dict] = field(default_factory=dict)
     requested: tuple[str, ...] = ()
     basket_day: str | None = None
+    day_totals: dict[str, dict] = field(default_factory=dict)
 
     def has(self, symbol: str) -> bool:
         return bool(self.results.get(_symbol(symbol), {}).get("has"))
@@ -96,8 +97,25 @@ class Flow:
             lines.append(f"Largest institutional selling: {sold[0]} {_number(sold[1])} VND.")
         return "\n".join(lines[:5])
 
+    def day_record(self, symbols) -> dict:
+        """Return the end-of-day figures for the requested basket, ready for the report."""
+        requested = [_symbol(symbol) for symbol in symbols]
+        items = {symbol: self.day_totals.get(symbol, {}) for symbol in requested}
+        sources = {"collect": 0, "websocket": 0}
+        usable = 0
+        for item in items.values():
+            if item.get("close") is not None and any(item.get(key) is not None for key in ("active_net", "foreign_net")):
+                usable += 1
+                for source in item.get("sources", ()):
+                    sources[source] += 1
+        return {"day": self.day_totals.get("day") or self.basket_day, "items": items,
+                "count": usable, "total": len(requested), "sources": sources,
+                "open": bool(self.day_totals.get("open")),
+                "has_source": any(item.get("sources") for item in items.values())}
 
-def read(config: dict, symbols, day: str, *, before: bool = False, now: datetime | None = None) -> Flow:
+
+def read(config: dict, symbols, day: str, *, before: bool = False, now: datetime | None = None,
+         day_totals: bool = False) -> Flow:
     """Read all requested listings from one SQLite snapshot; never fetch or raise."""
     requested = tuple(dict.fromkeys(_symbol(symbol) for symbol in symbols))
     if not requested:
@@ -119,9 +137,10 @@ def read(config: dict, symbols, day: str, *, before: bool = False, now: datetime
             conn.row_factory = sqlite3.Row
             conn.execute("BEGIN")
             tables = order_flow._stored_tables(conn)
+            day_results = _read_day_totals(conn, tables, requested, day, now) if day_totals else {}
             sessions = order_flow._sessions(conn, tables, cutoff)
             if not sessions:
-                return Flow(requested=requested)
+                return Flow(requested=requested, day_totals=day_results)
             oldest, newest = sessions[-1], sessions[0]
             data = {symbol: order_flow._Data(sessions=list(sessions), snapshot_day=newest, snapshot_loaded=True)
                     for symbol in requested}
@@ -135,7 +154,7 @@ def read(config: dict, symbols, day: str, *, before: bool = False, now: datetime
                 for row in conn.execute(f"SELECT * FROM {table} WHERE symbol IN ({placeholders}) AND day BETWEEN ? AND ?", params):
                     item = dict(row, source=source)
                     data[item["symbol"]].__dict__[name].append(item)
-            if "day_summary" in tables:
+            if "day_summary" in tables and "foreign_room" in {row[1] for row in conn.execute("PRAGMA table_info(day_summary)") }:
                 for row in conn.execute(f"SELECT * FROM day_summary WHERE symbol IN ({placeholders}) AND day < ? AND foreign_room IS NOT NULL ORDER BY day DESC", (*requested, oldest)):
                     target = data[row["symbol"]]
                     if not any(item.get("foreign_room") is not None for item in target.summaries):
@@ -163,15 +182,104 @@ def read(config: dict, symbols, day: str, *, before: bool = False, now: datetime
             results[symbol] = dict(symbol=symbol, day=latest, active=active, groups=groups, foreign=foreign,
                                    close=close, has=useful and _fresh_enough(latest, day))
         basket_day = max((r["day"] for r in results.values() if r.get("has")), default=None)
-        return Flow(results=results, requested=requested, basket_day=basket_day)
+        return Flow(results=results, requested=requested, basket_day=basket_day, day_totals=day_results)
     except Exception as exc:
         logger.warning("Could not read money flow (%s)", type(exc).__name__)
-        return Flow(requested=requested)
+        return Flow(requested=requested, day_totals={"day": day} if day_totals else {})
+
+
+def _read_day_totals(conn, tables: set[str], symbols: tuple[str, ...], day: str, now: datetime) -> dict[str, dict]:
+    """Read one day's collect/websocket totals from the already-open market snapshot."""
+    result = {symbol: {"sources": set()} for symbol in symbols}
+    result["day"] = day
+    if now.date().isoformat() == day and (now.hour, now.minute) < (15, 0):
+        result["open"] = True
+        return result
+    placeholders = ", ".join("?" for _ in symbols)
+    params = (*symbols, day)
+    if "flow_15m" in tables:
+        for row in conn.execute(f"SELECT symbol, SUM(buy_volume) buy, SUM(sell_volume) sell FROM flow_15m "
+                                f"WHERE symbol IN ({placeholders}) AND day = ? AND investor_group = 'all' GROUP BY symbol", params):
+            if row["buy"] is not None and row["sell"] is not None:
+                result[row["symbol"]].update(active_buy=row["buy"], active_sell=row["sell"])
+                result[row["symbol"]]["sources"].add("collect")
+    if "day_summary" in tables:
+        for raw in conn.execute(f"SELECT symbol, close, foreign_buy, foreign_sell FROM day_summary "
+                                f"WHERE symbol IN ({placeholders}) AND day = ?", params):
+            row = dict(raw)
+            item = result[row["symbol"]]
+            if row["close"] is not None:
+                item["close"] = row["close"]
+            if row["foreign_buy"] is not None and row["foreign_sell"] is not None:
+                item.update(foreign_buy=row["foreign_buy"], foreign_sell=row["foreign_sell"])
+                item["sources"].add("collect")
+    if "stream_latest" in tables:
+        for raw in conn.execute(f"SELECT * FROM stream_latest WHERE symbol IN ({placeholders}) AND day = ?", params):
+            row = dict(raw)
+            item = result[row["symbol"]]
+            history_alive = _after_1445(row.get("history_at"), day)
+            board_alive = _after_1445(row.get("board_at"), day)
+            if history_alive and row.get("buy_total") is not None and row.get("sell_total") is not None \
+                    and "active_buy" not in item:
+                item.update(active_buy=row["buy_total"], active_sell=row["sell_total"])
+                item["sources"].add("websocket")
+            if board_alive and row.get("foreign_buy") is not None and row.get("foreign_sell") is not None \
+                    and "foreign_buy" not in item:
+                item.update(foreign_buy=row["foreign_buy"], foreign_sell=row["foreign_sell"])
+                item["sources"].add("websocket")
+            if board_alive and row.get("price") is not None and "close" not in item:
+                item["close"] = row["price"]
+    if "stream_1m" in tables:
+        for symbol in symbols:
+            rows = [dict(row) for row in conn.execute(
+                "SELECT * FROM stream_1m WHERE symbol = ? AND day = ? AND time >= '14:45' ORDER BY time DESC LIMIT 1",
+                (symbol, day))]
+            if not rows:
+                continue
+            row = rows[0]
+            item = result[symbol]
+            if "active_buy" not in item and row.get("buy_total") is not None and row.get("sell_total") is not None:
+                item.update(active_buy=row["buy_total"], active_sell=row["sell_total"])
+                item["sources"].add("websocket")
+            if "foreign_buy" not in item and row.get("foreign_buy") is not None and row.get("foreign_sell") is not None:
+                item.update(foreign_buy=row["foreign_buy"], foreign_sell=row["foreign_sell"])
+                item["sources"].add("websocket")
+            if "close" not in item and row.get("price") is not None:
+                item["close"] = row["price"]
+    if "bars_1m" in tables:
+        bar_columns = {row[1] for row in conn.execute("PRAGMA table_info(bars_1m)")}
+        clock_column = "time" if "time" in bar_columns else "ts"
+        cutoff = "14:45" if clock_column == "time" else f"{day} 14:45"
+        for raw in conn.execute(f"SELECT symbol, close FROM bars_1m WHERE symbol IN ({placeholders}) AND day = ? "
+                                f"AND {clock_column} >= ? ORDER BY {clock_column} DESC", (*params, cutoff)):
+            row = dict(raw)
+            if result[row["symbol"]].get("close") is None and row["close"] is not None:
+                result[row["symbol"]]["close"] = row["close"]
+    for symbol, item in result.items():
+        if symbol == "day":
+            continue
+        item["active_net"] = _net(item.get("active_buy"), item.get("active_sell"))
+        item["foreign_net"] = _net(item.get("foreign_buy"), item.get("foreign_sell"))
+        item["sources"] = tuple(sorted(item["sources"]))
+    return result
+
+
+def _after_1445(value, day: str) -> bool:
+    if not value:
+        return False
+    try:
+        stamp = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        if stamp.tzinfo is not None:
+            from tradingagents import rank
+            stamp = stamp.astimezone(rank.HANOI)
+        return stamp.date().isoformat() == day and stamp.time().replace(tzinfo=None) >= datetime.strptime("14:45", "%H:%M").time()
+    except (TypeError, ValueError, OverflowError):
+        return False
 
 
 def _has_figures(item, day: str) -> bool:
     """A row alone does not make a session: the stream keeps lost minutes with every figure NULL."""
-    return any(row["day"] == day and all(row.get(column) is not None for column in columns)
+    return any(row.get("day") == day and all(row.get(column) is not None for column in columns)
                for name, columns in _FIGURES for row in getattr(item, name))
 
 
@@ -189,6 +297,10 @@ def _fresh_enough(latest: str, cutoff: str) -> bool:
 
 def _missing(value) -> bool:
     return not isinstance(value, dict) or isinstance(value.get("missing"), str)
+
+
+def _net(buy, sell):
+    return buy - sell if _is_number(buy) and _is_number(sell) else None
 
 
 def _number(value) -> str | None:

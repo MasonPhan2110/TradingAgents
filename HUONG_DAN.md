@@ -160,6 +160,8 @@ Bảng kết quả của CIO:
 - **Tỷ trọng**: tỷ lệ trong phần tiền đã giải ngân.
 - **Vốn ngay** và **Đủ kế hoạch**: % tổng vốn lúc này và khi mọi đợt đã đạt. Phần giải ngân ngay chỉ chia cho các mã mua ngay; mỗi đợt chia cho các mã chờ đợt đó.
 
+Các thẻ mã, phần hội đồng/CIO và nhận định Market Strategist có thêm **Dòng tiền**: tỷ lệ mua chủ động của phiên gần nhất cùng trung bình 5/20 phiên, dòng tổ chức lớn, khối ngoại ròng và room. Đây là số liệu hỗ trợ, chưa chứng minh dự báo được giá; dòng tiền không tự đổi điểm, tỷ trọng hay kế hoạch. Nếu kho thiếu, báo cáo ghi một dòng thiếu số liệu và vẫn chạy tiếp.
+
 ```bash
 tradingagents rank VN30 --portfolio tcbs                 # top 10, danh sách rút gọn 15 mã
 tradingagents rank VN30 --deep 5 --portfolio tcbs        # thêm phân tích sâu cho 5 mã đầu
@@ -221,6 +223,7 @@ Lệnh in:
 - **Lệnh của tài khoản ảo** cho phiên hôm nay.
 - **Tin cần đọc** của mã đang giữ và mã trong kế hoạch: một lần gọi model nhẹ, lọc tin về kết quả kinh doanh, cổ tức, phát hành thêm, pháp lý, nhân sự. `--no-news` để bỏ.
 - **Chiến lược từng mã đang giữ**: một lần gọi model nhẹ, `--no-holdings` để bỏ. Gồm giá vốn, lãi/lỗ, % vốn, hành động (giữ / mua thêm / bán bớt / bán hết), mức cắt lỗ, chốt lời, vùng mua thêm, lý do và điều kiện đổi quan điểm. Kế hoạch của `rank` là mốc; chỉ đi ngược khi có thông tin mới hơn kế hoạch. Model cũng đọc các đoạn trích từ những lần phân tích trước của mã đó qua DocGraph (chỉ tài liệu có ngày trước hôm chạy), để so luận điểm và các mức giá cũ với số liệu hôm nay. Server DocGraph tắt thì phần này được bỏ qua.
+- **Dòng tiền trong rà soát mã đang giữ**: mỗi mã có tỷ lệ mua chủ động và dòng ròng theo nhóm, khối ngoại và room từ các phiên đã đóng. Chạy `collect` **trước `evening`** sẽ có số liệu cuối ngày đầy đủ hơn; thiếu dữ liệu chỉ hiện một dòng nhắc, không dừng rà soát.
 - **Lịch sử vị thế** theo nhật ký buổi tối: giữ từ ngày nào, giá khi đó và hiện nay, thấp/cao nhất, lãi/lỗ.
 - **Phân tích sâu**: mã chiếm từ 30% vốn, có tin mức "CAO", hoặc giá đã chạm mức cắt lỗ được gợi ý phân tích đầy đủ. `--deep N` chạy luôn cho tối đa N mã, mỗi mã tốn một lượt đầy đủ. Mã đã phân tích trong ngày thì hiện kết quả của bản đó.
 
@@ -243,6 +246,8 @@ Lệnh đọc giá trực tiếp từ TCBS, so với mức cắt lỗ, chốt l�
 Mức cắt lỗ lấy theo **lần xem lại mới nhất** (trong cùng một ngày, bản của `evening` đè bản của `morning`); chưa xem lại lần nào thì lấy mức của kế hoạch. Màn Hôm nay và Chi tiết một mã dùng đúng quy tắc này.
 
 **Kế hoạch không tự đổi trong phiên.** Mức cắt lỗ và điều kiện các đợt tính theo giá đóng cửa, nên trong phiên chúng chỉ là cảnh báo. Từ 14:15, cảnh báo cắt lỗ chuyển thành "cần xử lý" để kịp quyết định trước ATC. Với `--portfolio tcbs`, mỗi lần quét cũng tự lưu lệnh khớp thật. Có cảnh báo mới ở mức "cần xử lý" thì terminal kêu một tiếng.
+
+Giá trong phiên lấy từ trạng thái websocket còn mới trong `market.db`; nếu thiếu, cũ quá 60 giây hoặc ngoài phiên thì dùng REST. Quét không gọi model và không đổi kế hoạch. Ba cảnh báo dòng tiền là các ước lượng ban đầu, chưa hiệu chỉnh bằng dữ liệu lịch sử: **bán chủ động áp đảo gần cắt lỗ** khi giá không quá 3% trên cắt lỗ, bán chiếm ít nhất 65% trong 30 phút giao dịch và giá trị khớp ít nhất 2 tỷ; **bên mua cạn gần sàn** khi giá trong 2% trên sàn, ba mức mua nhiều nhất không quá 20% ba mức bán và bên bán trị giá ít nhất 1 tỷ; **khối ngoại bán ròng** khi bán trừ mua đạt ít nhất 15% khối lượng khớp và 10 tỷ đồng từ đầu phiên. Hai cảnh báo đầu hiện ở mức theo dõi trong "Cần xem bây giờ"; khối ngoại chỉ ở danh sách cảnh báo. Dòng "Thiếu số liệu: …" nghĩa là lần quét chưa đủ lực bán 30 phút hoặc sổ lệnh của các mã được nêu; đó không phải cảnh báo và không dừng các cảnh báo khác.
 
 ---
 
@@ -269,6 +274,7 @@ Lệnh này:
 - Trang **HTML** ở `~/.tradingagents/logs/reports/DAILY-VN30-<morning|evening>_<thời gian>/complete_report.html`. Lệnh in đường dẫn và hỏi có mở trình duyệt không; `--open` mở luôn, `--no-open` không hỏi.
 - File **markdown** ở `~/.tradingagents/final_reports/DAILY-VN30-<morning|evening>_<ngày>_<giờ>.md` để DocGraph index. Tiền tố `DAILY-` giữ chúng tách khỏi các phân tích mã và các lần xếp hạng `VN30_*.md`.
 - **Nhật ký** mỗi ngày ở `~/.tradingagents/logs/journal/VN30/<ngày>.json`, gồm `morning`, `evening`, `scans`, `executions`.
+- **Dòng tiền buổi tối** nằm trong mục "I. Phiên hôm nay" của báo cáo, gồm các mã mua/bán chủ động mạnh nhất và khối ngoại; nguồn (`collect` hoặc websocket) và số mã có dữ liệu cũng được ghi trong nhật ký.
 
 ---
 
@@ -663,7 +669,7 @@ Vài câu hay gặp:
 
 **Thước giá**: mọi hàng cùng tỷ lệ, từ 1,5% dưới cắt lỗ tới 13% trên cắt lỗ, gồm cắt lỗ, vùng mua, giá vốn và giá hiện tại. Điểm nằm ngoài khoảng đứng ở mép kèm mũi tên. Không có mức cắt lỗ thì ghi "Chưa có mức cắt lỗ".
 
-**Cảnh báo**: nút "Xem N cảnh báo hôm nay" mở danh sách cả ngày, lọc theo Hành động, Theo dõi, Thông tin. Cảnh báo không còn đúng ghi "đã qua".
+**Cảnh báo**: nút "Xem N cảnh báo hôm nay" mở danh sách cả ngày, lọc theo Hành động, Theo dõi, Thông tin. Cảnh báo không còn đúng ghi "đã qua". Trong phiên, bên dưới nút có thể có dòng mờ "Thiếu số liệu: …"; dòng này nói lần quét gần nhất chưa xét được phần dữ liệu nào và không tính vào N.
 
 **Sau phiên** có thêm mục **Tổng kết**: kết quả ngày của từng mã đang giữ; "Có nên xếp hạng lại không?"; và báo cáo chiều. Nút "Chạy báo cáo chiều" hỏi lại một lần: "Báo cáo gọi model AI nên tốn tiền. Đã chạy thì không hủy được." Bấm "Xác nhận chạy" hoặc "Để sau". Chưa đăng nhập TCBS, đang chạy lệnh khác hoặc mất kết nối thì không có nút, chỗ đó ghi lý do. Đã có giá đóng cửa của hôm nay thì nút là "Đọc báo cáo".
 

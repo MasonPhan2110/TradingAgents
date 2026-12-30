@@ -135,7 +135,9 @@ def _sessions(conn: sqlite3.Connection, tables: set[str], until: str) -> list[st
 
 def _stored(path: Path, symbol: str, until: str) -> _Data:
     if not path.exists():
-        return _Data(missing={"store": "No data stored on or before the requested day"})
+        return _Data(missing={
+            "store": "No order flow figures were stored for this listing on or before the requested day"
+        })
     try:
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1.0)) as conn:
             conn.row_factory = sqlite3.Row

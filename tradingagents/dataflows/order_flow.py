@@ -447,6 +447,8 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
                 and _collection_complete(config, code, complete_session))
     complete_is_current = (complete_session == today and rank.session_closed(today, now))
     complete_is_nearest = pre_open_or_weekend and complete_session == preceding_weekday
+    stored_session = complete_session if complete_is_nearest else today
+    stored_session_known = stored_session in data.sessions
     if (not live_session and complete and (complete_is_current or complete_is_nearest)
             and not probe_unknown_bare):
         return
@@ -476,7 +478,7 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
     if pre_open_or_weekend:
         data.session_status = "not_yet" if now.weekday() < 5 else "no_session"
     stored_count, _, latest_bar = ((0, 0.0, None) if "store" in data.missing
-                                   else _stored_bar_stats(config, code, today))
+                                   else _stored_bar_stats(config, code, stored_session))
     bars_are_current = stored_count > 0 and (not live_session or
         (latest_bar is not None and latest_bar >= (now - timedelta(minutes=5)).strftime("%Y-%m-%d %H:%M")))
     try:
@@ -514,13 +516,18 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
     asked_board = False
     # A thinly traded listing can have no minute bars on the latest market session.
     # Use a dated board for that listing as independent evidence, even outside trading hours.
-    if not stored_today and today not in bar_days:
+    if not stored_session_known and stored_session not in bar_days:
         asked_board = True
         try:
             quote = tcbs_market.board(tickers=[code], get=client.call)
         except NoMarketDataError:
             if not bar_days and not has_listing_data and (probe_unknown_bare or not pre_open_or_weekend):
                 raise
+        except VendorError:
+            raise
+        except Exception as exc:
+            logger.warning("TCBS board data unavailable (%s)", type(exc).__name__)
+            data.missing["day_summary"] = "TCBS returned an unexpected answer"
         if quote:
             quote_day = quote.get("trading_date")
             try:
@@ -552,6 +559,12 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
                 if not bar_days and probe_unknown_bare and not has_listing_data:
                     raise
                 quote = None
+            except VendorError:
+                raise
+            except Exception as exc:
+                logger.warning("TCBS board data unavailable (%s)", type(exc).__name__)
+                data.missing["day_summary"] = "TCBS returned an unexpected answer"
+                quote = None
             if quote:
                 row = next((row for row in quote.get("rows", []) if row.get("symbol") == code), None)
                 if row and quote.get("trading_date") == today:
@@ -582,16 +595,22 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
                     bar_count, bar_volume = 0, 0
             else:
                 bar_count, bar_volume = len(session_bars), sum((r[7] or 0) for r in session_bars)
-            item = collect.summary_item(code, session, row, quote["trading_date"], bar_count, bar_volume, now)
-            data.items.append(item)
-            if item.status == "ok" and item.rows:
-                values = item.rows[0]
-                keys = ("symbol day reference open high low close average volume value foreign_buy foreign_sell foreign_room"
-                        " bid1_price bid1_volume bid2_price bid2_volume bid3_price bid3_volume"
-                        " ask1_price ask1_volume ask2_price ask2_volume ask3_price ask3_volume").split()
-                data.summaries.append(dict(zip(keys, values), source="board"))
-            else:
-                data.missing["day_summary"] = item.detail or item.status
+            try:
+                item = collect.summary_item(code, session, row, quote["trading_date"], bar_count, bar_volume, now)
+                data.items.append(item)
+                if item.status == "ok" and item.rows:
+                    values = item.rows[0]
+                    keys = ("symbol day reference open high low close average volume value foreign_buy foreign_sell foreign_room"
+                            " bid1_price bid1_volume bid2_price bid2_volume bid3_price bid3_volume"
+                            " ask1_price ask1_volume ask2_price ask2_volume ask3_price ask3_volume").split()
+                    data.summaries.append(dict(zip(keys, values), source="board"))
+                else:
+                    data.missing["day_summary"] = item.detail or item.status
+            except VendorError:
+                raise
+            except Exception as exc:
+                logger.warning("TCBS board summary unavailable (%s)", type(exc).__name__)
+                data.missing["day_summary"] = "TCBS returned an unexpected answer"
     _fetch_missing(data, code, session, client, config, now, bars)
 
 
@@ -634,16 +653,22 @@ def _fetch_missing(data: _Data, code: str, day: str, client: _Client, config: di
         bar_volume = sum((row[7] or 0) for row in session_bars)
 
     if statuses.get((code, "flow_15m")) not in ("ok", "empty"):
-        item = collect.fetch_flow(client, code, day, bar_volume)
-        data.items.append(item)
-        if item.status in ("ok", "partial"):
-            data.windows = [row for row in data.windows
-                            if not (row.get("symbol") == code and row.get("day") == day)]
-            data.windows.extend([dict(zip(("symbol", "day", "investor_group", "time", "buy_volume", "sell_volume",
-                                           "buy_total", "sell_total", "buy_ratio", "sell_ratio", "buy_sell_ratio"), row),
-                                   source="bsa-ext") for row in item.rows])
-        else:
-            data.missing["flow_15m"] = item.detail or item.status
+        try:
+            item = collect.fetch_flow(client, code, day, bar_volume)
+            data.items.append(item)
+            if item.status in ("ok", "partial"):
+                data.windows = [row for row in data.windows
+                                if not (row.get("symbol") == code and row.get("day") == day)]
+                data.windows.extend([dict(zip(("symbol", "day", "investor_group", "time", "buy_volume", "sell_volume",
+                                               "buy_total", "sell_total", "buy_ratio", "sell_ratio", "buy_sell_ratio"), row),
+                                       source="bsa-ext") for row in item.rows])
+            else:
+                data.missing["flow_15m"] = item.detail or item.status
+        except VendorError:
+            raise
+        except Exception as exc:
+            logger.warning("TCBS flow data unavailable (%s)", type(exc).__name__)
+            data.missing["flow_15m"] = "TCBS returned an unexpected answer"
 
     recent = {row.get("day") if isinstance(row, dict) else row[0]
               for row in data.ratios
@@ -669,16 +694,22 @@ def _fetch_missing(data: _Data, code: str, day: str, client: _Client, config: di
         cursor -= timedelta(days=1)
     needs_month = not weekdays or not set(weekdays).issubset(recent)
     if needs_month:
-        item = collect.fetch_month(client, code, day, now)
-        data.items.append(item)
-        if item.rows:
-            fetched_ratios = [dict(zip(("symbol", "day", "investor_group", "buy_ratio", "sell_ratio",
-                                        "buy_sell_ratio", "source"), row)) for row in item.rows]
-            data.ratios.extend(fetched_ratios)
-            data.sessions = sorted(set(data.sessions + [row["day"] for row in fetched_ratios
-                                                        if row.get("day") <= day]), reverse=True)
-        if item.status not in ("ok", "partial"):
-            data.missing["flow_ratio_1d"] = item.detail or item.status
+        try:
+            item = collect.fetch_month(client, code, day, now)
+            data.items.append(item)
+            if item.rows:
+                fetched_ratios = [dict(zip(("symbol", "day", "investor_group", "buy_ratio", "sell_ratio",
+                                            "buy_sell_ratio", "source"), row)) for row in item.rows]
+                data.ratios.extend(fetched_ratios)
+                data.sessions = sorted(set(data.sessions + [row["day"] for row in fetched_ratios
+                                                            if row.get("day") <= day]), reverse=True)
+            if item.status not in ("ok", "partial"):
+                data.missing["flow_ratio_1d"] = item.detail or item.status
+        except VendorError:
+            raise
+        except Exception as exc:
+            logger.warning("TCBS ratio data unavailable (%s)", type(exc).__name__)
+            data.missing["flow_ratio_1d"] = "TCBS returned an unexpected answer"
 
     for floor in tcbs_market.FLOORS:
         if statuses.get((floor, "put_through")) in ("ok", "empty"):
@@ -709,13 +740,19 @@ def _fetch_missing(data: _Data, code: str, day: str, client: _Client, config: di
             data.missing["put_through"] = "TCBS returned an unexpected answer"
 
     if statuses.get((code, "ticks")) not in ("ok", "empty") and bar_count:
-        item = collect.fetch_ticks(client, code, day, bar_volume)
-        data.items.append(item)
-        if item.rows:
-            data.trades.extend([dict(zip(("symbol", "day", "seq", "time", "price", "volume", "side", "buy_total",
-                                          "sell_total"), row), source="ticks") for row in item.rows])
-        elif item.status != "empty":
-            data.missing["ticks"] = item.detail or item.status
+        try:
+            item = collect.fetch_ticks(client, code, day, bar_volume)
+            data.items.append(item)
+            if item.rows:
+                data.trades.extend([dict(zip(("symbol", "day", "seq", "time", "price", "volume", "side", "buy_total",
+                                              "sell_total"), row), source="ticks") for row in item.rows])
+            elif item.status != "empty":
+                data.missing["ticks"] = item.detail or item.status
+        except VendorError:
+            raise
+        except Exception as exc:
+            logger.warning("TCBS tick data unavailable (%s)", type(exc).__name__)
+            data.missing["ticks"] = "TCBS returned an unexpected answer"
 
 
 def _fetch_live_deals(client: _Client, floor: str, day: str, now: datetime, before: list[tuple]):

@@ -340,6 +340,7 @@ class Evening:
     paper: paper.Evening | None = None
     executions: list[dict] = field(default_factory=list)   # the real account's matched trades of the day
     reports: research.Scan | None = None                   # the broker's list, looked at this evening
+    flow: dict = field(default_factory=dict)
 
 
 @tracing.run("evening")
@@ -384,6 +385,22 @@ def evening(config: dict, basket: str = "VN30", book=None, today: str | None = N
     say("đọc chỉ số và kế hoạch…")
     result = Evening(basket.upper(), today, width, w, closes=closes)
     record: dict = {"breadth": width, "closes": closes}
+    held = rank.held_codes(book)
+    flow_symbols = list(dict.fromkeys([r["symbol"] for r in rows] + held))
+    flow_reader = None
+    try:
+        from tradingagents import money_flow
+        flow_reader = money_flow.read(config, flow_symbols, today, day_totals=True)
+        result.flow = flow_reader.day_record(flow_symbols)
+    except Exception as exc:  # noqa: BLE001 — the evening keeps running without flow
+        logger.warning("Money flow unavailable for evening report: %s", exc)
+        try:
+            flow_reader = money_flow.Flow(requested=tuple(flow_symbols))
+        except Exception:  # pragma: no cover - package import failure is exceptional
+            flow_reader = None
+        result.flow = {"day": today, "items": {}, "count": 0, "total": len(flow_symbols), "sources": {},
+                       "open": False, "has_source": False}
+    record["flow"] = result.flow
     if executions is not None:
         # TCBS keeps the day's matched trades for the day only: add what it still has to what the
         # session's captures kept.
@@ -410,7 +427,6 @@ def evening(config: dict, basket: str = "VN30", book=None, today: str | None = N
         result.signals = rerank_signals(w, result.plan, history, sessions_since(vn30, w.ranked_on))
         record["rerank"] = result.signals
         _performance(result, config, basket, w.ranked_on, record)
-    held = rank.held_codes(book)
     if book is not None and held:
         result.history = position_history(config, basket, today, held)
         if holdings:
@@ -420,12 +436,7 @@ def evening(config: dict, basket: str = "VN30", book=None, today: str | None = N
                 f"The basket's breadth: {share_text(width)}",
                 f"The plan's stance: {w.stance.stance}, {w.exposure_pct:g}% of the capital in stocks today." if w else "",
             ) if p)
-            try:
-                from tradingagents import money_flow
-                flow = money_flow.read(config, held, today)
-            except Exception as exc:  # noqa: BLE001 — the review continues without flow
-                logger.warning("Money flow unavailable for evening holdings: %s", exc)
-                flow = money_flow.Flow(requested=tuple(held))
+            flow = flow_reader
             result.holdings = holding_inputs(config, book, result.plan, w, today, {}, metrics, result.history,
                                              flow=flow)
             if llm is None:
@@ -1034,6 +1045,68 @@ def reports_markdown(scan: research.Scan) -> str:
     return "\n".join(lines)
 
 
+def _billion(value) -> str:
+    return f"{value / 1_000_000_000:+.1f} tỷ"
+
+
+def flow_markdown(record: dict) -> str:
+    """Render the compact Vietnamese end-of-day flow section."""
+    day = record.get("day") or "không rõ"
+    if record.get("open"):
+        return "Phiên chưa đóng cửa nên chưa có số liệu dòng tiền cả ngày."
+    if not record.get("has_source"):
+        return f"Không có số liệu dòng tiền của ngày {day}. Chạy `tradingagents collect` để có."
+    sources = record.get("sources") or {}
+    present = [(name, sources.get(name, 0)) for name in ("collect", "websocket") if sources.get(name, 0)]
+    if len(present) == 1:
+        name, _count = present[0]
+        source_text = "`collect`" if name == "collect" else "websocket (số cuối phiên)"
+        source_line = f"Nguồn: {source_text}."
+    else:
+        source_text = ", ".join((f"`{name}`" if name == "collect" else name) + f" {count} mã"
+                                 for name, count in present)
+        source_line = f"Nguồn: {source_text}."
+    lines = [f"{source_line} Có số liệu cho {record.get('count', 0)}/{record.get('total', 0)} mã."]
+    items = record.get("items") or {}
+
+    def listing(item, kind):
+        net = item.get(kind + "_net")
+        close = item.get("close")
+        return net * close if isinstance(net, (int, float)) and isinstance(close, (int, float)) else None
+
+    active = [(symbol, listing(item, "active"), item) for symbol, item in items.items()]
+    foreign = [(symbol, listing(item, "foreign"), item) for symbol, item in items.items()]
+    active = [(s, value, item) for s, value, item in active if value is not None]
+    foreign = [(s, value, item) for s, value, item in foreign if value is not None]
+
+    def ranked(values, positive):
+        values = [row for row in values if row[1] > 0] if positive else [row for row in values if row[1] < 0]
+        return sorted(values, key=lambda row: row[1], reverse=positive)[:3]
+
+    def text(label, values, ratio=False, unavailable=False):
+        if not values:
+            return f"- **{label}**: {'không có số liệu' if unavailable else 'không có mã nào'}"
+        parts = []
+        for symbol, value, item in values:
+            suffix = ""
+            if ratio:
+                buy, sell = item.get("active_buy"), item.get("active_sell")
+                if buy is not None and sell is not None and buy + sell:
+                    suffix = f" (mua {buy / (buy + sell):.0%})"
+            parts.append(f"{symbol} {_billion(value)}{suffix}")
+        return f"- **{label}**: " + "; ".join(parts)
+
+    active_unknown = not any(item.get("active_net") is not None and item.get("close") is not None
+                             for item in items.values())
+    foreign_unknown = not any(item.get("foreign_net") is not None and item.get("close") is not None
+                              for item in items.values())
+    lines.append(text("Mua chủ động ròng", ranked(active, True), True, active_unknown))
+    lines.append(text("Bán chủ động ròng", ranked(active, False), True, active_unknown))
+    lines.append(text("Khối ngoại mua ròng", ranked(foreign, True), unavailable=foreign_unknown))
+    lines.append(text("Khối ngoại bán ròng", ranked(foreign, False), unavailable=foreign_unknown))
+    return "\n".join(lines)
+
+
 def evening_parts(r: Evening) -> list:
     """The evening's report in reading order."""
     b = r.breadth
@@ -1045,7 +1118,8 @@ def evening_parts(r: Evening) -> list:
         day.append(f"Từ {r.since}: tài khoản {_pct(r.account_return)}, VN30 {_pct(r.index_return)} (chưa tách tiền nạp/rút).")
     day.append(("**Nên xếp hạng lại**: " + "; ".join(r.signals)) if r.signals
                else "Kế hoạch vẫn giữ nguyên; chưa cần xếp hạng lại.")
-    parts = [("I. Phiên hôm nay", "1_day", [("Tổng kết", "day.md", "\n\n".join(day))])]
+    parts = [("I. Phiên hôm nay", "1_day", [("Tổng kết", "day.md", "\n\n".join(day)),
+                                              ("Dòng tiền", "flow.md", flow_markdown(r.flow))])]
     account = []
     if r.plan is not None:
         account.append(("Tài khoản so với kế hoạch", "orders.md", orders_markdown(r.plan, r.guarded)))

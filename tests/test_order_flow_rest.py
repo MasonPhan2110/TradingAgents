@@ -1091,6 +1091,7 @@ def test_off_hours_latest_proven_session_includes_a_later_board(
         assert flow["foreign"]["room"] == dict(day=board_day, source="board", volume=50)
     else:
         assert "missing" in flow["foreign"]
+        assert "board dated" in flow["foreign"].get("day_missing", "")
 
 
 def test_newer_stored_session_wins_over_older_bar_date(monkeypatch, tmp_path):

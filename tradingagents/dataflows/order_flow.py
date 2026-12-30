@@ -992,8 +992,8 @@ def _build(symbol, as_of, *, config=None, now=None, get=None, fetch=True, large_
     ratio_reason = data.missing.get("flow_ratio_1d", data.missing.get("rest"))
     if ratio_reason and isinstance(result.get("active"), dict):
         for name in ("avg_5", "avg_20"):
-            if _is_missing(result["active"].get(name, {})):
-                result["active"][name]["missing"] = f"DATA_UNAVAILABLE: {ratio_reason}"
+            if _is_missing(result["active"].get(name, {})) or _is_missing(result["active"]):
+                result["active"].setdefault(name, {})["missing"] = f"DATA_UNAVAILABLE: {ratio_reason}"
     for name, reason in part_reasons.items():
         if reason and isinstance(result.get(name), dict) and _is_missing(result[name]):
             result[name]["missing"] = f"DATA_UNAVAILABLE: {reason}"
@@ -1094,6 +1094,9 @@ def render(flow: dict) -> str:
     active = flow.get("active", {})
     if _is_missing(active):
         lines.append(_missing_line("Active flow", active))
+        for key in ("avg_5", "avg_20"):
+            if key in active:
+                lines.append(_missing_line(f"{key} active buy ratio", active[key]))
     else:
         item = active.get("day", {})
         if _is_missing(item):

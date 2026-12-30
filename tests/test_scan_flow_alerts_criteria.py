@@ -219,3 +219,49 @@ def test_a_bad_value_in_the_book_does_not_stop_the_scan(config):
 
     assert result.rows[0]["price"] == 19_600 and any(a.kind == "floor" for a in result.alerts)
     assert daily.read_day(config, "VN30", DAY)["scans"]["runs"] == 1
+
+
+# --- the stored state as the websocket writes it (AC-34, AC-35), and picks awaiting a tranche (D5) -
+
+def _stored(config, monkeypatch, **changes):
+    _members(config, "HDB")
+    _store(config, _row("HDB", **({"price": 19_600} | changes)))
+    Rest(monkeypatch)
+    return _scan(config, _book(0, HDB=10))
+
+
+def test_websocket_foreign_sell_through_the_store(config, monkeypatch):
+    result = _stored(config, monkeypatch, volume_total=1_000_000, foreign_buy=0, foreign_sell=600_000)
+
+    assert result.quotes["HDB"]["source"] == "websocket"
+    assert ("HDB", "foreign_sell", "watch") in _flow(result)
+
+
+def test_websocket_side_not_received_is_not_computed(config, monkeypatch):
+    result = _stored(config, monkeypatch, bid1_price=None, bid1_volume=None, ask1_volume=100_000)
+
+    assert result.quotes["HDB"]["bids"] is None
+    assert not any(kind == "bid_dry" for _symbol, kind, _level in _flow(result))
+
+
+@pytest.mark.parametrize(("price", "raised"), [(100_000, True), (99_999, False)])
+def test_foreign_sell_at_exactly_ten_billion(price, raised):
+    alerts, _ = _alerts({"volume": 500_000, "foreign_sell": 100_000, "foreign_buy": 0}, price=price)
+
+    assert bool(alerts) is raised
+
+
+def test_a_pick_waiting_for_its_tranche_gets_the_alerts():
+    rows = [{"symbol": "HDB", "role": "chờ đợt 2", "price": 19_600, "stop": None}]
+
+    alerts, _ = scan.flow_alerts(rows, _quotes(), DAY, NOW)
+
+    assert {a.kind for a in alerts} == set(FLOW)
+
+
+@pytest.mark.parametrize("column", ["volume_total", "floor", "foreign_sell"])
+def test_an_unexpected_stored_value_does_not_stop_the_scan(config, monkeypatch, column):
+    result = _stored(config, monkeypatch, **{column: "damaged"})
+
+    assert result.rows[0]["symbol"] == "HDB"
+    assert daily.read_day(config, "VN30", DAY)["scans"]["runs"] == 1

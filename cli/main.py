@@ -1046,7 +1046,8 @@ def _print_scan(result) -> None:
         if r["price"] is None:
             table.add_row(r["symbol"], r["role"], "?", *["-"] * 6)
             continue
-        table.add_row(r["symbol"], r["role"], money(r["price"]), pct(r["change"]), f"{money(r['low'])}-{money(r['high'])}",
+        day_range = "-" if r["low"] is None and r["high"] is None else f"{money(r['low'])}-{money(r['high'])}"
+        table.add_row(r["symbol"], r["role"], money(r["price"]), pct(r["change"]), day_range,
                       money(r["stop"]), money(r["take_profit"]),
                       f"{min(r['zone']):,.0f}-{max(r['zone']):,.0f}" if len(r["zone"]) == 2 else "-", pct(r["profit"]))
     console.print(table)

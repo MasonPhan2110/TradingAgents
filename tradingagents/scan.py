@@ -15,6 +15,8 @@ from the latest review, and raises alerts. It calls no model and never changes t
 Alerts are kept in the day's journal under ``scans``, so a later scan marks only what is new,
 each scan's prices of the listings held or planned are kept under ``scans.points`` for the UI's charts,
 and each scan with a TCBS account also captures the day's executions.
+Prices come from the stored websocket state during today's open session when that state is fresh;
+TCBS REST is the fallback.  This routine calls no model and never changes the plan.
 """
 
 from __future__ import annotations
@@ -81,7 +83,51 @@ def _quote(row: dict) -> dict:
     return {"price": n(row.get("matchPrice")) or n(row.get("refPrice")), "ref": n(row.get("refPrice")),
             "ceil": n(row.get("ceilPrice")), "floor": n(row.get("floorPrice")), "high": n(row.get("high")),
             "low": n(row.get("low")), "volume": n(row.get("totalVol")), "foreign_buy": n(row.get("buyForeignQtty")),
-            "foreign_sell": n(row.get("sellForeignQtty"))}
+            "foreign_sell": n(row.get("sellForeignQtty")), "bids": _rest_side(row, "bid"),
+            "asks": _rest_side(row, "offer"), "source": "rest"}
+
+
+def _rest_side(row: dict, prefix: str) -> list[dict] | None:
+    from tradingagents.dataflows.vendors import tcbs
+
+    values = []
+    received = False
+    for level in range(1, 4):
+        price, volume = row.get(f"{prefix}Price0{level}"), row.get(f"{prefix}Qtty0{level}")
+        price, volume = (tcbs._number(price), tcbs._number(volume))
+        if price is not None or volume is not None:
+            received = True
+        if price is None or volume is None:
+            values.append(None)
+        else:
+            values.append({"price": price, "volume": volume})
+    return values if received and all(value is not None for value in values) else (values if received else None)
+
+
+def _stream_side(row: dict, side: str) -> list[dict] | None:
+    values = []
+    received = False
+    for level in range(1, 4):
+        price, volume = row.get(f"{side}{level}_price"), row.get(f"{side}{level}_volume")
+        if price is not None or volume is not None:
+            received = True
+        values.append(None if price is None or volume is None else {"price": price, "volume": volume})
+    return values if received else None
+
+
+def _stream_quote(row: dict) -> dict:
+    return {"price": row.get("price") or row.get("reference"), "ref": row.get("reference"),
+            "ceil": row.get("ceiling"), "floor": row.get("floor"), "high": None, "low": None,
+            "volume": row.get("volume_total"), "foreign_buy": row.get("foreign_buy"),
+            "foreign_sell": row.get("foreign_sell"), "bids": _stream_side(row, "bid"),
+            "asks": _stream_side(row, "ask"), "source": "websocket"}
+
+
+def _quote_one(code: str) -> dict | None:
+    from tradingagents.dataflows.vendors import tcbs
+
+    row, _date = tcbs.fetch_quote(code)
+    return {**_quote(row), "in_basket": False} if row else None
 
 
 @tracing.tool("quotes")
@@ -95,12 +141,37 @@ def quotes(basket: str, symbols: list[str]) -> dict[str, dict]:
     for code in symbols:
         if code not in out:
             try:
-                row, _date = tcbs.fetch_quote(code)
-                if row:
-                    out[code] = {**_quote(row), "in_basket": False}
+                if quote := _quote_one(code):
+                    out[code] = quote
             except Exception as exc:  # noqa: BLE001 — that listing is shown as unread
                 logger.warning("No quote for %s: %s", code, exc)
     return out
+
+
+def _known_basket(config: dict, basket: str, day: str) -> list[str]:
+    body = daily.read_day(config, basket, day).get("scans") or {}
+    if isinstance(body.get("basket"), list):
+        return [str(code).upper() for code in body["basket"]]
+    ranked = [r for _path, r in rank.load_rankings(config, basket) if r.get("as_of", "") <= day]
+    return [str(code).upper() for code in (ranked[-1].get("basket", []) if ranked else [])]
+
+
+def _websocket_quotes(config: dict, basket: str, symbols: list[str], day: str, now: datetime) -> tuple[dict, list[str]]:
+    from tradingagents import collect, market_stream
+
+    try:
+        stored, _minutes = market_stream.scan_state(collect.db_path(config), day, now=now, symbols=symbols)
+    except Exception as exc:  # noqa: BLE001 — REST is the existing fallback
+        logger.warning("The stored market stream could not be read: %s", exc)
+        return {}, symbols
+    fresh = {}
+    use_stream = rank.session_open(day, now) and day == now.date().isoformat()
+    known = set(_known_basket(config, basket, day))
+    for code, row in stored.items():
+        if use_stream and row.get("day") == day and row.get("age") is not None and row["age"] <= 60 \
+                and all(row.get(key) is not None for key in ("reference", "ceiling", "floor")):
+            fresh[code] = {**_stream_quote(row), "in_basket": code in known}
+    return fresh, [code for code in symbols if code not in fresh]
 
 
 def index_levels(day: str, bars: Callable | None = None) -> dict[str, dict]:
@@ -293,7 +364,29 @@ def _scan(config: dict, basket: str = "VN30", book=None, day: str | None = None,
     codes = rank.held_codes(book)
     held = {c: {"shares": positions[c].quantity, "cost": positions[c].average_price} for c in codes}
     symbols = list(dict.fromkeys(codes + [p["symbol"] for p in (w.picks if w else [])]))
-    live = (table or (lambda: quotes(basket, symbols)))()
+    rest_basket = None
+    if table is not None:
+        live = table()
+    else:
+        known_basket = set(_known_basket(config, basket, day))
+        read_symbols = list(dict.fromkeys(symbols + list(known_basket)))
+        live, missing = _websocket_quotes(config, basket, read_symbols, day, now)
+        basket_needed = not known_basket or any(code in missing for code in known_basket)
+        if basket_needed:
+            try:
+                rest = quotes(basket, [code for code in missing if code not in known_basket])
+            except Exception as exc:  # noqa: BLE001 — fresh websocket rows remain usable
+                logger.warning("The basket quote could not be read: %s", exc)
+                rest = {}
+            live.update({code: quote for code, quote in rest.items() if code not in live or code in missing})
+            rest_basket = [code for code, quote in rest.items() if quote.get("in_basket")]
+        else:
+            for code in missing:
+                try:
+                    if quote := _quote_one(code):
+                        live[code] = quote
+                except Exception as exc:  # noqa: BLE001 — this listing keeps its no_quote alert
+                    logger.warning("No quote for %s: %s", code, exc)
     indices = index_levels(day, index_bars)
     width = basket_width(live)
     capital = None
@@ -348,6 +441,8 @@ def _scan(config: dict, basket: str = "VN30", book=None, day: str | None = None,
             kept.update(last_at=result.at, replan=replan, width=width, indices=indices,
                         active=[a.key for a in alerts], targets=w.holdings if w else None,
                         met=sorted(_met(w)), ranked_on=w.ranked_on if w else None, ranking=w.ranking if w else None)
+            if rest_basket:
+                kept["basket"] = rest_basket
             if result.review is not None:
                 kept["review"] = {"at": result.at, **result.review.model_dump()}
         return kept

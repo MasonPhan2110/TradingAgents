@@ -31,6 +31,7 @@ import time
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from tradingagents import collect, rank
 from tradingagents.dataflows import files
@@ -574,6 +575,56 @@ def latest_indices(db, now: datetime | None = None, max_age: float | None = 60) 
     """``{code: row}`` of the latest state of ``VNINDEX`` and ``VN30``, with ``age`` and
     ``record_age`` as in ``latest``."""
     return _latest_rows(db, "stream_index_latest", "code", now, max_age)[0]
+
+
+def scan_state(db, day: str, *, now: datetime | None = None, symbols: Iterable[str] = (),
+               since: str | None = None) -> tuple[dict[str, dict], dict[str, list[dict]]]:
+    """Read listing state and, optionally, minute rows for one scan from one read-only connection.
+
+    The latest rows are returned regardless of freshness; callers decide whether a row is usable for
+    the current session.  A missing minute table is an empty series, while other database errors are
+    deliberately allowed through so the scan can fall back to REST.
+    """
+    path = Path(db)
+    uri = path.resolve().as_uri() + "?mode=ro"
+    conn = sqlite3.connect(uri, uri=True, timeout=1.0)
+    conn.row_factory = sqlite3.Row
+    now = _hanoi(now or rank.hanoi_now())
+    asked = [str(symbol).upper() for symbol in symbols]
+    try:
+        params: list = []
+        where = ""
+        if asked:
+            where = f" WHERE symbol IN ({','.join('?' for _ in asked)})"
+            params.extend(asked)
+        rows = [dict(row) for row in conn.execute(f"SELECT * FROM stream_latest{where} ORDER BY symbol", params)]
+        latest_rows = {}
+        for row in rows:
+            row["age"], row["record_age"] = _age(now, row.get("board_at")), _age(now, row.get("record_at"))
+            if not _fresh(_age(now, row.get("history_at")), 60):
+                row["buy_total"] = row["sell_total"] = None
+            latest_rows[row["symbol"]] = row
+
+        by_symbol = {}
+        if since is not None:
+            minute_params = [day, since, *asked]
+            minute_where = "day = ? AND time >= ?"
+            if asked:
+                minute_where += f" AND symbol IN ({','.join('?' for _ in asked)})"
+            try:
+                minute_rows = conn.execute(
+                    f"SELECT * FROM stream_1m WHERE {minute_where} ORDER BY symbol, time", minute_params)
+            except sqlite3.OperationalError as exc:
+                if "no such table" in str(exc):
+                    minute_rows = ()
+                else:
+                    raise
+            for row in minute_rows:
+                item = dict(row)
+                by_symbol.setdefault(item["symbol"], []).append(item)
+        return latest_rows, by_symbol
+    finally:
+        conn.close()
 
 
 def _series(db, table: str, key: str, value: str, day: str) -> list[dict]:

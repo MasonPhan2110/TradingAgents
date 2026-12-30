@@ -152,7 +152,8 @@ def test_each_crashing_part_keeps_the_others(monkeypatch, tmp_path, broken):
     expected = ["summary_item", "fetch_flow", "fetch_month", *tcbs_market.FLOORS, "fetch_ticks"]
     skipped = {broken} | ({"summary_item"} if broken == "board" else set())
     assert asked == [name for name in expected if name not in skipped]
-    assert "secret-vendor-payload" not in order_flow.render(flow)
+    rendered = order_flow.render(flow)
+    assert "secret-vendor-payload" not in rendered
 
 
 def test_in_session_board_crash_marks_the_order_book_unavailable(monkeypatch, tmp_path):
@@ -171,6 +172,39 @@ def test_in_session_board_crash_marks_the_order_book_unavailable(monkeypatch, tm
 
     line = next(line for line in order_flow.render(flow).splitlines() if line.startswith("Order book"))
     assert "DATA_UNAVAILABLE" in line
+
+
+def test_failed_month_reason_is_rendered_for_missing_session_averages(monkeypatch, tmp_path):
+    config = _config(tmp_path)
+    monkeypatch.setattr(order_flow, "_stored", lambda *args: order_flow._Data(sessions=[DAY]))
+
+    def missing_month(data, *args, **kwargs):
+        data.missing["flow_ratio_1d"] = "TCBS returned an unexpected answer"
+
+    monkeypatch.setattr(order_flow, "_populate_rest", missing_month)
+    flow = order_flow.build("FPT.VN", DAY, config=config, now=datetime.fromisoformat(f"{DAY}T16:00:00+07:00"))
+
+    for horizon in ("avg_5", "avg_20"):
+        assert flow["active"][horizon]["missing"] == (
+            "DATA_UNAVAILABLE: TCBS returned an unexpected answer")
+        line = next(line for line in order_flow.render(flow).splitlines()
+                    if line.startswith(f"{horizon} active buy ratio"))
+        assert "DATA_UNAVAILABLE" in line
+
+
+def test_missing_minute_bars_explain_why_ticks_were_not_requested(monkeypatch, tmp_path):
+    config = _config(tmp_path)
+    monkeypatch.setattr(collect, "fetch_flow", lambda *args: collect.Item("FPT", DAY, "flow_15m", "empty", "", [], 0))
+    monkeypatch.setattr(collect, "fetch_month", lambda *args: collect.Item("FPT", DAY, "flow_ratio_1d", "empty", "", [], 0))
+    monkeypatch.setattr(collect, "fetch_deals", lambda client, floor, *args: collect.Item(
+        floor, DAY, "put_through", "empty", "", [], 0))
+    monkeypatch.setattr(collect, "fetch_ticks", lambda *args: pytest.fail("ticks need proven minute bars"))
+    data = order_flow._Data(sessions=[DAY])
+
+    order_flow._fetch_missing(data, "FPT", DAY, order_flow._Client(get=lambda *args: {}), config,
+                              datetime.fromisoformat(f"{DAY}T16:00:00+07:00"))
+
+    assert "No minute bars" in data.missing["ticks"]
 
 
 def test_fresh_stream_row_needs_no_board_when_no_bar_is_served_yet(monkeypatch, tmp_path):

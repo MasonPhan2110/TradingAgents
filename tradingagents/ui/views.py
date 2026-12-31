@@ -378,6 +378,8 @@ def _tiles(config: dict, days: list[tuple[str, dict]], acc: dict, ranking: dict,
     session = "live" if phase == "open" else "last"
     acc_kind = {"live": session, "last": "last"}.get(acc.get("source"), "close")
     acc_at = (acc.get("as_of") or "")[:16].replace("T", " ") or None
+    slow_recorded = ((slow_acc or {}).get("as_of") or "")[:10]
+    slow_own = (slow_acc or {}).get("source") in ("live", "last") and slow_recorded == day
     picks = {p["symbol"]: p for p in ranking.get("picks") or []}
     symbols = list(dict.fromkeys([*rows, *picks, *([outside] if outside else [])]))
     points: dict[str, list] = {s: [] for s in symbols}
@@ -428,7 +430,9 @@ def _tiles(config: dict, days: list[tuple[str, dict]], acc: dict, ranking: dict,
         t["action"] = pick.get("action") if pick else None
         t["buy_on"] = int(pick["buy_on"]) if pick and pick.get("buy_on") is not None else None
         t["entry_zone"] = rank.vnd_levels(pick["entry_zone"]) or None if pick and pick.get("entry_zone") else None
-        slow_price = slow_rows.get(s, {}).get("price", slow_prices.get(s, t["price"]))
+        slow_row = slow_rows.get(s, {})
+        slow_price = (slow_row.get("price") if slow_own and slow_row.get("price") is not None
+                      else slow_prices.get(s, t["price"]))
         t["stop"] = scan.stop_of(review, pick, slow_price)
         t["plan_stop"] = scan.stop_of(None, pick, slow_price)
         t["session_stop"] = scan.stop_of(morning_of.get(s), pick, slow_price)

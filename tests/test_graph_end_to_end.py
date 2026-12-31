@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import time
+from datetime import datetime
 
 import pandas as pd
 import pytest
@@ -99,6 +100,15 @@ class _Client:
         return self.model
 
 
+class OrderFlowRecordingModel(ScriptedModel):
+    tool_results: list = Field(default_factory=list)
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        if isinstance(messages[-1], ToolMessage):
+            self.tool_results.append(messages[-1].content)
+        return super()._generate(messages, stop, run_manager, **kwargs)
+
+
 @pytest.fixture
 def offline(monkeypatch, tmp_path):
     """Every vendor answers offline; returns the set of router methods called."""
@@ -142,7 +152,7 @@ def test_a_full_run_reaches_a_logged_decision(tmp_path, monkeypatch, offline, st
     tool_methods = {"get_stock_data", "get_indicators", "get_news", "get_global_news",
                     "get_macro_indicators", "get_prediction_markets", "get_fundamentals",
                     "get_balance_sheet", "get_cashflow", "get_income_statement",
-                    "get_insider_transactions", "ohlcv"}
+                    "get_insider_transactions", "get_order_flow", "ohlcv"}
     assert offline == tool_methods
     assert [e["rating"] for e in graph.memory_log.load_entries()] == ["Overweight"]
 
@@ -235,6 +245,46 @@ def test_a_streamed_run_reads_its_own_graph_config(tmp_path, monkeypatch, offlin
 
     assert seen and set(seen) == {"French"}
     assert set(between) == {"German"}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(("ticker", "expected"), [
+    ("NVDA", "NO_DATA_AVAILABLE"),
+    ("FPT.VN", "DATA_UNAVAILABLE"),
+])
+def test_full_run_continues_when_real_order_flow_has_no_data(tmp_path, monkeypatch, offline, ticker, expected):
+    """The real order-flow implementation cannot prevent either market report."""
+    from tradingagents import rank
+    from tradingagents.dataflows import order_flow
+    from tradingagents.dataflows.errors import VendorNotConfiguredError
+    from tradingagents.dataflows.vendors import tcbs
+    from tradingagents.dataflows.date_window import get_current_date
+
+    live_day = get_current_date()
+    live_datetime = datetime.fromisoformat(live_day).replace(hour=20)
+    monkeypatch.setattr(rank, "hanoi_now", lambda: live_datetime.replace(tzinfo=rank.HANOI))
+    monkeypatch.setitem(ARGS, "curr_date", live_day)
+    monkeypatch.setitem(router.VENDOR_METHODS["get_order_flow"], "tcbs", order_flow.get_order_flow)
+    requests = []
+
+    def signed_out(path, params):
+        requests.append((path, params))
+        raise VendorNotConfiguredError("Not signed in; run `tradingagents login tcbs`.")
+
+    if ticker == "FPT.VN":
+        monkeypatch.setattr(tcbs, "_get", signed_out)
+    model = OrderFlowRecordingModel()
+    graph = _graph(tmp_path, monkeypatch, model, market_db_path=str(tmp_path / "market.db"))
+
+    state, signal = graph.propagate(ticker, live_day)
+
+    assert signal == "Overweight"
+    assert state["market_report"].strip()
+    assert any(expected in result for result in model.tool_results)
+    if ticker == "FPT.VN":
+        assert requests
+        result = next(result for result in model.tool_results if "DATA_UNAVAILABLE" in result)
+        assert "AttributeError" not in result
 
 
 class LoopingModel(ScriptedModel):

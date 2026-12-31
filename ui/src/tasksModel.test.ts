@@ -170,6 +170,11 @@ describe("taskRow", () => {
     expect(taskRow(t("tcbs", { state: "blocked" }), base, false).note).toBe("Cần chạy lệnh trong terminal");
   });
 
+  test("a failing slow scan keeps its heading while fast prices are served (design 3.3 changes only the TCBS lines)", () => {
+    const status = { ...failing, scan: { ...failing.scan, fast: { running: true, listings: { served: 30, total: 30 }, indices: { served: 2, total: 2 } } } };
+    expect(heading(status, false).title).toBe("Quét giá lỗi 3 lần liên tiếp");
+  });
+
   test("signed out without an expiry, prices served: the line under the heading names the account (design 3.3)", () => {
     const status = { ...tcbs({ signed_in: false }), scan: { ...base.scan, fast: { running: true, listings: { served: 30, total: 30 }, indices: { served: 2, total: 2 } } } };
     expect(heading(status, false).sub).toBe("Đọc tài khoản, báo cáo sáng, báo cáo chiều và xếp hạng lại bị chặn tới khi đăng nhập.");

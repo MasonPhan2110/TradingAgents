@@ -81,10 +81,9 @@ def _recent(config: dict, basket: str, day: str, keep: int = 0) -> list[tuple[st
     paths = [rank.journal_dir(config, basket) / f"{d}.json" for d in stems[-keep:] if keep]
     if not keep:
         paths = [rank.journal_dir(config, basket) / f"{d}.json" for d in stems]
-    current = {path.resolve() for path in paths}
     with _FILE_CACHE_LOCK:
         folder = rank.journal_dir(config, basket).resolve()
-        for key in [key for key in _FILE_CACHE if key.parent == folder and key not in current]:
+        for key in [key for key in _FILE_CACHE if key.parent == folder and not key.exists()]:
             del _FILE_CACHE[key]
     return [(path.stem, _cached_day(config, basket, path)) for path in paths]
 
@@ -874,6 +873,9 @@ def chart(config: dict, basket: str, symbol: str, loop, now: datetime, tf: str =
     today = {"candle": _candle(candle_line, day), "points": scan_line, "source": source} if candle_line else None
     if today:
         candle, price = today["candle"], tile.get("price")
+        scan_prices = [point[1] for point in scan_line]
+        if scan_prices:
+            candle.update(h=max(candle["h"], *scan_prices), l=min(candle["l"], *scan_prices))
         if fast is not None and symbol in fast.range:
             low, high = fast.range[symbol]
             candle.update(h=max(candle["h"], high), l=min(candle["l"], low))

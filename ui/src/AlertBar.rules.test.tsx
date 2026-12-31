@@ -111,6 +111,14 @@ test("UX-7: a known index alert still active does not hide another missed on the
   expect(bar()).toHaveTextContent("VNINDEX vừa giảm mạnh lúc 10:42");
 });
 
+// while connected this alert would not join: the row is held by the more serious one all along
+test("UX-6: a missed alert behind a known, still active, more serious one raises no bar", () => {
+  const top = alert({ kind: "stop", level: "action", at: "09:30" });
+  const hidden = alert({ kind: "move", level: "watch", at: "10:42", active: false });
+  run(data([top], "10:00"), data([hidden, top], "10:50"));
+  expect(bar()).toBeNull();
+});
+
 test("UX-5: pressing a listing again, with the address already there, is heard again", async () => {
   run(data([]), data([alert()]));
   window.location.hash = "#/?symbol=TCB";

@@ -101,10 +101,11 @@ def _hanoi_at(value: datetime) -> datetime:
     return (value.replace(tzinfo=rank.HANOI) if value.tzinfo is None else value.astimezone(rank.HANOI))
 
 
-def _fast_reading(fast, symbol: str, phase: str):
+def _fast_reading(fast, symbol: str, phase: str, table: str = "readings"):
+    """The newest reading to show of a listing, or of an index with ``table="indices"``, served or not."""
     if fast is None or phase not in ("open", "after"):
         return None
-    reading = fast.readings.get(symbol)
+    reading = getattr(fast, table).get(symbol)
     if reading is None:
         return None
     local = _hanoi_at(reading.read_at)
@@ -207,30 +208,33 @@ def account(config: dict, basket: str, loop, now: datetime, moves: dict | None =
 def _indices(scans: dict, evenings: list[tuple[str, dict]], day: str, kind: str, *, fast=None,
              now: datetime | None = None) -> dict:
     """The indices: today's scan, labelled ``kind``, until the close is written, else the evening's
-    closes against the one before. ``evenings`` are the records that hold a close."""
-    if scans.get("indices") and not (evenings and evenings[-1][0] == day):
+    closes against the one before. ``evenings`` are the records that hold a close. Until then the newest
+    reading of the fast state replaces either, as a listing's does, on the fallback too."""
+    written = bool(evenings) and evenings[-1][0] == day
+    newest = {}
+    if now is not None and not written:
+        phase, served = _phase(now, False), _fast_served(fast, now)[1]
+        for code in getattr(fast, "indices", {}):
+            reading = _fast_reading(fast, code, phase, "indices")
+            if reading is not None:
+                newest[code] = {"last": reading.last, "prev": reading.prev, "change": reading.change,
+                                "date": reading.date, "kind": "live" if phase == "open" else "last",
+                                "as_of": _fast_at(reading.read_at), "served": code in served}
+    if scans.get("indices") and not written:
         out = {code: ({**v, "kind": "close", "as_of": v["date"]} if v.get("date") and v["date"] < day
                        else {**v, "kind": kind, "as_of": f"{day} {scans.get('last_at')}"})
                 for code, v in scans["indices"].items()}
-        if fast is not None and now is not None and _phase(now, False) in ("open", "after"):
-            served = _fast_served(fast, now)[1]
-            for code, reading in fast.indices.items():
-                local = _hanoi_at(reading.read_at)
-                if (code in served or (_phase(now, False) == "after" and local.time() < datetime.strptime("15:00", "%H:%M").time())):
-                    out[code] = {"last": reading.last, "prev": reading.prev, "change": reading.change,
-                                 "date": reading.date, "kind": "live" if _phase(now, False) == "open" else "last",
-                                 "as_of": _fast_at(reading.read_at), "served": code in served}
         for value in out.values():
             value.setdefault("served", False)
-        return out
+        return out | newest
     if not evenings:
-        return {}
+        return newest
     ev_day, ev = evenings[-1]
     prev = (evenings[-2][1].get("closes") or {}) if len(evenings) > 1 else {}
     prev_day = evenings[-2][0] if len(evenings) > 1 else None
     return {code: {"last": last, "prev": prev.get(code), "change": last / prev[code] - 1 if prev.get(code) else None,
                    "kind": "close", "as_of": ev_day, "prev_as_of": prev_day, "served": False}
-            for code, last in (ev.get("closes") or {}).items()}
+            for code, last in (ev.get("closes") or {}).items()} | newest
 
 
 def _plan(ranking: dict, evenings: list[tuple[str, dict]]) -> dict | None:

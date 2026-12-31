@@ -125,3 +125,59 @@ def test_the_last_good_reading_is_the_time_the_fresh_rows_were_read(config, stal
     world.loop._read_live = old_rows
     world.beat(300)
     assert world.loop.state.fast.last_good == IN_SESSION + timedelta(seconds=5)
+
+
+def _lost(world):
+    world.loop._read_live = lambda *a, **k: ({}, {})
+    world.beat()
+
+
+def _index(world, code="VNINDEX"):
+    value = world.overview()["indices"][code]
+    return value["last"], value["as_of"], value["served"]
+
+
+@pytest.mark.unit
+def test_an_index_on_the_fallback_keeps_its_own_read_time_until_a_scan_reads_a_newer_value(config):
+    world = _World(config)
+    world.scan()
+    world.index = 1_742.0
+    world.beat()
+    _lost(world)
+    assert _index(world) == (1_742.0, f"{DAY} 10:00", False)
+    assert _index(world, "VN30") == (1_842.0, f"{DAY} 10:00", False)
+
+    world.clock += timedelta(minutes=2)
+    world.scan()
+    assert _index(world) == (1_730.0, f"{DAY} 10:02", False)
+
+
+@pytest.mark.unit
+def test_an_index_lost_before_the_close_keeps_its_value_after_it(config):
+    world = _World(config)
+    world.clock = CLOSE - timedelta(minutes=1)
+    world.scan()
+    world.index = 1_742.0
+    world.beat()
+    _lost(world)
+    before = _index(world)
+    world.clock = CLOSE + timedelta(minutes=1)
+    assert _index(world) == before == (1_742.0, f"{DAY} 14:59", False)
+
+    _evening(config)
+    world.clock = CLOSE + timedelta(minutes=45)
+    assert _index(world)[0] == 1_750.0
+
+
+@pytest.mark.unit
+def test_the_indices_read_by_the_beat_show_when_the_scan_read_none(config):
+    """Neither a journal without indices nor the evening closes before it hide the fresh values."""
+    world = _World(config)
+    daily.write_day(config, "VN30", "2026-11-06", "evening", {"closes": {"VNINDEX": 1725.36, "VN30": 1846.39}})
+    daily.update_top(config, "VN30", "2026-11-06", "evening",
+                     lambda old: {**old, "written_at": "2026-11-06T15:30:00+07:00"})
+    world.scan()
+    daily.update_top(config, "VN30", DAY, "scans", lambda old: {k: v for k, v in old.items() if k != "indices"})
+    world.index = 1_742.0
+    world.beat()
+    assert _index(world) == (1_742.0, f"{DAY} 10:00", True)

@@ -384,7 +384,9 @@ def test_rows_from_another_day_cause_no_push():
 def test_a_scan_keeps_the_index_alert_on_the_fallback_after_a_websocket_row_of_the_same_minute(read, merged):
     state = fastbeat.beat(started(), {}, {"VNINDEX": index(at=read, value=1_150)}, read)
     bar = {"VNINDEX": {"last": 1_150, "prev": 1_200, "change": -1 / 24, "date": DAY}}
-    result = slow(basis(), indices=bar, alerts=[scan.Alert("action", "VNINDEX", "fall", "fall")])
+    b = basis()
+    b.read_at = {"VNINDEX": (read + timedelta(seconds=5)).isoformat()}
+    result = slow(b, indices=bar, alerts=[scan.Alert("action", "VNINDEX", "fall", "fall")])
     result.at = read.strftime("%H:%M")  # the scan reads the index after the row, in the same minute
     state = fastbeat.merge_scan(state, result, merged, object(), set(), [])
     assert ("VNINDEX", "fall") in state.alerts
@@ -423,3 +425,57 @@ def test_a_scan_without_the_account_keeps_the_stop_alert_of_a_holding():
     blind = scan.Basis(None, {}, None, {}, [], {}, {})
     state = fastbeat.merge_scan(state, slow(blind), later(120), None, set(), [])
     assert ("HDB", "stop") in state.alerts
+
+
+@pytest.mark.parametrize("price, value", [(106, 1_200), (105, 1_199)])
+def test_a_new_price_or_index_value_at_a_beat_changes_the_revision(price, value):
+    state = fastbeat.beat(started(), {"HDB": quote(price=105)}, {"VNINDEX": index(value=1_200)}, NOW)
+    after = fastbeat.beat(state, {"HDB": quote(at=later(5), price=price)},
+                          {"VNINDEX": index(at=later(5), value=value)}, later(5))
+    assert after.rev > state.rev
+
+
+def test_a_slow_scan_that_reads_nothing_new_keeps_the_revision():
+    state = fastbeat.merge_scan(started(), slow(basis()), NOW, object(), set(), [])
+    b = basis()
+    b.read_at = {"HDB": later(10).isoformat()}
+    assert fastbeat.merge_scan(state, slow(b), later(10), object(), set(), []).rev == state.rev
+
+
+def test_a_slow_scan_does_not_clear_the_alert_of_a_served_index():
+    state = fastbeat.beat(started(), {}, {"VNINDEX": index(value=1_150)}, NOW)
+    b = basis()
+    b.read_at = {"VNINDEX": later(5).isoformat()}
+    state = fastbeat.merge_scan(state, slow(b), later(6), object(), set(), [])
+    assert state.alerts[("VNINDEX", "fall")].holds
+
+
+def test_a_slow_scan_raises_no_price_alert_for_a_served_index():
+    state = fastbeat.beat(started(), {}, {"VNINDEX": index(value=1_200)}, NOW)
+    b = basis()
+    b.read_at = {"VNINDEX": later(5).isoformat()}
+    found = scan.Alert("action", "VNINDEX", "fall", "from the daily bar")
+    state = fastbeat.merge_scan(state, slow(b, alerts=[found]), later(6), object(), set(), [])
+    assert state.alerts == {}
+
+
+def test_a_previous_session_index_does_not_decide_the_alerts_of_a_value_read_today():
+    state = fastbeat.beat(started(), {}, {"VNINDEX": index(value=1_150)}, NOW)
+    b = basis()
+    b.read_at = {"VNINDEX": later(120).isoformat()}
+    bar = {"VNINDEX": {"last": 1_200, "prev": 1_190, "change": 0.008, "date": "2026-12-30"}}
+    state = fastbeat.merge_scan(state, slow(b, indices=bar), later(120), object(), set(), [])
+    assert ("VNINDEX", "fall") in state.alerts
+
+
+def test_a_plan_that_removes_the_stop_of_a_listing_drops_its_buy_block():
+    plan = SimpleNamespace(picks=[{"symbol": "HDB", "stop": "100000"}], holdings={"HDB": 5}, triggers=[], stance=None)
+    b = basis()
+    b.held, b.watch = {}, plan
+    row = {**quote(price=90_000), "reference": 92_000, "ceiling": 98_000, "floor": 86_000}
+    state = fastbeat.beat(started(b), {"HDB": row}, {}, NOW)
+    assert ("HDB", "buy_under_stop") in state.buys_held
+    without = SimpleNamespace(picks=[{"symbol": "HDB"}], holdings={"HDB": 5}, triggers=[], stance=None)
+    state = fastbeat.merge_scan(state, slow(scan.Basis(without, {}, 1_000, {}, ["HDB"], {}, {})), later(5),
+                                object(), set(), [])
+    assert state.buys_held == {}

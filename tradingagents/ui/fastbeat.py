@@ -124,8 +124,23 @@ def _index(row: dict, previous: float | None, day: str, now: datetime) -> IndexR
                         value.get("source", "websocket"))
 
 
+def _later(left: datetime, right: datetime) -> bool:
+    left, right = _timestamps(left, right)
+    return left > right
+
+
 def _newer(old: Reading | IndexReading | None, new: Reading | IndexReading) -> bool:
-    return old is None or _timestamps(old.read_at, new.read_at)[0] < _timestamps(old.read_at, new.read_at)[1]
+    return old is None or _later(new.read_at, old.read_at)
+
+
+def _plan_stops(watch: rank.Watch | None) -> dict[str, float | None]:
+    """The plan's first stop level of each pick; ``None`` when the plan gives none."""
+    stops = {}
+    for pick in watch.picks if watch else []:
+        if pick.get("symbol"):
+            levels = rank.vnd_levels(pick.get("stop"))
+            stops[pick["symbol"]] = levels[0] if levels else None
+    return stops
 
 
 def _evaluate(state: FastState, now: datetime, served: set[str], served_indices: set[str]):
@@ -144,23 +159,20 @@ def _evaluate(state: FastState, now: datetime, served: set[str], served_indices:
     found = [alert for alert in found if alert.symbol in served or alert.symbol in served_indices
              if alert.kind not in scan.SLOW_ONLY and alert.kind != "no_quote"]
     alerts = held_alerts.observe(state.alerts, found, served | served_indices, now, scan.SLOW_ONLY)
-    stops = {}
-    for symbol, pick in ((p.get("symbol"), p) for p in (basis.watch.picks if basis.watch else [])):
-        if symbol:
-            stops[symbol] = rank.vnd_levels(pick.get("stop"))[0] if rank.vnd_levels(pick.get("stop")) else None
+    stops = _plan_stops(basis.watch)
     prices = {s: r.price for s, r in state.readings.items() if s in served}
     buys = held_alerts.hold_buys(state.buys_held, prices, stops, now)
     return alerts, buys
 
 
-def _finish(old: FastState, *, force_changed=False, **changes) -> FastState:
-    candidate = replace(old, **changes)
-    changed = (_readings_view(candidate.readings) != _readings_view(old.readings) or
-               _indices_view(candidate.indices) != _indices_view(old.indices) or
-               _alerts_view(candidate.alerts) != _alerts_view(old.alerts) or
-               _alerts_view(candidate.buys_held) != _alerts_view(old.buys_held) or
-               candidate.basis != old.basis)
-    return replace(candidate, rev=old.rev + int(changed or force_changed))
+def _finish(old: FastState, new: FastState, *, force_changed=False) -> FastState:
+    """``new`` with its revision: one up when what a screen shows differs from ``old``; a time alone does not count."""
+    changed = (_readings_view(new.readings) != _readings_view(old.readings) or
+               _indices_view(new.indices) != _indices_view(old.indices) or
+               _alerts_view(new.alerts) != _alerts_view(old.alerts) or
+               _alerts_view(new.buys_held) != _alerts_view(old.buys_held) or
+               new.served_listings != old.served_listings or new.served_indices != old.served_indices)
+    return replace(new, rev=old.rev + int(changed or force_changed))
 
 
 def _readings_view(readings):
@@ -207,25 +219,14 @@ def beat(state: FastState, rows: dict[str, dict] | None, index_rows: dict[str, d
         else:
             blocked_indices.add(symbol)
     if index_rows is not None:
-        if not index_rows:
-            blocked_indices.update(state.indices)
-        elif any(_index(row, state.basis.index_prev.get(symbol), state.day, now) is not None
-                 for symbol, row in index_rows.items()):
-            blocked_indices.update(set(state.indices) - set(index_rows))
-        else:
-            missing = set(state.indices) - set(index_rows)
-            stale_snapshot = (missing == {"VN30"} and set(index_rows) == {"VNINDEX"} and
-                              all(_age(_at(row, now), now) > MAX_AGE for row in index_rows.values()))
-            if not stale_snapshot:
-                blocked_indices.update(missing)
+        blocked_indices.update(set(state.indices) - set(index_rows))
     candidate = replace(state, readings=readings, indices=indices,
                         blocked=frozenset(blocked), blocked_indices=frozenset(blocked_indices),
                         last_good=now if rows is not None and index_rows is not None else state.last_good)
     if rows is None and index_rows is None:
         served_now, indices_now = candidate.serving(now)
         candidate = replace(candidate, served_listings=served_now, served_indices=indices_now)
-        return _finish(candidate, force_changed=state.served_listings != served_now or
-                       state.served_indices != indices_now)
+        return _finish(state, candidate)
     served, served_indices = candidate.serving(now)
     candidate = replace(candidate, served_listings=served, served_indices=served_indices)
     alerts, buys = _evaluate(candidate, now, set(served), set(served_indices))
@@ -234,9 +235,8 @@ def beat(state: FastState, rows: dict[str, dict] | None, index_rows: dict[str, d
         old = ranges.get(symbol)
         ranges[symbol] = (reading.price, reading.price) if old is None else (min(old[0], reading.price), max(old[1], reading.price))
     recorded, unwritten = _record_new(candidate.recorded, candidate.unwritten, alerts, now)
-    return _finish(candidate, alerts=alerts, buys_held=buys, range=ranges, recorded=recorded, unwritten=unwritten,
-                   force_changed=old_serving != candidate.serving(now) or
-                   state.served_listings != served or state.served_indices != served_indices)
+    return _finish(state, replace(candidate, alerts=alerts, buys_held=buys, range=ranges, recorded=recorded,
+                                  unwritten=unwritten), force_changed=old_serving != candidate.serving(now))
 
 
 def merge_scan(state: FastState, result, now: datetime, book, recorded, points) -> FastState:
@@ -252,26 +252,30 @@ def merge_scan(state: FastState, result, now: datetime, book, recorded, points) 
     readings = {symbol: item for symbol, item in state.readings.items() if symbol in followed}
     indices = {symbol: item for symbol, item in state.indices.items() if symbol in INDEXES}
     scan_at = _scan_time(result, now)
+
+    def read_time(symbol: str) -> datetime:
+        """When the scan read ``symbol``; ``result.at``, only to the minute, when it does not say."""
+        return _parse_at(basis.read_at[symbol], now) if symbol in basis.read_at else scan_at
+
     for symbol, quote in (getattr(result, "quotes", {}) or {}).items():
-        read_at = _parse_at(basis.read_at.get(symbol), now)
         if quote.get("price") is None:
             continue
-        item = Reading(quote["price"], quote.get("ref"), quote.get("ceil"), quote.get("floor"), read_at,
+        item = Reading(quote["price"], quote.get("ref"), quote.get("ceil"), quote.get("floor"), read_time(symbol),
                        quote.get("source", "rest"))
         current = readings.get(symbol)
         if (_newer(current, item) or
                 (current is not None and current.source == "rest" and current.read_at == item.read_at)):
             readings[symbol] = item
-    served_indices = state.serving(now)[1]
-    for symbol, item in (getattr(result, "indices", {}) or {}).items():
-        if item.get("last") is None:
+    scan_indices = getattr(result, "indices", {}) or {}
+    served_before = state.serving(now)[1]
+    earlier_bars = {symbol for symbol, item in scan_indices.items() if item.get("date", state.day) < state.day}
+    for symbol, item in scan_indices.items():
+        if item.get("last") is None or symbol in served_before or symbol in earlier_bars:
             continue
-        if symbol in served_indices or item.get("date", state.day) < state.day:
-            continue
-        reading = IndexReading(item["last"], item.get("prev"), item.get("change"), item.get("date", state.day), scan_at, "rest")
+        reading = IndexReading(item["last"], item.get("prev"), item.get("change"), item.get("date", state.day),
+                               read_time(symbol), "rest")
         current = indices.get(symbol)
-        if _newer(current, reading) or (current is not None and symbol not in served_indices and
-                                        current.read_at == reading.read_at):
+        if _newer(current, reading) or (current is not None and current.read_at == reading.read_at):
             indices[symbol] = reading
     ranges = dict(state.range)
     for point in points or ():
@@ -283,20 +287,23 @@ def merge_scan(state: FastState, result, now: datetime, book, recorded, points) 
     merged = replace(state, basis=basis, readings=readings, indices=indices, range=ranges, last_good=now,
                      recorded=frozenset(recorded or ()))
     served, served_indices = merged.serving(now)
+    # The scan's price alerts do not decide for a symbol whose stored reading is newer than the one it was computed
+    # from, nor for an index the websocket serves (the scan's daily bar is not the value kept). ``settle`` leaves
+    # the price alerts of such a symbol as they are and still takes the slow-only ones.
+    newer = {symbol for symbol, reading in (merged.readings | merged.indices).items()
+             if _later(reading.read_at, read_time(symbol))}
+    kept = newer | served_indices | (earlier_bars & set(merged.indices))
     scan_alerts = [alert for alert in (getattr(result, "alerts", ()) or ())
-                   if alert.kind in scan.SLOW_ONLY or not _newer_fast_alert(
-                       merged, alert.symbol,
-                       _parse_at(basis.read_at.get(alert.symbol), scan_at)
-                       if alert.symbol in basis.read_at else scan_at)]
+                   if alert.kind in scan.SLOW_ONLY or alert.symbol not in kept]
     preserved_held = set(state.basis.held) if book is None and state.basis is not None else set()
     covered = (set(basis.symbols) | set(basis.held) | set(INDEXES)) - preserved_held
-    alerts = held_alerts.settle(merged.alerts, scan_alerts, covered, served, now, scan.SLOW_ONLY)
+    alerts = held_alerts.settle(merged.alerts, scan_alerts, covered, served | kept, now, scan.SLOW_ONLY)
     alerts = {key: item for key, item in alerts.items()
               if item.symbol in covered | preserved_held}
-    served_now, indices_now = merged.serving(now)
-    return _finish(state, basis=basis, readings=readings, indices=indices, range=ranges,
-                   last_good=now, recorded=frozenset(recorded or ()), alerts=alerts,
-                   served_listings=served_now, served_indices=indices_now)
+    stops = _plan_stops(basis.watch)
+    buys = {key: item for key, item in state.buys_held.items() if stops.get(key[0]) is not None}
+    return _finish(state, replace(merged, alerts=alerts, buys_held=buys,
+                                  served_listings=served, served_indices=served_indices))
 
 
 def _record_new(recorded, unwritten, alerts, now):
@@ -331,9 +338,3 @@ def _scan_time(result, now: datetime) -> datetime:
         except ValueError:
             pass
     return now
-
-
-def _newer_fast_alert(state: FastState, symbol: str, scan_at: datetime) -> bool:
-    reading = state.readings.get(symbol) or state.indices.get(symbol)
-    return (reading is not None and reading.source == "websocket" and
-            _timestamps(reading.read_at, scan_at)[0] > _timestamps(reading.read_at, scan_at)[1])

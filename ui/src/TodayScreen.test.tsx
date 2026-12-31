@@ -136,6 +136,56 @@ describe("layout", () => {
     expect(screen.getByText("Mới")).toBeInTheDocument();
   });
 
+  const fast = (served: number) => ({
+    running: true, at: "13:14", listings: { served, total: 2 }, indices: { served: 0, total: 2 },
+  });
+
+  test("with nothing served, no row and no index shows a read time", () => {
+    const indices = { VN30: { ...overview.indices.VN30, served: false } };
+    show(data({ tiles: [tile({ symbol: "OLD", as_of: "2026-11-06 12:41", served: false })], indices,
+      scan: { ...data().scan, fast: fast(0) } }));
+    expect(document.body).not.toHaveTextContent("giá lúc");
+    expect(section("market")).not.toHaveTextContent("(lúc");
+  });
+
+  test("a fallback index shows its time after its name while something is served", () => {
+    const indices = { VN30: { ...overview.indices.VN30, served: false, as_of: "2026-11-06 12:41" } };
+    show(data({ indices, scan: { ...data().scan, fast: fast(1) } }));
+    expect(section("market")).toHaveTextContent("VN30 (lúc 12:41)");
+  });
+
+  test("a push keeps the alert list open and its filter", () => {
+    const view = show();
+    fireEvent.click(button("Xem 4 cảnh báo hôm nay"));
+    fireEvent.click(button(/^Hành động \(/));
+    view.rerender(<TodayView overview={data({ tiles: TILES.map((t) => ({ ...t, price: 61000 })) })} status={status} />);
+    expect(button("Ẩn cảnh báo")).toHaveAttribute("aria-expanded", "true");
+    expect(button(/^Hành động \(/)).toHaveAttribute("aria-pressed", "true");
+  });
+
+  const order = () => Array.from(document.querySelectorAll<HTMLElement>("[data-symbol]"), (r) => r.dataset.symbol);
+  const pair = (a: number, b: number) => data({ alerts: [], tiles: [held("AAA", { weight: a }), held("BBB", { weight: b })] });
+
+  test("a price tick that changes the weights does not reorder the rows", () => {
+    const view = show(pair(0.6, 0.4));
+    view.rerender(<TodayView overview={pair(0.4, 0.6)} status={status} />);
+    expect(order()).toEqual(["AAA", "BBB"]);
+  });
+
+  test("a price tick does not reorder the names in the headline", () => {
+    const alerted = (a: number, b: number) => ({ ...pair(a, b), alerts: ["AAA", "BBB"].map((symbol) => ({ ...ALERTS[0], symbol })) });
+    const view = show(alerted(0.6, 0.4));
+    view.rerender(<TodayView overview={alerted(0.4, 0.6)} status={status} />);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("AAA, BBB dưới cắt lỗ");
+  });
+
+  test("the focused listing link keeps the focus when its row changes group", () => {
+    const view = show(data({ alerts: [] }));
+    within(row("MWG")).getByRole("link", { name: "MWG" }).focus();
+    view.rerender(<TodayView overview={data({ alerts: [{ ...ALERTS[0], symbol: "MWG" }] })} status={status} />);
+    expect(within(row("MWG")).getByRole("link", { name: "MWG" })).toHaveFocus();
+  });
+
   test("KILL is said on a buy row", () => {
     show(data(), { ...status, kill: true });
     expect(row("ACB")).toHaveTextContent("KILL đang bật, không mua mới.");

@@ -16,6 +16,8 @@ const EMPTY: News = { bar: [], symbols: new Set(), close: () => {}, take: () => 
 const indexKinds = new Set(["cross_cut", "fall"]);
 const levelRank: Record<Alert["level"], number> = { action: 0, watch: 1, info: 2 };
 const keyOf = (a: Alert) => `${a.symbol}|${a.kind}|${a.level}`;
+export const alertOrder = (a: Alert, b: Alert) =>
+  (a.level === "action" ? 0 : 1) - (b.level === "action" ? 0 : 1) || b.at.localeCompare(a.at);
 
 function alertAge(a: Alert, o: Overview): number | null {
   const at = a.at.length >= 16 ? a.at.slice(0, 16) : `${o.day}T${a.at}:00`;
@@ -95,10 +97,12 @@ export function NewsProvider({ children }: { children: ReactNode }) {
       for (const item of items) if (item.newUntil) nextMarks.set(keyOf(item.alert), item.newUntil);
       return nextMarks;
     });
-    const joined = items.filter((item) => merged.includes(item));
+    const joined = items.filter((item) => merged.includes(item)).sort((a, b) => alertOrder(a.alert, b.alert));
     if (!joined.length) return;
     const id = ++announcementId.current;
-    setAnnouncement(`Cảnh báo mới: ${joined.map((item) => textOf(item.alert)).join("; ")}`);
+    const announced = joined.slice(0, 3).map((item) => textOf(item.alert)).join("; ");
+    const extra = joined.length - 3;
+    setAnnouncement(`Cảnh báo mới: ${announced}${extra > 0 ? ` và ${extra} cảnh báo khác` : ""}`);
     window.setTimeout(() => { if (announcementId.current === id) setAnnouncement(""); }, 60_000);
   }, [show]);
   const close = useCallback(() => { show([]); setAnnouncement(""); }, [show]);

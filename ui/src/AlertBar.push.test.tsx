@@ -84,7 +84,7 @@ test("a focused listing keeps the focus when its alert is replaced by a more ser
   run(data([]), data([alert()]));
   screen.getByRole("link", { name: /TCB/ }).focus();
   push(data([alert({ level: "action" }), alert()]));
-  expect(document.activeElement).toBe(screen.getByRole("link", { name: /TCB dưới cắt lỗ/ }));
+  expect(document.activeElement).toBe(screen.getByRole("link", { name: "TCB" }));
 });
 
 test("when an update removes the focused link, the focus goes to 'Đóng'", () => {

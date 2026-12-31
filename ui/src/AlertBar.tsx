@@ -1,13 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Alert } from "./api";
-import { useNews, textOf } from "./news";
+import { alertOrder, useNews, textOf } from "./news";
 
 const navigate = (href: string) => {
   if (window.location.hash === href) window.dispatchEvent(new HashChangeEvent("hashchange"));
   else window.location.hash = href;
 };
-const severity = (a: Alert) => a.level === "action" ? 0 : a.level === "watch" ? 1 : 2;
-
 export default function AlertBar() {
   const { bar, symbols, close } = useNews();
   const box = useRef<HTMLDivElement>(null);
@@ -48,7 +46,7 @@ export default function AlertBar() {
     const next = had.isConnected ? had : closeButton.current ?? document.getElementById("main");
     if (document.activeElement !== next) next?.focus({ preventScroll: true });
   });
-  const unique = [...bar].sort((a, b) => severity(a.alert) - severity(b.alert) || b.alert.at.localeCompare(a.alert.at));
+  const unique = [...bar].sort((a, b) => alertOrder(a.alert, b.alert));
   if (!unique.length) return null;
   const shown = unique.slice(0, narrow ? 1 : 3);
   const extra = unique.length - shown.length;
@@ -56,8 +54,9 @@ export default function AlertBar() {
     <div className="alert-bar-items">
       {shown.map(({ alert }, index) => {
         const href = alert.symbol === "VNINDEX" || alert.symbol === "VN30" ? "#/?section=market" : `#/?symbol=${alert.symbol}`;
-        const item = symbols.has(alert.symbol) || alert.symbol === "VNINDEX" || alert.symbol === "VN30"
-          ? <a href={href} onClick={(e) => { e.preventDefault(); navigate(href); }}>{textOf(alert)}</a>
+        const linked = symbols.has(alert.symbol) || alert.symbol === "VNINDEX" || alert.symbol === "VN30";
+        const item = linked
+          ? <><a href={href} onClick={(e) => { e.preventDefault(); navigate(href); }}>{alert.symbol}</a><span> {textOf(alert).slice(alert.symbol.length + 1)}</span></>
           : <span>{textOf(alert)}</span>;
         // a listing is in the bar once, so its link stays the same element when its alert changes
         return <span key={alert.symbol}>{item}{index < shown.length - 1 && <span aria-hidden="true">;</span>}</span>;

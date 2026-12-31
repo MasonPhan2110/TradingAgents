@@ -25,7 +25,7 @@ test("first overview is only a baseline, then a new alert is shown and announced
   fireEvent.click(screen.getByRole("button", { name: "nhận dữ liệu" }));
   expect(screen.queryByRole("link", { name: /TCB vừa/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "nhận dữ liệu" }));
-  expect(screen.getByRole("link", { name: /TCB dưới cắt lỗ, cần quyết định trong hôm nay, lúc 13:14/ })).toHaveAttribute("href", "#/?symbol=TCB");
+  expect(screen.getByRole("link", { name: "TCB" })).toHaveAttribute("href", "#/?symbol=TCB");
   expect(screen.getByRole("status")).toHaveTextContent("TCB dưới cắt lỗ, cần quyết định trong hôm nay, lúc 13:14");
   fireEvent.click(screen.getByRole("button", { name: "nhận dữ liệu" }));
   expect(screen.getByRole("status")).toHaveTextContent("TCB dưới cắt lỗ, cần quyết định trong hôm nay, lúc 13:14");
@@ -55,9 +55,9 @@ test("bar keeps at most three alerts, links only current listings, and closes by
   render(<NewsProvider><Harness values={[data([]), data(alerts)]} /></NewsProvider>);
   const receive = screen.getByRole("button", { name: "nhận dữ liệu" });
   fireEvent.click(receive); fireEvent.click(receive);
-  expect(screen.getByRole("link", { name: /TCB / })).toHaveAttribute("href", "#/?symbol=TCB");
-  expect(screen.getByRole("link", { name: /VNINDEX vừa/ })).toHaveAttribute("href", "#/?section=market");
-  expect(screen.getByText(/và 1 cảnh báo khác/)).toHaveAttribute("href", "#/?section=alerts");
+  expect(screen.getByRole("link", { name: "TCB" })).toHaveAttribute("href", "#/?symbol=TCB");
+  expect(screen.getByRole("link", { name: "VNINDEX" })).toHaveAttribute("href", "#/?section=market");
+  expect(screen.getByRole("link", { name: "và 1 cảnh báo khác" })).toHaveAttribute("href", "#/?section=alerts");
   fireEvent.keyDown(screen.getByRole("button", { name: "Đóng cảnh báo mới" }), { key: "Enter" });
   expect(screen.queryByRole("link", { name: /TCB vừa/ })).toBeNull();
 });

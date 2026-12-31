@@ -235,6 +235,27 @@ def test_fast_beats_work_on_the_second_day_of_a_running_ui(tmp_path):
     clock.now = NOW + timedelta(days=1)
     loop.tick()
     assert loop.state.fast.day == clock.now.date().isoformat()
+    assert loop.fast_tick() is True
+    assert loop.state.fast.readings["TCB"].read_at == clock.now
+    assert loop.state.fast.served_listings == {"TCB"}
+
+
+def test_a_long_beat_delays_the_next_and_missed_beats_are_not_made_up(tmp_path):
+    clock = Clock(NOW)
+    starts = []
+
+    def read_live(*_a, **_k):
+        starts.append(clock())
+        if len(starts) == 1:
+            clock.now += timedelta(seconds=17)
+        return {}, {}
+
+    loop = _real_loop(tmp_path, clock, read_live=read_live)
+    loop.tick()
+    assert loop.fast_tick() is True
+    assert loop.fast_tick() is True
+    assert loop.fast_tick() is False
+    assert starts == [NOW, NOW + timedelta(seconds=17)]
 
 
 def test_a_beat_that_changes_nothing_does_not_push(tmp_path):

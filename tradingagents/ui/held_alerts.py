@@ -35,6 +35,11 @@ def _new(alert: scan.Alert, now: datetime) -> Held:
     return Held(alert.level, alert.symbol, alert.kind, alert.message, now, 0, True, now)
 
 
+def _seen(previous: Held | None, alert: scan.Alert, now: datetime) -> Held:
+    at = previous.at if previous is not None and previous.level == alert.level else now
+    return Held(alert.level, alert.symbol, alert.kind, alert.message, at, 0, True, now)
+
+
 def _rank(level: str) -> int:
     return scan._ORDER[level]
 
@@ -71,7 +76,7 @@ def observe(held: dict[Key, Held], found: Iterable[scan.Alert], read: Iterable[s
             continue
         current = before[key]
         if _rank(alert.level) <= _rank(current.level):
-            result[key] = _new(alert, now)
+            result[key] = _seen(current, alert, now)
             continue
         # A less serious level is not allowed to replace an active higher level yet.
         quiet = _false(current, now)
@@ -110,7 +115,7 @@ def settle(held: dict[Key, Held], found: Iterable[scan.Alert], covered: Iterable
         for key in [key for key, item in result.items() if item.symbol == symbol]:
             result.pop(key)
         for alert in _best(found_by_symbol.get(symbol, ())).values():
-            result[_key(alert)] = _new(alert, now)
+            result[_key(alert)] = _seen(held.get(_key(alert)), alert, now)
     for symbol in served_symbols:
         newer_fast_read = any(item.symbol == symbol and item.last_read is not None and item.last_read > now
                               for item in result.values())
@@ -118,7 +123,7 @@ def settle(held: dict[Key, Held], found: Iterable[scan.Alert], covered: Iterable
             result.pop(key)
         for alert in found_by_symbol.get(symbol, ()):
             if alert.kind in slow_only and alert.kind != "no_quote":
-                result[_key(alert)] = _new(alert, now)
+                result[_key(alert)] = _seen(held.get(_key(alert)), alert, now)
         price_alerts = [] if newer_fast_read else [
             alert for alert in found_by_symbol.get(symbol, ())
             if alert.kind not in slow_only and alert.kind != "no_quote"
@@ -141,9 +146,9 @@ def hold_buys(held: dict[Key, Held], prices: dict[str, float | None], stops: dic
         under = price is not None and stop is not None and price <= stop
         current = result.get(key)
         if under:
-            result[key] = Held("watch", symbol, "buy_under_stop",
-                               f"giá {price:,.0f} dưới mức cắt lỗ {stop:,.0f} của kế hoạch: đừng mua theo.",
-                               now, 0, True, now)
+            message = f"giá {price:,.0f} dưới mức cắt lỗ {stop:,.0f} của kế hoạch: đừng mua theo."
+            result[key] = Held("watch", symbol, "buy_under_stop", message,
+                               current.at if current is not None else now, 0, True, now)
         elif current is not None:
             if price is None or stop is None:
                 result[key] = replace(current, calm=0, last_read=None)

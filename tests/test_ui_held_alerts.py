@@ -204,6 +204,33 @@ def test_hold_buys_requires_two_minutes_above_stop():
     assert ("HDB", "buy_under_stop") not in state
 
 
+def test_alert_first_seen_time_stays_while_the_same_condition_is_seen_again():
+    first, second = NOW, NOW + timedelta(minutes=1)
+    state = beat({}, [alert()], first)
+    assert beat(state, [alert()], second)[("HDB", "stop")].at == first
+
+    state = held_alerts.settle({}, [alert()], {"HDB"}, set(), first, SLOW)
+    assert held_alerts.settle(state, [alert()], {"HDB"}, set(), second, SLOW)[("HDB", "stop")].at == first
+
+    state = held_alerts.settle({}, [alert("sell_pressure")], {"HDB"}, {"HDB"}, first, SLOW)
+    assert held_alerts.settle(state, [alert("sell_pressure")], {"HDB"}, {"HDB"}, second, SLOW)[("HDB", "sell_pressure")].at == first
+
+    state = held_alerts.hold_buys({}, {"HDB": 99}, {"HDB": 100}, first)
+    assert held_alerts.hold_buys(state, {"HDB": 99}, {"HDB": 100}, second)[("HDB", "buy_under_stop")].at == first
+
+
+def test_first_seen_time_is_new_on_a_level_change_and_kept_through_calm():
+    state = beat({}, [alert(level="watch")], NOW)
+    state = beat(state, [alert(level="action")], at(5))
+    assert state[("HDB", "stop")].at == at(5)
+    state = beat(state, [], at(10))
+    state = beat(state, [alert(level="action")], at(15))
+    assert state[("HDB", "stop")].at == at(5)
+
+    state = held_alerts.settle(state, [alert(level="watch")], {"HDB"}, set(), at(20), SLOW)
+    assert state[("HDB", "stop")].at == at(20)
+
+
 def test_a_scan_that_finds_an_alert_does_not_restart_the_calm_of_other_listings():
     both = ("HDB", "FPT")
     state = beat({}, [alert(symbol="HDB"), alert(symbol="FPT")], NOW, read=both)

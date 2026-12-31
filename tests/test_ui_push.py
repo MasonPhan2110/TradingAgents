@@ -1,10 +1,15 @@
+import asyncio
+import json
 from dataclasses import replace
+from datetime import date, timedelta
+from pathlib import Path
 
 import pytest
 
+from tests.test_ui_views import DAY
 from tests.test_ui_views_fast_criteria import _World
-from tradingagents import rank
-from tradingagents.ui import views
+from tradingagents import collect, daily, rank
+from tradingagents.ui import app as ui_app, views
 
 
 @pytest.mark.unit
@@ -54,6 +59,114 @@ def test_unchanged_journal_and_ranking_files_are_not_read_again(tmp_path, monkey
     first = calls.copy()
     views.overview(config, "VN30", world.loop, world.clock)
     assert calls == first
+
+
+def _events(config, world, steps):
+    """The events of one open chart page: ``steps`` run one per poll of the stream."""
+    pending = list(steps)
+
+    async def sleep(_):
+        pending.pop(0)()
+
+    async def disconnected():
+        return not pending
+
+    def build():
+        snapshot = world.loop.state
+        payload = views.overview(config, "VN30", world.loop, world.clock, state=snapshot)
+        payload["_chart"] = views.chart(config, "VN30", "TCB", world.loop, world.clock, state=snapshot)
+        return payload
+
+    async def collect():
+        stream = ui_app.sse_stream(lambda: views.signature(config, "VN30", world.loop, world.clock), build,
+                                   disconnected, sleep=sleep)
+        return [item async for item in stream]
+
+    return [(text.split("\n")[0].removeprefix("event: "), json.loads(text.split("data: ", 1)[1]))
+            for text in asyncio.run(collect()) if text.startswith("event:")]
+
+
+@pytest.mark.unit
+def test_ac41_only_a_beat_that_changes_something_pushes_one_overview_and_one_chart(tmp_path):
+    config = {"results_dir": str(tmp_path), "market_db_path": str(tmp_path / "market.db")}
+    world = _World(config)
+    world.scan()
+    world.beat()
+    assert _events(config, world, [world.beat, world.beat]) == []
+
+    def move():
+        world.price = 21_900
+        world.beat()
+
+    events = _events(config, world, [move, lambda: None])
+    assert [name for name, _ in events] == ["overview", "chart"]
+    tile = next(t for t in events[0][1]["tiles"] if t["symbol"] == "TCB")
+    assert tile["price"] == events[1][1]["tile"]["price"] == 21_900
+
+    def alert():                    # at the stop: a new alert, written to the journal by the beat
+        world.price = 20_000
+        world.beat()
+
+    events = _events(config, world, [alert, lambda: None, lambda: None])
+    assert [name for name, _ in events] == ["overview", "chart"]
+    # the world's scan plans no stop: the alert the beat raises here is the floor price's
+    recorded = daily.read_day(config, "VN30", DAY)["scans"]["alerts"]
+    new = {(a["symbol"], a["kind"]) for a in recorded} - {("TCB", "to_sell"), ("HDB", "in_zone")}
+    assert new, recorded
+    assert new <= {(a["symbol"], a["kind"]) for a in events[0][1]["alerts"]}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("status_polled", [False, True], ids=["pushes only", "with the status poll"])
+def test_ac42_a_fast_push_reads_no_unchanged_file_again_with_250_days(tmp_path, monkeypatch, status_polled):
+    config = {"results_dir": str(tmp_path), "market_db_path": str(tmp_path / "market.db")}
+    world = _World(config)
+    for n in range(250):
+        daily.write_top(config, "VN30", (date(2025, 1, 1) + timedelta(days=n)).isoformat(), "scans", {"runs": 1})
+    world.scan()
+
+    def push():
+        views.overview(config, "VN30", world.loop, world.clock)
+        views.chart(config, "VN30", "TCB", world.loop, world.clock)
+
+    push()
+    if status_polled:               # the shell of every open page asks for it every 10 seconds
+        views.status(config, world.loop, world.clock, "VN30")
+    world.price = 21_900
+    world.beat()
+    read, original = [], Path.read_text
+
+    def read_text(path, *args, **kwargs):
+        if path.parent in (rank.journal_dir(config, "VN30"), rank.rankings_dir(config)):
+            read.append(path.name)
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    push()
+    assert len(read) == 0, f"{len(read)} unchanged files read again"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("restarted", [False, True], ids=["running", "restarted after the close"])
+def test_ac43_ac44_minutes_as_source_keep_the_scan_prices_and_the_journal_line(tmp_path, restarted):
+    config = {"results_dir": str(tmp_path), "market_db_path": str(tmp_path / "market.db")}
+    world = _World(config)
+    conn = collect.connect(config)
+    conn.executemany("INSERT INTO bars_1m (symbol, ts, day, open, high, low, close, volume) VALUES (?,?,?,?,?,?,?,?)",
+                     [("TCB", f"{DAY} 09:15", DAY, 22_000, 22_000, 22_000, 22_000, 1),
+                      ("TCB", "2026-11-06 09:15", "2026-11-06", 21_000, 21_100, 20_900, 21_050, 1)])
+    conn.commit()
+    conn.close()
+    if restarted:                   # no scan and no beat since: the journal holds the scans' prices
+        world.clock = world.clock.replace(hour=15, minute=30)
+    else:
+        world.scan()
+        world.beat()
+    data = views.chart(config, "VN30", "TCB", world.loop, world.clock)
+    journal = daily.read_day(config, "VN30", DAY)["scans"]["points"]
+    assert data["today"]["source"] == "bars"
+    assert data["today"]["points"] == [[p["at"], p["prices"]["TCB"]] for p in journal]
+    assert data["today"]["candle"]["l"] <= min(p["prices"]["TCB"] for p in journal)
 
 
 @pytest.mark.unit

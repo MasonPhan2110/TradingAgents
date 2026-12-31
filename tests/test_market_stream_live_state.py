@@ -77,6 +77,16 @@ def test_live_state_keeps_raw_rows_and_age_for_the_caller(tmp_path, age, expecte
     assert listings["HDB"]["age"] == age
 
 
+def test_live_state_does_not_read_unfollowed_listings_when_symbols_are_empty(tmp_path):
+    path = tmp_path / "market.db"
+    _store(path, [_listing("HDB")])
+
+    listings, indices = market_stream.live_state(path, [], now=NOW)
+
+    assert listings == {}
+    assert indices == {}
+
+
 @pytest.mark.parametrize("kind", ["missing", "partial"])
 def test_live_state_returns_empty_part_for_missing_store_or_table(tmp_path, kind):
     path = tmp_path / "market.db"

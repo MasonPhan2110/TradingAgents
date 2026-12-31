@@ -594,7 +594,7 @@ def live_state(db, symbols: Iterable[str], now: datetime | None = None, timeout:
     asked = [str(symbol).upper() for symbol in symbols]
     try:
         try:
-            where = "" if not asked else f" WHERE symbol IN ({','.join('?' for _ in asked)})"
+            where = " WHERE 0" if not asked else f" WHERE symbol IN ({','.join('?' for _ in asked)})"
             rows = [dict(row) for row in conn.execute(
                 f"SELECT * FROM stream_latest{where} ORDER BY symbol", asked)]
             listings = {}

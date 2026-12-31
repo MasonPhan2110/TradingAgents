@@ -126,12 +126,14 @@ def settle(held: dict[Key, Held], found: Iterable[scan.Alert], covered: Iterable
     for symbol in served_symbols:
         newer_fast_read = any(item.symbol == symbol and item.last_read is not None and item.last_read > now
                               for item in result.values())
+        existing_slow = {key: item for key, item in result.items()
+                         if item.symbol == symbol and item.kind in slow_only}
         for key in [key for key, item in result.items() if item.symbol == symbol and item.kind in slow_only]:
             result.pop(key)
         for alert in found_by_symbol.get(symbol, ()):
             if alert.kind in slow_only and alert.kind != "no_quote":
                 key = _key(alert)
-                result[key] = _refresh(result.get(key), alert, now)
+                result[key] = _refresh(existing_slow.get(key), alert, now)
         price_alerts = [] if newer_fast_read else [
             alert for alert in found_by_symbol.get(symbol, ())
             if alert.kind not in slow_only and alert.kind != "no_quote"

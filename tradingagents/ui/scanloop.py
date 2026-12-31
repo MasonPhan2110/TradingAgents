@@ -1,4 +1,5 @@
-"""The UI's scan: ``scan.run`` every two minutes in the session, inside the UI's process.
+"""The UI's two independent beats: prices about every five seconds from the stream store,
+and the account and full scan every two minutes in the session.
 
 Each scan reads the account once (``tcbs.book()``), hands the scan the summed portfolio and the
 day's matches, and keeps the book and the scan's result in memory for the screens; what the scan
@@ -16,12 +17,13 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 
-from tradingagents import daily, rank
+from tradingagents import collect, daily, market_stream, rank
 from tradingagents.settings_store import redact_ids
 
 logger = logging.getLogger(__name__)
 
 EVERY = timedelta(minutes=2)
+FAST_EVERY = timedelta(seconds=5)
 STALE = timedelta(minutes=5)       # in the session, data older than this is shown as stale
 RED_AFTER = 3                      # failures in a row that turn the banner red
 HOLIDAY_CHECK = time(9, 20)        # an index with no bar of the day by then: no session today
@@ -43,6 +45,7 @@ class LoopState:
     book_at: datetime | None = None
     book_error: str = ""
     result: object | None = None    # the last scan's ``scan.Scan``
+    fast: object | None = None      # the latest in-memory market beat
 
 
 def _no_session(result, day: str) -> bool:
@@ -61,7 +64,8 @@ def _latest_index_dates(day: str) -> list[str]:
 class ScanLoop:
     def __init__(self, config: dict, basket: str = "VN30", *, now: Callable[[], datetime] | None = None,
                  run: Callable | None = None, read_book: Callable | None = None, matches: Callable | None = None,
-                 every: timedelta = EVERY, index_dates: Callable[[str], list[str]] | None = None):
+                 every: timedelta = EVERY, index_dates: Callable[[str], list[str]] | None = None,
+                 read_live: Callable | None = None):
         if run is None:
             from tradingagents import scan
 
@@ -72,15 +76,21 @@ class ScanLoop:
             read_book, matches = read_book or tcbs.book, matches or tcbs.all_matches
         self.config, self.basket, self.every = config, basket, every
         self._now, self._run, self._read_book, self._matches = now or rank.hanoi_now, run, read_book, matches
+        self._read_live = read_live or market_stream.live_state
         self.state = LoopState()
         self._index_dates = index_dates or _latest_index_dates
         self._holiday_checked: str | None = None
         self._holiday_asked: datetime | None = None     # set while the day is marked by this check alone
         self.started: datetime | None = None
         self.version = 0                # bumped after every scan, good or failed; the SSE stream watches it
-        self._lock = threading.Lock()
+        self._scan_lock = threading.Lock()
+        self._state_lock = threading.Lock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._fast_thread: threading.Thread | None = None
+        self._fast_started: datetime | None = None
+        self._fast_gate = threading.Lock()
+        self._fast_error: str | None = None
 
     def in_session(self, now: datetime, st: LoopState | None = None) -> bool:
         """``st`` is a snapshot the caller already read; default the current state."""
@@ -111,8 +121,10 @@ class ScanLoop:
     def scan_once(self, now: datetime) -> None:
         from tradingagents.dataflows.vendors import tcbs
 
-        with self._lock:
-            s, portfolio = dataclasses.replace(self.state, last_try=now), None
+        with self._scan_lock:
+            with self._state_lock:
+                initial = self.state
+            s, portfolio = dataclasses.replace(initial, last_try=now), None
             try:
                 data = self._read_book()
                 portfolio = tcbs.portfolio_from_book(data)
@@ -130,8 +142,32 @@ class ScanLoop:
                 day = now.date().isoformat()
                 if now.time() >= HOLIDAY_CHECK and _no_session(result, day):
                     s.no_session = day
-            self.state = s
-            self.version += 1
+            merged_fast = None
+            if s.last_ok == now and getattr(result, "basis", None) is not None:
+                from tradingagents.ui import fastbeat
+
+                day = now.date().isoformat()
+                record = daily.read_day(self.config, self.basket, day)
+                recorded = _recorded_alerts(record)
+                points = record.get("scans", {}).get("points", [])
+                with self._state_lock:
+                    source_fast = self.state.fast
+                if source_fast is None or source_fast.day != day:
+                    source_fast = fastbeat.FastState.empty(day, result.basis, recorded=recorded, points=points)
+                merged_fast = fastbeat.merge_scan(source_fast, result, now, s.book, recorded, points)
+            with self._state_lock:
+                current = self.state
+                if merged_fast is not None:
+                    if current.fast is not source_fast:
+                        current_fast = current.fast or fastbeat.FastState.empty(day, result.basis)
+                        merged_fast = fastbeat.merge_scan(current_fast, result, now, s.book, recorded, points)
+                    current = dataclasses.replace(current, fast=merged_fast)
+                current = dataclasses.replace(current, book=s.book, book_at=s.book_at,
+                                              book_error=s.book_error, failures=s.failures, error=s.error,
+                                              last_try=s.last_try, last_ok=s.last_ok, result=s.result,
+                                              no_session=s.no_session)
+                self.state = current
+                self.version += 1
 
     def check_holiday(self) -> None:
         """Once a day, after the close of a weekday nothing recorded: with every index's latest bar
@@ -166,9 +202,49 @@ class ScanLoop:
             self._holiday_asked = now
         else:
             return
-        with self._lock:
+        with self._state_lock:
             self.state = dataclasses.replace(self.state, no_session=day if holiday else None)
             self.version += 1
+
+    def fast_tick(self) -> bool:
+        """Read the stream store and publish one price beat without touching the network."""
+        from tradingagents.ui import fastbeat
+
+        now = self._now()
+        with self._state_lock:
+            state = self.state
+        day = now.date().isoformat()
+        if (not self.in_session(now, state) or fastbeat.time_in_lunch(now) or
+                state.last_ok is None or state.last_ok.date().isoformat() != day):
+            return False
+        with self._fast_gate:
+            if self._fast_started is not None and now - self._fast_started < FAST_EVERY:
+                return False
+            self._fast_started = now
+        basis = state.fast.basis if state.fast is not None else getattr(state.result, "basis", None)
+        if basis is None:
+            return False
+        symbols = set(basis.symbols) | set(basis.held)
+        symbols.update(pick.get("symbol") for pick in (basis.watch.picks if basis.watch else []) if pick.get("symbol"))
+        try:
+            rows, indices = self._read_live(collect.db_path(self.config), symbols, now=now, timeout=0.5)
+            source_fast = state.fast or fastbeat.FastState.empty(day, basis)
+            updated = fastbeat.beat(source_fast, rows, indices, now)
+            with self._state_lock:
+                current = self.state
+                if current.fast is not source_fast:
+                    updated = fastbeat.beat(current.fast or fastbeat.FastState.empty(day, basis), rows, indices, now)
+                if updated != current.fast:
+                    self.state = dataclasses.replace(current, fast=updated)
+                    self.version += 1
+            self._fast_error = None
+            return True
+        except Exception as exc:  # noqa: BLE001 — fast failures do not affect slow health
+            error = redact_ids(str(exc))
+            if error != self._fast_error:
+                logger.warning("The UI's fast beat failed: %s", error)
+                self._fast_error = error
+            return True
 
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
@@ -176,7 +252,9 @@ class ScanLoop:
         self._stop.clear()
         self.started = self._now()
         self._thread = threading.Thread(target=self._loop, name="ui-scan", daemon=True)
+        self._fast_thread = threading.Thread(target=self._fast_loop, name="ui-fast", daemon=True)
         self._thread.start()
+        self._fast_thread.start()
 
     def stop(self) -> None:
         self._stop.set()
@@ -190,3 +268,16 @@ class ScanLoop:
                 logger.exception("The UI's scan loop failed")
             if self._stop.wait(TICK_S):
                 return
+
+    def _fast_loop(self) -> None:
+        while not self._stop.wait(0.5):
+            try:
+                self.fast_tick()
+            except Exception:  # noqa: BLE001 — one fast beat must not kill the thread
+                logger.exception("The UI's fast beat failed")
+
+
+def _recorded_alerts(record: dict) -> set[tuple[str, str, str]]:
+    return {(a.get("symbol"), a.get("kind"), a.get("level"))
+            for a in (record.get("scans", {}).get("alerts", []) or [])
+            if a.get("symbol") and a.get("kind") and a.get("level")}

@@ -85,6 +85,12 @@ def test_slow_only_alert_of_a_served_listing_keeps_first_seen_time():
     assert state[("HDB", "bid_dry")].at == NOW
 
 
+def test_served_but_uncovered_listing_keeps_slow_only_and_price_alerts():
+    found = [alert(kind="sell_pressure", symbol="FPT"), alert(symbol="FPT")]
+    state = held_alerts.settle({}, found, {"FPT"}, {"FPT"}, NOW, SLOW)
+    assert held_alerts.settle(state, [], {"HDB"}, {"HDB", "FPT"}, at(120), SLOW) == state
+
+
 def at(seconds):
     return NOW + timedelta(seconds=seconds)
 

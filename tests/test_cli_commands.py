@@ -188,15 +188,17 @@ def test_backtest_refuses_a_selection_before_the_sweep(runner, monkeypatch, args
 
 @pytest.mark.unit
 def test_login_and_logout_chatgpt_do_not_run_an_analysis(runner, monkeypatch):
-    from tradingagents.llm_clients import chatgpt_auth
+    from tradingagents.llm_clients import chatgpt_auth, claude_auth
 
+    monkeypatch.setattr(claude_auth, "sign_in", lambda say: "b@example.com")
     monkeypatch.setattr(chatgpt_auth, "sign_in", lambda say: "a@example.com")
     monkeypatch.setattr(chatgpt_auth, "sign_out", lambda: "revoked")
     signed_in = runner.invoke(m.app, ["login", "chatgpt"])
     assert signed_in.exit_code == 0 and "Signed in to ChatGPT as a@example.com" in signed_in.output
     signed_out = runner.invoke(m.app, ["logout", "chatgpt"])
     assert signed_out.exit_code == 0 and "Signed out of ChatGPT" in signed_out.output
-    assert runner.invoke(m.app, ["login", "claude"]).exit_code != 0
+    claude = runner.invoke(m.app, ["login", "claude"])
+    assert claude.exit_code == 0 and "Signed in to Anthropic (b@example.com)" in claude.output
     assert calls == []
 
 

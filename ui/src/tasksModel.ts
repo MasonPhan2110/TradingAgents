@@ -23,18 +23,18 @@ export function when(at: string, day: string | undefined): string {
 
 export function heading(status: Status, lost: boolean): { title: string; sub: string } {
   const { tcbs, run } = status;
-  const listingsServed = fastServing(status.scan.fast);
+  const fastIsServing = fastServing(status.scan.fast);
   const scanFailing = Boolean(status.scan.red && status.scan.in_session);
   const running = isRunning(run);
   const title = lost ? "Mất kết nối tới TradingAgents"
     : scanFailing ? `Quét giá lỗi ${status.scan.failures} lần liên tiếp`
-    : tcbs.expired ? (listingsServed ? "TCBS đã hết hạn, tài khoản đang giữ số cũ" : "TCBS đã hết hạn, đang dừng quét giá")
+    : tcbs.expired ? (fastIsServing ? "TCBS đã hết hạn, tài khoản đang giữ số cũ" : "TCBS đã hết hạn, đang dừng quét giá")
     : !tcbs.signed_in ? "Chưa đăng nhập TCBS"
     : running ? `Đang chạy ${what(run!.command, run!.ticker?.split(".")[0])}`
     : tcbs.seconds_left !== null && tcbs.seconds_left < 3600
       ? `TCBS sắp hết hạn, còn ${minutesText(Math.floor(tcbs.seconds_left / 60))}`
     : "Hệ thống sẵn sàng, không có lệnh đang chạy";
-  const sub = signedOut(status) && listingsServed ? "Đọc tài khoản, báo cáo sáng, báo cáo chiều và xếp hạng lại bị chặn tới khi đăng nhập."
+  const sub = signedOut(status) && fastIsServing ? "Đọc tài khoản, báo cáo sáng, báo cáo chiều và xếp hạng lại bị chặn tới khi đăng nhập."
     : signedOut(status) ? "Quét giá, báo cáo sáng, báo cáo chiều và xếp hạng lại bị chặn tới khi đăng nhập."
     : running ? "Các lệnh khác chờ tới khi lệnh này xong."
     : "Mỗi lúc chỉ chạy một lệnh. Lệnh đã chạy thì không hủy được.";

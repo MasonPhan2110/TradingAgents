@@ -43,3 +43,4 @@ def test_ui_start_line_names_both_beats(monkeypatch, tmp_path):
     assert seen == ["start", "serve", "stop"]
     output = " ".join(result.output.split())
     assert "Trong phiên, giá và cảnh báo cập nhật khoảng 5 giây một lần khi websocket có số, nếu không thì mỗi 2 phút." in output
+    assert "Tài khoản và lệnh khớp đọc mỗi 2 phút. Không gọi model." in output

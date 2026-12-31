@@ -151,6 +151,17 @@ describe("taskRow", () => {
     const status = { ...base, scan: { ...base.scan, fast: { running: true, at: "13:14", listings: { served: 30, total: 30 }, indices: { served: 2, total: 2 } } } };
     expect(taskRow(task, status).note).toBe("Giá mỗi 5 giây, tài khoản mỗi 2 phút, gần nhất 13:14");
   });
+  test.each<[number, number, string]>([
+    [0, 0, "Mỗi 2 phút, gần nhất 13:14"],
+    [0, 2, "Mỗi 2 phút, gần nhất 13:14"], // AC-52 speaks of listings: indices alone do not count
+  ])("%i listings and %i indices served", (listings, indices, note) => {
+    const task = t("scan", { state: "running", phase: "open", at: "2026-11-06T13:14:00+07:00" });
+    const status = { ...base, scan: { ...base.scan, fast: { running: true, at: "13:14", listings: { served: listings, total: 30 }, indices: { served: indices, total: 2 } } } };
+    expect(taskRow(task, status).note).toBe(note);
+  });
+  test("an expired TCBS with nothing served keeps today's heading (UX-26, UX-27)", () => {
+    expect(heading(tcbs({ expired: true, signed_in: false }), false).title).toBe("TCBS đã hết hạn, đang dừng quét giá");
+  });
   test("a failing scan says when it last tried", () => {
     const status = { ...base, scan: { running: true, last_try: "13:16" } };
     expect(taskRow(t("scan", { state: "blocked", failures: 3 }), status).note).toBe("Lỗi 3 lần liên tiếp, lần cuối 13:16");

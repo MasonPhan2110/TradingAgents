@@ -129,6 +129,25 @@ test("when both beats are old, the stale banner says both intervals", () => {
   expect(texts(s)).toEqual(["Số liệu đã cũ. Lần quét gần nhất lúc 10:31, bình thường giá cập nhật mỗi 5 giây, tài khoản mỗi 2 phút."]);
 });
 
+test("a lost connection still says the numbers are old, whatever the last fast status said", () => {
+  const s = state(fast([2, 2], [2, 2]), true);
+  expect(priceText(s.status!, trouble(s))).toEqual({ text: "Số cũ, quét lúc 10:42", warn: true });
+});
+
+test("a lost connection does not also raise the stale banner", () => {
+  expect(ids(state(scan({ stale: true }), true))).toEqual(["lost"]);
+});
+
+test("when both beats are old, the stale banner gives the price's time, not a scan time of another day", () => {
+  const s = state({ scan: { ...S.scan, stale: true, last_ok: "14:59" }, price: { kind: "live", at: "10:31" } });
+  expect(texts(s)[0]).toContain("Lần quét gần nhất lúc 10:31,");
+});
+
+test("no listing or index served: the status line is as today", () => {
+  const s = state(fast([0, 2], [0, 2]));
+  expect(priceText(s.status!, trouble(s))).toEqual({ text: "Giá đang khớp, quét lúc 10:42", warn: false });
+});
+
 const run = (over: Partial<RunStatus>): RunStatus =>
   ({ status: "running", command: "research", ticker: "HPG", started_at: "10:31", finished_at: null,
     error: null, report: null, ...over });

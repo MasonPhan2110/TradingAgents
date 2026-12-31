@@ -197,3 +197,42 @@ def test_today_candle_includes_fast_range_when_minutes_are_the_source(tmp_path):
     assert data["today"]["source"] in {"scan", "bars"}
     assert data["today"]["candle"]["h"] >= 22_100
     assert data["today"]["candle"]["l"] <= 21_400
+
+
+@pytest.mark.unit
+def test_ac43_the_candles_of_earlier_days_do_not_change_with_a_beat(tmp_path):
+    config = {"results_dir": str(tmp_path), "market_db_path": str(tmp_path / "market.db")}
+    world = _World(config)
+    conn = collect.connect(config)
+    conn.execute("INSERT INTO bars_1m (symbol, ts, day, open, high, low, close, volume) VALUES (?,?,?,?,?,?,?,?)",
+                 ("TCB", "2026-11-06 09:15", "2026-11-06", 21_000, 21_100, 20_900, 21_050, 7))
+    conn.commit()
+    conn.close()
+    world.scan()
+    earlier = [{"t": "2026-11-06", "o": 21_000, "h": 21_100, "l": 20_900, "c": 21_050, "v": 7}]
+    for price in (21_750, 22_400):
+        world.price = price
+        world.beat()
+        assert views.chart(config, "VN30", "TCB", world.loop, world.clock)["candles"] == earlier
+
+
+@pytest.mark.unit
+def test_ac41_a_price_passing_60_seconds_pushes_once_not_again_at_the_next_beat(tmp_path):
+    config = {"results_dir": str(tmp_path), "market_db_path": str(tmp_path / "market.db")}
+    world = _World(config)
+    world.scan()
+    world.beat()
+    stamp, live = world.clock, world.loop._read_live
+
+    def stopped_stream(db, symbols, now=None, timeout=0.5):
+        rows, indices = live(db, symbols, now=stamp, timeout=timeout)
+        age = (now - stamp).total_seconds()
+        return tuple({s: {**row, "age": age} for s, row in part.items()} for part in (rows, indices))
+
+    world.loop._read_live = stopped_stream
+
+    def expire():                   # the stream's poll comes before the next beat
+        world.clock += timedelta(seconds=61)
+
+    events = _events(config, world, [expire, world.beat, lambda: None])
+    assert [name for name, _ in events] == ["overview", "chart"]

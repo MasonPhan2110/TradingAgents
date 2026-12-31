@@ -129,6 +129,10 @@ def _later(left: datetime, right: datetime) -> bool:
     return left > right
 
 
+def _latest(old: datetime | None, new: datetime) -> datetime:
+    return new if old is None or _later(new, old) else old
+
+
 def _newer(old: Reading | IndexReading | None, new: Reading | IndexReading) -> bool:
     return old is None or _later(new.read_at, old.read_at)
 
@@ -207,9 +211,11 @@ def beat(state: FastState, rows: dict[str, dict] | None, index_rows: dict[str, d
         if index_rows is not None else None
     if rows is not None:
         blocked.update(set(state.readings) - set(rows))
+    last_good = state.last_good
     for symbol, row in (rows or {}).items():
         reading = _quote(row, now)
         if reading is not None:
+            last_good = _latest(last_good, reading.read_at)
             if _newer(readings.get(symbol), reading):
                 readings[symbol] = reading
             elif readings.get(symbol) is not None and readings[symbol].source == "rest":
@@ -220,6 +226,7 @@ def beat(state: FastState, rows: dict[str, dict] | None, index_rows: dict[str, d
     for symbol, row in (index_rows or {}).items():
         reading = _index(row, state.basis.index_prev.get(symbol), state.day, now)
         if reading is not None:
+            last_good = _latest(last_good, reading.read_at)
             if _newer(indices.get(symbol), reading):
                 indices[symbol] = reading
             elif indices.get(symbol) is not None and indices[symbol].source == "rest":
@@ -231,7 +238,7 @@ def beat(state: FastState, rows: dict[str, dict] | None, index_rows: dict[str, d
         blocked_indices.update(set(state.indices) - set(index_rows))
     candidate = replace(state, readings=readings, indices=indices,
                         blocked=frozenset(blocked), blocked_indices=frozenset(blocked_indices),
-                        last_good=now if rows is not None and index_rows is not None else state.last_good)
+                        last_good=last_good)
     if rows is None and index_rows is None:
         served_now, indices_now = candidate.serving(now)
         candidate = replace(candidate, served_listings=served_now, served_indices=indices_now)

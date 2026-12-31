@@ -5,13 +5,14 @@ price carries its time and whether it is a live match or a close."""
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import re
 import sqlite3
 from datetime import date, datetime
 from pathlib import Path
 
 from tradingagents import daily, executions, guard, paper, rank, scan
-from tradingagents.ui import pnl
+from tradingagents.ui import fastbeat, pnl
 from tradingagents.ui.scanloop import EVERY, RED_AFTER, LoopState
 
 HOST = "127.0.0.1 · trên máy này"
@@ -73,16 +74,63 @@ def _zones(ranking: dict, prices: dict[str, float | None] | None = None) -> dict
     return out
 
 
+def _today_fast(state: LoopState | None, day: str):
+    fast = getattr(state, "fast", None)
+    return fast if fast is not None and fast.day == day else None
+
+
+def _fast_served(fast, now: datetime) -> tuple[frozenset[str], frozenset[str]]:
+    return fast.serving(now) if fast is not None else (frozenset(), frozenset())
+
+
+def _fast_symbols(fast) -> set[str]:
+    basis = getattr(fast, "basis", None)
+    if basis is None:
+        return set()
+    symbols = set(getattr(basis, "symbols", ()) or ()) | set(getattr(basis, "held", {}) or {})
+    symbols.update(p.get("symbol") for p in (getattr(getattr(basis, "watch", None), "picks", ()) or ())
+                   if p.get("symbol"))
+    return symbols
+
+
+def _fast_at(value: datetime) -> str:
+    return _hanoi_at(value).strftime("%Y-%m-%d %H:%M")
+
+
+def _hanoi_at(value: datetime) -> datetime:
+    return (value.replace(tzinfo=rank.HANOI) if value.tzinfo is None else value.astimezone(rank.HANOI))
+
+
+def _fast_reading(fast, symbol: str, phase: str, table: str = "readings"):
+    """The newest reading to show of a listing, or of an index with ``table="indices"``, served or not."""
+    if fast is None or phase not in ("open", "after"):
+        return None
+    reading = getattr(fast, table).get(symbol)
+    if reading is None:
+        return None
+    local = _hanoi_at(reading.read_at)
+    if phase == "after" and local.time() >= datetime.strptime("15:00", "%H:%M").time():
+        return None
+    return reading
+
+
 def scan_status(loop, now: datetime, state: LoopState | None = None) -> dict:
     """The scan loop's health for the banner, from one snapshot of its state."""
     if loop is None:
         return {"running": False}
     s, day = state or loop.state, now.date().isoformat()
     in_session = loop.in_session(now, s)
-    return {"running": True, "in_session": in_session, "last_ok": _hm(s.last_ok), "last_try": _hm(s.last_try),
+    result = {"running": True, "in_session": in_session, "last_ok": _hm(s.last_ok), "last_try": _hm(s.last_try),
             "next_at": _hm(s.last_try + loop.every) if in_session and s.last_try else None,
             "error": s.error, "failures": s.failures, "red": s.failures >= RED_AFTER, "stale": loop.stale(now, s),
             "no_session": s.no_session == day, "book_error": s.book_error}
+    fast = _today_fast(s, day)
+    if fast is not None:
+        served, served_indices = _fast_served(fast, now)
+        result["fast"] = {"running": in_session and not fastbeat.time_in_lunch(now), "at": _hm(_hanoi_at(fast.last_good)) if fast.last_good else None,
+                          "listings": {"served": len(served), "total": len(_fast_symbols(fast))},
+                          "indices": {"served": len(served_indices), "total": 2}}
+    return result
 
 
 def account(config: dict, basket: str, loop, now: datetime, moves: dict | None = None, *,
@@ -97,6 +145,8 @@ def account(config: dict, basket: str, loop, now: datetime, moves: dict | None =
     ranking = _ranking(config, basket) if ranking is None else ranking
     state = state or (loop.state if loop is not None else None)
     result = state.result if state is not None else None
+    fast = _today_fast(state, day)
+    fast_served, _ = _fast_served(fast, now)
     quotes = (getattr(result, "quotes", None) or {}) if getattr(result, "day", None) == day else {}
     ref_as_of = None
     phase = _phase(now, getattr(state, "no_session", None) == day)
@@ -130,6 +180,12 @@ def account(config: dict, basket: str, loop, now: datetime, moves: dict | None =
                                 ref=(before.get(s) or {}).get("price"))
                     for s, p in (acc.get("positions") or {}).items()]
         cash = acc.get("cash")
+    # the rows of today's record hold the close, which no reading of the session replaces
+    priced = None if evenings and evenings[-1][0] == day else fast
+    for holding in holdings:
+        reading = _fast_reading(priced, holding.symbol, phase)
+        if reading is not None:
+            holding.price, holding.ref = reading.price, reading.ref
     # since the reference: a day between them may have no close of its own
     fills = [{k: m[k] for k in ("symbol", "side", "shares", "price")} for d, body in days
              if d == fills_day or (ref_as_of and ref_as_of < d < fills_day) for m in executions.kept(body)]
@@ -141,25 +197,44 @@ def account(config: dict, basket: str, loop, now: datetime, moves: dict | None =
         h.zone = tuple(zones[h.symbol]) if h.symbol in zones else None
     fee, tax = guard.Limits.from_config(config).fee_pct, paper.TAX_PCT
     figures = pnl.whatif(holdings, cash, fills, fee, tax, **moves) if moves else pnl.table(holdings, cash, fills, fee, tax)
+    for row in figures["rows"]:
+        reading = _fast_reading(priced, row["symbol"], phase)
+        row["served"] = row["symbol"] in fast_served
+        row["as_of"] = _fast_at(reading.read_at) if reading is not None else as_of
     return {"source": source, "as_of": as_of, "ref_as_of": ref_as_of, "message": "",
             "book_error": state.book_error if state else "", "fee_pct": fee, "tax_pct": tax, **figures}
 
 
-def _indices(scans: dict, evenings: list[tuple[str, dict]], day: str, kind: str) -> dict:
+def _indices(scans: dict, evenings: list[tuple[str, dict]], day: str, kind: str, *, fast=None,
+             now: datetime | None = None) -> dict:
     """The indices: today's scan, labelled ``kind``, until the close is written, else the evening's
-    closes against the one before. ``evenings`` are the records that hold a close."""
-    if scans.get("indices") and not (evenings and evenings[-1][0] == day):
-        return {code: ({**v, "kind": "close", "as_of": v["date"]} if v.get("date") and v["date"] < day
+    closes against the one before. ``evenings`` are the records that hold a close. Until then the newest
+    reading of the fast state replaces either, as a listing's does, on the fallback too."""
+    written = bool(evenings) and evenings[-1][0] == day
+    newest = {}
+    if now is not None and not written:
+        phase, served = _phase(now, False), _fast_served(fast, now)[1]
+        for code in getattr(fast, "indices", {}):
+            reading = _fast_reading(fast, code, phase, "indices")
+            if reading is not None:
+                newest[code] = {"last": reading.last, "prev": reading.prev, "change": reading.change,
+                                "date": reading.date, "kind": "live" if phase == "open" else "last",
+                                "as_of": _fast_at(reading.read_at), "served": code in served}
+    if scans.get("indices") and not written:
+        out = {code: ({**v, "kind": "close", "as_of": v["date"]} if v.get("date") and v["date"] < day
                        else {**v, "kind": kind, "as_of": f"{day} {scans.get('last_at')}"})
                 for code, v in scans["indices"].items()}
+        for value in out.values():
+            value.setdefault("served", False)
+        return out | newest
     if not evenings:
-        return {}
+        return newest
     ev_day, ev = evenings[-1]
     prev = (evenings[-2][1].get("closes") or {}) if len(evenings) > 1 else {}
     prev_day = evenings[-2][0] if len(evenings) > 1 else None
     return {code: {"last": last, "prev": prev.get(code), "change": last / prev[code] - 1 if prev.get(code) else None,
-                   "kind": "close", "as_of": ev_day, "prev_as_of": prev_day}
-            for code, last in (ev.get("closes") or {}).items()}
+                   "kind": "close", "as_of": ev_day, "prev_as_of": prev_day, "served": False}
+            for code, last in (ev.get("closes") or {}).items()} | newest
 
 
 def _plan(ranking: dict, evenings: list[tuple[str, dict]]) -> dict | None:
@@ -230,7 +305,8 @@ _ROW = ("shares", "available", "settling", "value", "unrealized", "unrealized_pc
 
 
 def _tiles(config: dict, days: list[tuple[str, dict]], acc: dict, ranking: dict, day: str, phase: str,
-           outside: str | None = None) -> list[dict]:
+           outside: str | None = None, *, fast=None, now: datetime | None = None,
+           slow_acc: dict | None = None) -> list[dict]:
     """A tile per holding and pick, and for the listing ``outside`` them when one is given: its price
     line and levels, and what is due for it. The price has one source, which gives its kind and time:
     the account when it is the session's own or holds today's close, else the newest of the record's
@@ -239,6 +315,7 @@ def _tiles(config: dict, days: list[tuple[str, dict]], acc: dict, ranking: dict,
     today = dict(days).get(day, {})
     scans = today.get("scans") or {}
     rows = {r["symbol"]: r for r in acc.get("rows") or []}
+    slow_rows = {r["symbol"]: r for r in (slow_acc or acc).get("rows") or []}
     recorded = (acc.get("as_of") or "")[:10]
     own = acc.get("source") in ("live", "last") and recorded == day
     session = "live" if phase == "open" else "last"
@@ -253,7 +330,7 @@ def _tiles(config: dict, days: list[tuple[str, dict]], acc: dict, ranking: dict,
                 points[s].append([p["at"], price])
     bare = [s for s in symbols if not points[s]]
     bars, bars_day = _bars(config, bare, day)
-    prices, tiles = {}, []
+    prices, slow_prices, tiles = {}, {}, []
     for s in symbols:
         r = rows.get(s, {})
         line = points[s] or bars.get(s) or []
@@ -267,12 +344,20 @@ def _tiles(config: dict, days: list[tuple[str, dict]], acc: dict, ranking: dict,
                 kind, as_of = session, f"{day} {line[-1][0]}"
             else:
                 kind, as_of = ("close", line_day) if line_day else (acc_kind, acc_at if r else None)
+        slow_prices[s] = price
+        closed = s in rows and acc.get("source") == "close" and acc.get("as_of") == day
+        reading = None if closed else _fast_reading(fast, s, phase)
+        served = s in _fast_served(fast, now)[0] if fast is not None and now is not None else False
+        if reading is not None:
+            price, ref, kind, as_of = reading.price, reading.ref, "live" if phase == "open" else "last", _fast_at(reading.read_at)
         prices[s] = price
         tiles.append({"symbol": s, "held": s in rows, "ref": ref, "points": line, "kind": kind, "as_of": as_of,
+                      "served": served,
                       "cost": r.get("cost"), "weight": r.get("weight"), "alert": False,
                       **{k: r.get(k) for k in _ROW}})
     zones = _zones(ranking, prices)
-    alerting = {a.get("symbol") for a in scans.get("alerts") or [] if a.get("level") in ("action", "watch")}
+    alerting = {a.get("symbol") for a in _marked(scans.get("alerts") or [], scans, phase, fast)
+                if a.get("level") in ("action", "watch")}
     reviewed, reviews = daily.latest_review(days, day)
     morning_of = daily.latest_review(days, day, before_evening=True)[1]
     targets, met = _targets(days, day, ranking)
@@ -286,17 +371,22 @@ def _tiles(config: dict, days: list[tuple[str, dict]], acc: dict, ranking: dict,
         t["action"] = pick.get("action") if pick else None
         t["buy_on"] = int(pick["buy_on"]) if pick and pick.get("buy_on") is not None else None
         t["entry_zone"] = rank.vnd_levels(pick["entry_zone"]) or None if pick and pick.get("entry_zone") else None
-        t["stop"] = scan.stop_of(review, pick, t["price"])
-        t["plan_stop"] = scan.stop_of(None, pick, t["price"])
-        t["session_stop"] = scan.stop_of(morning_of.get(s), pick, t["price"])
+        slow_price = slow_rows.get(s, {}).get("price", slow_prices.get(s, t["price"]))
+        t["stop"] = scan.stop_of(review, pick, slow_price)
+        t["plan_stop"] = scan.stop_of(None, pick, slow_price)
+        t["session_stop"] = scan.stop_of(morning_of.get(s), pick, slow_price)
         t["take_profit"] = (review or {}).get("take_profit")
         t["review"] = {"action": review["action"], "day": reviewed} if review and review.get("action") else None
         target = targets.get(s, 0.0) if targets is not None else None
-        share = t["weight"] * 100 if t["weight"] is not None else (None if t["held"] else 0.0)
+        slow_row = slow_rows.get(s, {})
+        share = slow_row.get("weight", t["weight"]) * 100 if slow_row.get("weight", t["weight"]) is not None \
+            else (None if t["held"] else 0.0)
         due = scan.todo(pick, review, held=t["held"], share=share, target=target, met=met, planned=bool(stance),
-                        cash=acc.get("cash"), price=t["price"])
+                        cash=(slow_acc or acc).get("cash"), price=slow_price)
         # under the plan's own stop a buy is not to be followed, whatever stop is in force
-        stopped = due == "buy" and None not in (t["price"], t["plan_stop"]) and t["price"] <= t["plan_stop"]
+        stopped = due == "buy" and (
+            (None not in (slow_price, t["plan_stop"]) and slow_price <= t["plan_stop"])
+            or (fast is not None and (s, "buy_under_stop") in fast.buys_held))
         if stopped:
             due = "wait"
         t["todo"] = due
@@ -320,24 +410,46 @@ def _tcbs(now: datetime) -> dict:
             "seconds_left": max(0, int(exp - now.timestamp())) if exp else None, "expired": expired}
 
 
-def _marked(alerts: list[dict], scans: dict, phase: str) -> list[dict]:
-    """Each alert with whether it still holds: in the session, and raised by the latest scan.
-    A journal without the scan's own list counts them all."""
-    held = scans.get("active")
-    return [{**a, "active": phase == "open" and (held is None or f"{a['symbol']}:{a['kind']}:{a['level']}" in held)}
-            for a in alerts]
+def _marked(alerts: list[dict], scans: dict, phase: str, fast=None) -> list[dict]:
+    """The day's alerts in the journal's order, each with whether it still holds in the session. Without the
+    fast beat: raised by the latest scan (a journal without the scan's own list counts them all). With it:
+    held by the beat, and the alerts the journal does not have yet are put in by their time."""
+    if fast is None:
+        held = scans.get("active")
+        return [{**a, "active": phase == "open" and (held is None or f"{a['symbol']}:{a['kind']}:{a['level']}" in held)}
+                for a in alerts]
+    entries = list(alerts)
+    written = {(a.get("symbol"), a.get("kind"), a.get("level")) for a in entries}
+    pending = dict(fast.unwritten)
+    for item in fast.alerts.values():
+        pending.setdefault((item.symbol, item.kind, item.level), {
+            "at": item.at, "level": item.level, "symbol": item.symbol, "kind": item.kind, "message": item.message})
+    for key, entry in sorted(pending.items(), key=lambda pair: (_hanoi_at(pair[1]["at"]), pair[0])):
+        if key not in written:
+            at = _hm(_hanoi_at(entry["at"]))
+            later = (i for i, a in enumerate(entries) if (a.get("at") or "") > at)
+            entries.insert(next(later, len(entries)), {**entry, "at": at})
+    result = []
+    for a in entries:
+        item = fast.alerts.get((a.get("symbol"), a.get("kind")))
+        held = item is not None and item.level == a.get("level")
+        result.append({**a, "active": phase == "open" and held, "holds": item.holds if item is not None else None})
+    return result
 
 
-def overview(config: dict, basket: str, loop, now: datetime) -> dict:
+def overview(config: dict, basket: str, loop, now: datetime, *, state: LoopState | None = None) -> dict:
     """The home screen: indices, plan, alerts, the account and a tile per listing, each with its time and kind."""
     day = now.date().isoformat()
-    state = loop.state if loop is not None else None
+    state = state if state is not None else (loop.state if loop is not None else None)
+    fast = _today_fast(state, day)
     days = _recent(config, basket, day)
     today = dict(days).get(day, {})
     scans = today.get("scans") or {}
     evenings = _evenings(days, day)
     ranking = _ranking(config, basket)
     acc = account(config, basket, loop, now, state=state, days=days, ranking=ranking)
+    slow_state = dataclasses.replace(state, fast=None) if state is not None else None
+    slow_acc = account(config, basket, loop, now, state=slow_state, days=days, ranking=ranking)
     scan_health = scan_status(loop, now, state)
     phase = _phase(now, scan_health.get("no_session", False))
     closes = [(d, record) for d, record in evenings if _is_close(d, record, day, phase)]
@@ -349,17 +461,17 @@ def overview(config: dict, basket: str, loop, now: datetime) -> dict:
             "sell_costs", "complete", "book_error", "message", "ref_as_of")
     breadth = evenings[-1][1].get("breadth") if evenings else None
     return {"day": day, "now": now.isoformat(timespec="seconds"),
-            "phase": phase, "price": _price_stamp(days, day, phase), "fills_today": len(executions.kept(today)),
-            "indices": _indices(scans, closes, day, "live" if phase == "open" else "last"),
+            "phase": phase, "price": _price_stamp(days, day, phase, fast=fast), "fills_today": len(executions.kept(today)),
+            "indices": _indices(scans, closes, day, "live" if phase == "open" else "last", fast=fast, now=now),
             "breadth": breadth, "breadth_on": evenings[-1][0] if breadth else None,
             "width": scans.get("width"),
             "world": _latest(days, "morning", day).get("world") or [],
             "plan": _plan(ranking, evenings),
             "rerank": list(dict.fromkeys([*last_rerank, *replan])),
-            "alerts": _marked(list(reversed(scans.get("alerts") or [])), scans, phase),
+            "alerts": list(reversed(_marked(scans.get("alerts") or [], scans, phase, fast))),
             "flow_missing": scans.get("missing") if phase == "open" else None,
             "account": {k: acc.get(k) for k in keys},
-            "tiles": _tiles(config, days, acc, ranking, day, phase),
+            "tiles": _tiles(config, days, acc, ranking, day, phase, fast=fast, now=now, slow_acc=slow_acc),
             "scan": scan_health,
             "tcbs": _tcbs(now)}
 
@@ -422,7 +534,7 @@ def _is_close(day: str, record: dict, today: str, phase: str) -> bool:
     return written >= datetime.fromisoformat(f"{day}T15:00+07:00") if written else day < today
 
 
-def _price_stamp(days: list[tuple[str, dict]], day: str, phase: str) -> dict | None:
+def _price_stamp(days: list[tuple[str, dict]], day: str, phase: str, *, fast=None) -> dict | None:
     """Which prices the screens hold and from when; ``at`` is a day for a close, else a scan's time."""
     closes = [d for d, record in _evenings(days, day) if _is_close(d, record, day, phase)]
     if closes and closes[-1] == day:
@@ -430,6 +542,13 @@ def _price_stamp(days: list[tuple[str, dict]], day: str, phase: str) -> dict | N
     if phase != "none":
         points = (dict(days).get(day, {}).get("scans") or {}).get("points") or []
         at = next((p["at"] for p in reversed(points) if p.get("prices")), None)
+        if phase == "after" and fast is not None:
+            readings = [_hanoi_at(r.read_at) for r in fast.readings.values()
+                        if _hanoi_at(r.read_at).date().isoformat() == day and
+                        _hanoi_at(r.read_at).time() < datetime.strptime("15:00", "%H:%M").time()]
+            latest = max(readings, default=None)
+            if latest is not None and (at is None or latest.strftime("%H:%M") > at):
+                at = latest.strftime("%H:%M")
         if at:
             return {"kind": "last" if phase == "after" else "live", "at": at}
     return {"kind": "close", "at": closes[-1]} if closes else None
@@ -444,9 +563,11 @@ def status(config: dict, loop, now: datetime, basket: str = "VN30", runner=None)
     """What the shell and the status page read: the day, its phase and prices, the kill switch, the run,
     the scan loop, the TCBS sign-in, DocGraph and the last collection. Files and memory only."""
     day = now.date().isoformat()
-    scan = scan_status(loop, now)
+    state = loop.state if loop is not None else None
+    scan = scan_status(loop, now, state)
+    fast = _today_fast(state, day)
     phase = _phase(now, scan.get("no_session", False))
-    return {"day": day, "phase": phase, "price": _price_stamp(_recent(config, basket, day, keep=15), day, phase),
+    return {"day": day, "phase": phase, "price": _price_stamp(_recent(config, basket, day, keep=15), day, phase, fast=fast),
             "llm": _llm(config), "host": HOST,
             "kill": guard.killed(config), "run": runner.status() if runner is not None else None,
             "scan": scan, "tcbs": _tcbs(now), "docgraph": _docgraph(config), "collect": _last_collect(config)}
@@ -533,7 +654,7 @@ def _collected(config: dict, day: str) -> list[tuple[datetime, str]]:
 
 
 def _activity(config: dict, history: list[dict], reports_today: list[tuple[datetime, dict]], scans: dict,
-              day: str, phase: str) -> list[dict]:
+              day: str, phase: str, fast=None) -> list[dict]:
     """What happened on ``day``, newest first. A run from the page shows once: not again as the report
     it wrote or the collection it made. A failed ranking writes its debate report without naming it as its
     report, only in its error: that one is not shown either."""
@@ -565,7 +686,7 @@ def _activity(config: dict, history: list[dict], reports_today: list[tuple[datet
     if elsewhere:
         add(max(at for at, _ in elsewhere), "collect", symbols=len({s for _, s in elsewhere}))
     events += [(a["at"], {"at": a["at"], "kind": "alert", "alert": a})
-               for a in _marked(scans.get("alerts") or [], scans, phase)]
+               for a in _marked(scans.get("alerts") or [], scans, phase, fast)]
     return [item for _, item in sorted(events, key=lambda e: e[0], reverse=True)]
 
 
@@ -573,6 +694,7 @@ def tasks(config: dict, basket: str, loop, now: datetime, runner=None) -> dict:
     """The tasks screen: the state of each of the eight tasks, the day's activity and its analyses."""
     day = now.date().isoformat()
     state = loop.state if loop is not None else None
+    fast = _today_fast(state, day)
     scan = scan_status(loop, now, state)
     phase = _phase(now, scan.get("no_session", False))
     tcbs = _tcbs(now)
@@ -624,7 +746,7 @@ def tasks(config: dict, basket: str, loop, now: datetime, runner=None) -> dict:
             task("tcbs", "ready" if tcbs["signed_in"] else "blocked", expires, expired=tcbs["expired"]),
             task("docgraph", "ready" if docgraph["configured"] else "off"),
         ],
-        "activity": _activity(config, history, reports_today, scans, day, phase),
+        "activity": _activity(config, history, reports_today, scans, day, phase, fast),
         "analyses": _analyses(config, reports_today),
         "rounds": {"debate": config.get("max_debate_rounds", 1), "risk": config.get("max_risk_discuss_rounds", 1)},
         "collect_allowed": allowed,
@@ -638,7 +760,7 @@ def _candle(points: list, t: str) -> dict:
 
 
 def chart(config: dict, basket: str, symbol: str, loop, now: datetime, tf: str = "day",
-          days: int | None = None) -> dict | None:
+          days: int | None = None, *, state: LoopState | None = None) -> dict | None:
     """Everything the chart of one listing draws: daily candles from ``market.db``, today's line (scan
     points, else the collected minutes), the plan's levels, real and paper trades and the day's alerts.
     A listing neither held nor in the latest ranking has no levels and nothing of the plan, and is
@@ -649,8 +771,11 @@ def chart(config: dict, basket: str, symbol: str, loop, now: datetime, tf: str =
     day = now.date().isoformat()
     recent = _recent(config, basket, day)
     ranking = _ranking(config, basket)
-    state = loop.state if loop is not None else None
+    state = state if state is not None else (loop.state if loop is not None else None)
+    fast = _today_fast(state, day)
     acc = account(config, basket, loop, now, state=state, days=recent, ranking=ranking)
+    slow_state = dataclasses.replace(state, fast=None) if state is not None else None
+    slow_acc = account(config, basket, loop, now, state=slow_state, days=recent, ranking=ranking)
     row = next((r for r in acc.get("rows") or [] if r["symbol"] == symbol), None)
     bars = collect.daily_bars(collect.db_path(config), [symbol])
     outside = row is None and symbol not in {p["symbol"] for p in ranking.get("picks") or []}
@@ -658,7 +783,8 @@ def chart(config: dict, basket: str, symbol: str, loop, now: datetime, tf: str =
         return None
     scans = dict(recent).get(day, {}).get("scans") or {}
     phase = _phase(now, getattr(state, "no_session", None) == day)
-    tile = next(t for t in _tiles(config, recent, acc, ranking, day, phase, symbol if outside else None)
+    tile = next(t for t in _tiles(config, recent, acc, ranking, day, phase, symbol if outside else None,
+                                  fast=fast, now=now, slow_acc=slow_acc)
                 if t["symbol"] == symbol)
     del tile["points"]
     if outside:     # an old review of it may be on record
@@ -674,7 +800,9 @@ def chart(config: dict, basket: str, symbol: str, loop, now: datetime, tf: str =
         line, source = scan_line, "scan"
     else:
         line, source = [], "scan"
-    today = {"candle": _candle(line, day), "points": scan_line or line, "source": source} if line else None
+    fast_reading = _fast_reading(fast, symbol, phase)
+    candle_line = [*line, [_fast_at(fast_reading.read_at)[11:16], fast_reading.price]] if fast_reading else line
+    today = {"candle": _candle(candle_line, day), "points": scan_line or line, "source": source} if candle_line else None
     if today and tile["kind"] == "close":       # the record's close, not the last price the line saw
         candle, price = today["candle"], tile["price"]
         candle.update(c=price, h=max(candle["h"], price), l=min(candle["l"], price))
@@ -699,8 +827,9 @@ def chart(config: dict, basket: str, symbol: str, loop, now: datetime, tf: str =
     sim = [{"day": t["day"], "time": t.get("time") or "", "side": t["side"], "price": t["price"], "shares": t["shares"]}
            for t in held_paper.get("trades") or [] if (t.get("symbol") or "").upper() == symbol]
 
-    alerts = [{k: a.get(k) for k in ("at", "level", "kind", "message", "active")}
-              for a in _marked([a for a in scans.get("alerts") or [] if a.get("symbol") == symbol], scans, phase)]
+    alerts = [{k: a.get(k) for k in ("at", "level", "kind", "message", "active", "holds")}
+              for a in _marked([a for a in scans.get("alerts") or [] if a.get("symbol") == symbol], scans, phase, fast)
+              if a.get("symbol") == symbol]
     last = candles[-1]["t"] if candles else None
     return {"symbol": symbol, "tf": tf, "day": day, "now": now.isoformat(timespec="seconds"), "tile": tile,
             "plan_reason": (pick or {}).get("reason") or None, "candles": candles, "today": today, "levels": levels,

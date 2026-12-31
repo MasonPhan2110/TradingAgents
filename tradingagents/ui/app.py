@@ -238,9 +238,11 @@ def create_app(config: dict, basket: str = "VN30", loop=None, now: Callable = ra
             return views.signature(config, basket, loop, now())
 
         def build():
-            payload = views.overview(config, basket, loop, now())
+            snapshot = loop.state if loop is not None else None
+            clock = now()
+            payload = views.overview(config, basket, loop, clock, state=snapshot)
             if sym:
-                chart_data = views.chart(config, basket, sym, loop, now())
+                chart_data = views.chart(config, basket, sym, loop, clock, state=snapshot)
                 if chart_data is not None:
                     payload["_chart"] = chart_data
             return payload

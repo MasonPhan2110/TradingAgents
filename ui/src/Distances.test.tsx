@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, describe, expect, test } from "vitest";
 import type { Account, AccountRow } from "./api";
 import Distances from "./Distances";
-import { held } from "./fixtures";
+import { held, overview } from "./fixtures";
 
 afterEach(cleanup);
 
@@ -14,6 +14,51 @@ const rows = () => within(screen.getByRole("list")).getAllByRole("listitem");
 const row = (symbol: string) => rows().find((r) => r.dataset.symbol === symbol)!;
 const order = () => rows().map((r) => r.dataset.symbol);
 const mark = (symbol: string, name: string) => row(symbol).querySelector<HTMLElement>(`.scale-${name}`)!;
+
+test("UX-18: the order is computed from the account read after a slow scan", () => {
+  const scanned = (last_ok: string) => ({ ...overview, scan: { ...overview.scan, last_ok } });
+  const view = render(<Distances real={held} assumed={null} overview={scanned("13:14")} />);
+  expect(order()[0]).toBe("VCB");
+  // the overview of the new scan arrives first; the account is fetched after it
+  view.rerender(<Distances real={held} assumed={null} overview={scanned("13:16")} />);
+  view.rerender(<Distances real={patch("HPG", { price: 24900 })} assumed={null} overview={scanned("13:16")} />);
+  expect(order()[0]).toBe("HPG");
+});
+
+test("UX-17: a price tick after a slow scan that left the account as it was keeps the order", () => {
+  const scanned = (last_ok: string) => ({ ...overview, scan: { ...overview.scan, last_ok } });
+  const view = render(<Distances real={held} assumed={null} overview={scanned("13:14")} />);
+  const before = order();
+  // the new scan's overview, then its account: the same figures as before
+  view.rerender(<Distances real={held} assumed={null} overview={scanned("13:16")} />);
+  view.rerender(<Distances real={{ ...held, rows: [...held.rows] }} assumed={null} overview={scanned("13:16")} />);
+  // a later fast beat moves one price only
+  view.rerender(<Distances real={patch("HPG", { price: 24900 })} assumed={null} overview={scanned("13:16")} />);
+  expect(order()).toEqual(before);
+});
+
+test("UX-23: a fallback row says \"lúc HH:MM\", as design 2.5 words it", () => {
+  const real = patch("VCB", { served: false, as_of: "2026-11-06 13:12" });
+  render(<Distances real={real} assumed={null} overview={{ ...overview, scan: { ...overview.scan,
+    fast: { running: true, at: "13:14", listings: { served: 4, total: 5 }, indices: { served: 0, total: 2 } } } }} />);
+  expect(within(row("VCB")).getByText("lúc 13:12")).toBeInTheDocument();
+});
+
+test("UX-23: a fallback row priced from an earlier day's record never shows \"lúc\" without a time", () => {
+  // signed out in the morning: the rows come from yesterday's record, whose as_of is a date only
+  const real = patch("VCB", { served: false, as_of: "2026-11-05" });
+  render(<Distances real={real} assumed={null} overview={{ ...overview, scan: { ...overview.scan,
+    fast: { running: true, at: "09:14", listings: { served: 4, total: 5 }, indices: { served: 0, total: 2 } } } }} />);
+  expect(row("VCB").textContent).not.toMatch(/lúc(?! \d\d:\d\d)/);
+});
+
+test("UX-23: a fallback row never shows another day's time as today's", () => {
+  // an earlier day's close record that says when it was written
+  const real = patch("VCB", { served: false, as_of: "2026-11-05T15:02" });
+  render(<Distances real={real} assumed={null} overview={{ ...overview, scan: { ...overview.scan,
+    fast: { running: true, at: "09:14", listings: { served: 4, total: 5 }, indices: { served: 0, total: 2 } } } }} />);
+  expect(row("VCB").textContent).not.toContain("lúc");
+});
 
 test("a row", () => {
   show();

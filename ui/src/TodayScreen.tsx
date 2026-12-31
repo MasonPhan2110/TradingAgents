@@ -5,7 +5,7 @@ import { pct, pctTone, share, signed, stamp, tone, vnd } from "./format";
 import { DASHBOARD_SECTIONS, hashParams, highlight, useHashParams } from "./hashParams";
 import Ruler from "./Ruler";
 import { useStatus } from "./status";
-import { dayLabel, groups, headline, isEmpty, keepOrder, reason, rowAlert, type Group } from "./today";
+import { dayLabel, groups, headline, isEmpty, keepOrder, orderKey, reason, rowAlert, type Group } from "./today";
 import TodaySide from "./TodaySide";
 import { useNews } from "./news";
 
@@ -156,7 +156,7 @@ export function TodayView({ overview: o, status }: { overview: Overview; status:
   const kill = !!status?.kill;
   const rawList = groups(o, kill);
   const order = useRef<{ key: string; list: Group[] } | null>(null);
-  const listKey = `${o.scan.last_ok ?? ""}|${rawList.map((g) => `${g.id}:${[...g.tiles].map((t) => `${t.symbol}:${rowAlert(t, o.alerts, kill)?.kind ?? ""}:${rowAlert(t, o.alerts, kill)?.level ?? ""}`).sort().join(",")}`).join("|")}`;
+  const listKey = orderKey(o, rawList, kill);
   if (!order.current || order.current.key !== listKey)
     order.current = { key: listKey, list: rawList };
   else order.current = { key: listKey, list: keepOrder(order.current.list, rawList) };

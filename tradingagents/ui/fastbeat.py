@@ -49,7 +49,7 @@ class FastState:
     range: dict[str, tuple[float, float]]
     last_good: datetime | None
     recorded: frozenset[tuple[str, str, str]]
-    unwritten: dict[tuple[str, str, str], datetime]
+    unwritten: dict[tuple[str, str, str], dict]
     blocked: frozenset[str] = field(default_factory=frozenset)
     blocked_indices: frozenset[str] = field(default_factory=frozenset)
     served_listings: frozenset[str] = field(default_factory=frozenset)
@@ -331,7 +331,8 @@ def _record_new(recorded, unwritten, alerts, now):
     for item in alerts.values():
         key = (item.symbol, item.kind, item.level)
         if key not in known and key not in pending:
-            pending[key] = item.at or now
+            pending[key] = {"at": item.at or now, "level": item.level, "symbol": item.symbol,
+                            "kind": item.kind, "message": item.message}
     return known, pending
 
 

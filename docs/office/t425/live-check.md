@@ -37,11 +37,18 @@ previously missing `Giá đang khớp, quét lúc HH:MM` case and the alert bar/
 
 ## Measurements
 
-With 30 synthetic listings and 250 synthetic journal days, on the same machine:
+With 30 synthetic listings, both indices, a scratch `market.db` written by
+`market_stream.Store`, 250 synthetic journal days, and 250 daily bars per
+listing, on the same machine:
 
-- one `fastbeat.beat`: **0.482 ms**;
-- one overview push build: **27.240 ms**.
+- one complete `ScanLoop.fast_tick()` (SQLite open, the two `live_state`
+  queries, `fastbeat.beat`, and state publication): **1.083 ms**;
+- one overview push build: **30.796 ms**;
+- one listing chart push build, including its daily-bar read:
+  **34.816 ms**;
+- an overview plus its listing chart, representing the combined push for a page
+  following a listing: **65.612 ms**.
 
-The benchmark used only in-memory state and scratch journal files. It did not
-measure a real TCBS account, a real websocket, or a Raspberry Pi; those remain
-untested.
+The beat and push measurements used only scratch SQLite/journal data and no
+real TCBS account or websocket. They were not run on a Raspberry Pi; that
+remains untested.

@@ -73,17 +73,15 @@ export default function Distances({ real, assumed, overview }: { real: Account; 
   const stopAlerts = new Set((overview?.alerts ?? []).filter((a) => a.kind === "stop" && a.active !== false).map((a) => a.symbol));
   const scanKey = overview?.scan.last_ok ?? "";
   const symbolKey = real.rows.map((r) => r.symbol).join(",");
-  const accountKey = real.rows.map((r) => `${r.symbol}:${r.price}:${r.stop}:${r.value}:${r.zone?.join("-") ?? ""}`).join("|");
-  const order = useRef<{ scanKey: string; symbolKey: string; accountKey: string; sort: SortKey; pending: boolean; symbols: string[] } | null>(null);
-  if (!order.current) {
-    order.current = { scanKey, symbolKey, accountKey, sort, pending: false, symbols: sortRows(real.rows, sort).map((r) => r.symbol) };
-  } else if (order.current.sort !== sort || order.current.symbolKey !== symbolKey) {
-    order.current = { scanKey, symbolKey, accountKey, sort, pending: false, symbols: sortRows(real.rows, sort).map((r) => r.symbol) };
+  const order = useRef<{ scanKey: string; symbolKey: string; sort: SortKey; before: Account | null; symbols: string[] } | null>(null);
+  const sorted = () => ({ scanKey, symbolKey, sort, before: null, symbols: sortRows(real.rows, sort).map((r) => r.symbol) });
+  if (!order.current || order.current.sort !== sort || order.current.symbolKey !== symbolKey) {
+    order.current = sorted();
   } else if (order.current.scanKey !== scanKey) {
-    // The overview leads the account request. Wait for the corresponding account values.
-    order.current = { ...order.current, scanKey, pending: true };
-  } else if (order.current.pending && order.current.accountKey !== accountKey) {
-    order.current = { ...order.current, accountKey, pending: false, symbols: sortRows(real.rows, sort).map((r) => r.symbol) };
+    // The overview leads the account request: the order waits for the account read after it.
+    order.current = { ...order.current, scanKey, before: real };
+  } else if (order.current.before && order.current.before !== real) {
+    order.current = sorted();
   }
   const bySymbol = new Map(real.rows.map((r) => [r.symbol, r]));
   const rows = order.current.symbols.map((symbol) => bySymbol.get(symbol)).filter((r): r is AccountRow => !!r);

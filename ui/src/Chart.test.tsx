@@ -515,6 +515,24 @@ describe("t425: the chart under the fast beat", () => {
     expect(spoken()).toHaveTextContent("Giá 21.700");
   });
 
+  test("AC-47: the pointer moving within one session does not announce a pushed price", async () => {
+    await open();
+    const point = () => act(() => mockChart.subscribeCrosshairMove.mock.calls[0][0]({ time: "2026-11-06", sourceEvent: {} }));
+    point();
+    const before = spoken().textContent;
+    await push(moved(21700));
+    point();
+    expect(spoken().textContent).toBe(before);
+  });
+
+  test("UX-18: the code strip takes the new order when a row's alert changes", async () => {
+    await open();
+    const codes = () => within(screen.getByRole("navigation", { name: "Chọn mã" })).getAllByRole("link").map((a) => a.textContent);
+    const alert = { at: "13:15", level: "action" as const, symbol: "HDB", kind: "stop", message: "dưới cắt lỗ", active: true };
+    await send("overview", { ...OVERVIEW, tiles: [...OVERVIEW.tiles].reverse(), alerts: [alert] });
+    expect(codes()).toEqual(["HDB", "TCB"]);
+  });
+
   test("AC-46: a push keeps the order filter, the focus, the zoom and the picked session", async () => {
     await open();
     fireEvent.click(button("1 tháng"));

@@ -6,7 +6,7 @@ import {
 import { getChart, getJSON, type Alert, type Candle, type ChartData, type Overview, type TradeMarker } from "./api";
 import { pct, pctTone, priceLabel, share, signed, stamp, tone, vnd } from "./format";
 import { useStatus } from "./status";
-import { actionVi, dayLabel, previousWorkday, reason, rowAlert } from "./today";
+import { actionVi, dayLabel, groups, keepOrder, orderKey, previousWorkday, reason, rowAlert } from "./today";
 import { Chip, NewMark } from "./TodayScreen";
 import { Line } from "./TodaySide";
 import { useNews } from "./news";
@@ -134,6 +134,9 @@ function PriceChart({ data }: { data: ChartData }) {
   const [picked, setPicked] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const box = useRef<HTMLDivElement>(null);
+  const latest = useRef(data);
+  latest.current = data;
+  const said = useRef<string | null>(null);     // the session last announced
   const chart = useRef<{
     api: IChartApi; price: ISeriesApi<"Candlestick">; volume: ISeriesApi<"Histogram">;
     markers?: ISeriesMarkersPluginApi<Time>;
@@ -142,6 +145,14 @@ function PriceChart({ data }: { data: ChartData }) {
   const all = bars(data.candles, data.today?.candle);
   const found = all.findIndex((c) => c.t === picked);
   const at = found < 0 ? all.length - 1 : found;
+
+  /** The person moved to a session: a price that changes under it is not said again. */
+  const announce = (day: string) => {
+    if (said.current === day) return;
+    said.current = day;
+    const now = latest.current;
+    setAnnouncement(readoutText(now, bars(now.candles, now.today?.candle).find((c) => c.t === day)));
+  };
 
   // the colours are CSS variables: a theme switch, ours or the system's, paints the same chart again
   useEffect(() => {
@@ -175,9 +186,8 @@ function PriceChart({ data }: { data: ChartData }) {
     api.subscribeCrosshairMove((p) => {
       if (p.time && p.sourceEvent) {
         const day = dayOf(p.time);
-        const bar = drawn.find((c) => c.t === day);
         setPicked(day);
-        setAnnouncement(readoutText(data, bar));
+        announce(day);
       }
     });
     chart.current = { api, price, volume: vol, markers };
@@ -236,7 +246,7 @@ function PriceChart({ data }: { data: ChartData }) {
   const step = (by: number) => {
     const next = at + by, bar = all[next];
     setPicked(bar.t);
-    setAnnouncement(readoutText(data, bar));
+    announce(bar.t);
     const drawn = chart.current;
     if (!drawn) return;
     const mark = () => drawn.api.setCrosshairPosition(bar.c, bar.t as Time, drawn.price);
@@ -273,9 +283,9 @@ function PriceChart({ data }: { data: ChartData }) {
         const time = data.now?.slice(11, 16) ?? "";
         const weekday = data.now ? new Date(`${data.now.slice(0, 10)}T12:00:00+07:00`).getDay() : 0;
         const inSession = weekday >= 1 && weekday <= 5 && ((time >= "09:00" && time < "11:30") || (time >= "13:00" && time < "15:00"));
-        const cadence = inSession
-          ? data.tile?.served === true ? "giá cập nhật mỗi 5 giây" : data.tile?.served === false ? "giá quét mỗi 2 phút" : null
-          : data.today?.source === "scan" ? "giá quét mỗi 2 phút" : null;
+        const served = inSession ? data.tile?.served : undefined;
+        const cadence = served ? "giá cập nhật mỗi 5 giây"
+          : served === false || data.today?.source === "scan" ? "giá quét mỗi 2 phút" : null;
         return cadence && <p className="muted">{cadence}</p>;
       })()}
     </section>
@@ -438,7 +448,8 @@ export default function Chart({ symbol, back }: { symbol: string; back: { href: 
   const [overview, setOverview] = useState<Overview | null>(null);
   const { take } = useNews();
   const loaded = useRef<string | undefined>(undefined);     // the day of the candles on screen
-  const tileOrder = useRef<{ scan: string; symbols: string[] } | null>(null);
+  const strip = useRef<{ key: string; list: { id: string; tiles: Overview["tiles"] }[] } | null>(null);
+  const kill = !!useStatus().status?.kill;
 
   useEffect(() => {
     let alive = true;
@@ -503,15 +514,11 @@ export default function Chart({ symbol, back }: { symbol: string; back: { href: 
   const gap = shown && gapNote(bars(shown.candles, shown.today?.candle), shown.day ?? shown.as_of);
   // the chart's alerts come without the symbol the shared rules match on
   const alerts = (shown?.alerts ?? []).map((a) => ({ ...a, symbol }));
-  const scanKey = overview?.scan.last_ok ?? "";
   if (overview) {
-    const symbols = overview.tiles.map((t) => t.symbol);
-    if (!tileOrder.current || tileOrder.current.scan !== scanKey) tileOrder.current = { scan: scanKey, symbols };
-    else tileOrder.current = { ...tileOrder.current, symbols: tileOrder.current.symbols.filter((s) => symbols.includes(s)).concat(symbols.filter((s) => !tileOrder.current!.symbols.includes(s))) };
+    const key = orderKey(overview, groups(overview, kill), kill);
+    const next = [{ id: "strip", tiles: overview.tiles }];
+    strip.current = { key, list: strip.current?.key === key ? keepOrder(strip.current.list, next) : next };
   }
-  const orderedTiles = overview && tileOrder.current
-    ? tileOrder.current.symbols.map((s) => overview.tiles.find((t) => t.symbol === s)).filter((t): t is NonNullable<typeof t> => !!t)
-    : [];
 
   return (
     <div className="today detail">
@@ -520,7 +527,7 @@ export default function Chart({ symbol, back }: { symbol: string; back: { href: 
           <a className="btn" href={back.href}>← {back.label}</a>
           {overview && (
             <nav className="buttons codes" aria-label="Chọn mã">
-              {orderedTiles.map((t) => (
+              {strip.current?.list[0].tiles.map((t) => (
                 <a key={t.symbol} className="btn" href={`#/chart/${t.symbol}`}
                   aria-current={t.symbol === symbol ? "page" : undefined}>{t.symbol}</a>
               ))}

@@ -6,7 +6,7 @@ export type GroupId = "urgent" | "open" | "wait" | "hold" | "watch" | "all";
 export type Group = { id: GroupId; title: string; note: string; tiles: Tile[] };
 
 /** Keep the last row order inside each group while prices alone are changing. */
-export function keepOrder(previous: Group[], next: Group[]): Group[] {
+export function keepOrder<G extends { id: string; tiles: Tile[] }>(previous: G[], next: G[]): G[] {
   return next.map((group) => {
     const old = previous.find((candidate) => candidate.id === group.id);
     if (!old) return group;
@@ -346,4 +346,13 @@ export function reason(t: TileData, alert: Alert | null, kill: boolean, time = "
   const distance = selling && alert?.kind !== "stop" && alert?.kind !== "near_stop" ? toStop(t) ?? "" : "";
   const stopDistanceSaid = !!distance || alert?.kind === "stop" || alert?.kind === "near_stop";
   return [primary, bid, sell, distance, planText(t, alert, kill, stopDistanceSaid)].filter(Boolean).join(" ");
+}
+
+/** Changes when the order is to be computed again: a slow scan ended, or a group or a row's alert changed. */
+export function orderKey(o: Overview, list: Group[], kill = false): string {
+  const row = (t: Tile) => {
+    const alert = rowAlert(t, o.alerts, kill);
+    return `${t.symbol}:${alert?.kind ?? ""}:${alert?.level ?? ""}`;
+  };
+  return `${o.scan.last_ok ?? ""}|${list.map((g) => `${g.id}:${g.tiles.map(row).sort().join(",")}`).join("|")}`;
 }

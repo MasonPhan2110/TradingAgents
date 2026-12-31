@@ -265,6 +265,54 @@ describe("layout", () => {
     expect(row("TCB")).not.toHaveClass("new");
   });
 
+  const later = (minute: number, alerts: Alert[]) =>
+    data({ now: `2026-11-06T13:${minute}:00+07:00`, alerts });
+  const page = () => <NewsProvider><Today /></NewsProvider>;
+  const push = (view: ReturnType<typeof render>, o: Overview) => {
+    mockState = { data: o, error: null };
+    view.rerender(page());
+  };
+
+  test("the mark goes after 60 seconds without a push, and an alert that returns brings no mark", () => {
+    vi.useFakeTimers();
+    mockState = { data: data({ alerts: [] }), error: null };
+    const view = render(page());
+    push(view, later(14, [ALERTS[0]]));
+    expect(row("VCB")).toHaveClass("new");
+    act(() => { vi.advanceTimersByTime(61_000); });
+    expect(row("VCB")).not.toHaveClass("new");
+    expect(row("VCB")).toHaveClass("alerted");
+    expect(screen.queryByText("Mới")).toBeNull();
+
+    push(view, later(16, [{ ...ALERTS[0], active: false }]));
+    push(view, later(17, [{ ...ALERTS[0], at: "13:17" }]));
+    expect(row("VCB")).toHaveClass("alerted");
+    expect(row("VCB")).not.toHaveClass("new");
+  });
+
+  test("a new alert hidden behind a more serious one does not mark the row", () => {
+    mockState = { data: data({ alerts: [ALERTS[0]] }), error: null };
+    const view = render(page());
+    push(view, later(15, [{ ...ALERTS[0], at: "13:15", kind: "move", level: "watch" }, ALERTS[0]]));
+    expect(row("VCB")).not.toHaveClass("new");
+    expect(screen.queryByText("Mới")).toBeNull();
+  });
+
+  test("a slow scan computes the order of the rows again", () => {
+    const scanned = (last_ok: string, a: number, b: number) =>
+      ({ ...pair(a, b), scan: { ...data().scan, last_ok } });
+    const view = show(scanned("2026-11-06T13:12:00+07:00", 0.6, 0.4));
+    view.rerender(<TodayView overview={scanned("2026-11-06T13:14:00+07:00", 0.4, 0.6)} status={status} />);
+    expect(order()).toEqual(["BBB", "AAA"]);
+  });
+
+  test("a pick back above the plan's stop waits in its group and says it needs 2 minutes", () => {
+    show(data({ alerts: [], tiles: [tile({ symbol: "ACB", todo: "wait", waiting_for: { kind: "stop" },
+      plan_stop: 55000, price: 56000 })] }));
+    expect(screen.getByRole("heading", { level: 2, name: "Chờ điều kiện" })).toBeInTheDocument();
+    expect(row("ACB")).toHaveTextContent("chờ đủ 2 phút");
+  });
+
   test("KILL is said on a buy row", () => {
     show(data(), { ...status, kill: true });
     expect(row("ACB")).toHaveTextContent("KILL đang bật, không mua mới.");

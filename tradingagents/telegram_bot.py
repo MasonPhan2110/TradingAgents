@@ -136,6 +136,8 @@ def scan_text(r) -> str:
     if w:
         lines.append(f"Rổ: {w['up']:.0%} tăng, {w['down']:.0%} giảm, khối ngoại {_pct(w['foreign_net'])} khối lượng")
     lines += [f"{'[MỚI] ' if a.new else ''}{LEVEL_VI[a.level]} - {a.symbol}: {a.message}" for a in r.alerts] or ["Không có gì cần chú ý."]
+    if getattr(r, "missing", None):
+        lines.append(r.missing)
     if r.replan:
         lines += ["", "Có thể cần xếp hạng lại: " + "; ".join(r.replan)]
     if r.executions_added:

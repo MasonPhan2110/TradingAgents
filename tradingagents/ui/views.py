@@ -357,6 +357,7 @@ def overview(config: dict, basket: str, loop, now: datetime) -> dict:
             "plan": _plan(ranking, evenings),
             "rerank": list(dict.fromkeys([*last_rerank, *replan])),
             "alerts": _marked(list(reversed(scans.get("alerts") or [])), scans, phase),
+            "flow_missing": scans.get("missing") if phase == "open" else None,
             "account": {k: acc.get(k) for k in keys},
             "tiles": _tiles(config, days, acc, ranking, day, phase),
             "scan": scan_health,

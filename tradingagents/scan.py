@@ -15,6 +15,8 @@ from the latest review, and raises alerts. It calls no model and never changes t
 Alerts are kept in the day's journal under ``scans``, so a later scan marks only what is new,
 each scan's prices of the listings held or planned are kept under ``scans.points`` for the UI's charts,
 and each scan with a TCBS account also captures the day's executions.
+Prices come from the stored websocket state during today's open session when that state is fresh;
+TCBS REST is the fallback.  This routine calls no model and never changes the plan.
 """
 
 from __future__ import annotations
@@ -37,6 +39,15 @@ INDEX_WATCH, INDEX_ACT = -0.015, -0.03
 STOPS_FOR_REPLAN = 3
 BROAD_UP_SHARE = 0.10        # at most this share of the basket up, on a falling index, is a broad fall
 LATE = (14, 15)              # from here a stop is decided today: the closing auction is near
+# Initial estimates, not calibrated against historical data.
+BID_DRY_PRICE = 1.02
+BID_DRY_RATIO = 0.20
+BID_DRY_ASK_VALUE = 1_000_000_000
+FOREIGN_SELL_RATIO = 0.15
+FOREIGN_SELL_VALUE = 10_000_000_000
+SELL_PRESSURE_PRICE = 1.03
+SELL_PRESSURE_RATIO = 0.65
+SELL_PRESSURE_VALUE = 2_000_000_000
 
 LEVEL_VI = {"action": "CẦN XỬ LÝ", "watch": "theo dõi", "info": "thông tin"}
 _ORDER = {"action": 0, "watch": 1, "info": 2}
@@ -70,6 +81,7 @@ class Scan:
     review_holdings: list[dict] = field(default_factory=list)
     news: list = field(default_factory=list)
     quotes: dict[str, dict] = field(default_factory=dict)   # the live quotes of the listings held or planned
+    missing: str | None = None
 
 
 # --- reading the market ---------------------------------------------------------------------------
@@ -81,7 +93,59 @@ def _quote(row: dict) -> dict:
     return {"price": n(row.get("matchPrice")) or n(row.get("refPrice")), "ref": n(row.get("refPrice")),
             "ceil": n(row.get("ceilPrice")), "floor": n(row.get("floorPrice")), "high": n(row.get("high")),
             "low": n(row.get("low")), "volume": n(row.get("totalVol")), "foreign_buy": n(row.get("buyForeignQtty")),
-            "foreign_sell": n(row.get("sellForeignQtty"))}
+            "foreign_sell": n(row.get("sellForeignQtty")), "bids": _rest_side(row, "bid"),
+            "asks": _rest_side(row, "offer"), "source": "rest"}
+
+
+def _rest_side(row: dict, prefix: str) -> list[dict] | None:
+    from tradingagents.dataflows.vendors import tcbs
+
+    values = []
+    received = False
+    malformed = False
+    for level in range(1, 4):
+        price, volume = row.get(f"{prefix}Price0{level}"), row.get(f"{prefix}Qtty0{level}")
+        price, volume = (tcbs._number(price), tcbs._number(volume))
+        if price is not None or volume is not None:
+            received = True
+        malformed |= price is not None and volume is None
+        values.append(None if price is None or volume is None else {"price": price, "volume": volume})
+    return values if received and not malformed else None
+
+
+def _stream_side(row: dict, side: str) -> list[dict] | None:
+    from tradingagents.dataflows.vendors import tcbs
+
+    values = []
+    received = False
+    malformed = False
+    for level in range(1, 4):
+        price, volume = row.get(f"{side}{level}_price"), row.get(f"{side}{level}_volume")
+        price, volume = tcbs._number(price), tcbs._number(volume)
+        if price is not None or volume is not None:
+            received = True
+        malformed |= price is not None and volume is None
+        values.append(None if price is None or volume is None else {"price": price, "volume": volume})
+    return values if received and not malformed else None
+
+
+def _stream_quote(row: dict) -> dict:
+    from tradingagents.dataflows.vendors import tcbs
+
+    price = tcbs._number(row.get("price")) or tcbs._number(row.get("reference"))
+    return {"price": price, "ref": tcbs._number(row.get("reference")),
+            "ceil": tcbs._number(row.get("ceiling")), "floor": tcbs._number(row.get("floor")),
+            "high": None, "low": None, "volume": tcbs._number(row.get("volume_total")),
+            "foreign_buy": tcbs._number(row.get("foreign_buy")),
+            "foreign_sell": tcbs._number(row.get("foreign_sell")), "bids": _stream_side(row, "bid"),
+            "asks": _stream_side(row, "ask"), "source": "websocket"}
+
+
+def _quote_one(code: str) -> dict | None:
+    from tradingagents.dataflows.vendors import tcbs
+
+    row, _date = tcbs.fetch_quote(code)
+    return {**_quote(row), "in_basket": False} if row else None
 
 
 @tracing.tool("quotes")
@@ -95,12 +159,47 @@ def quotes(basket: str, symbols: list[str]) -> dict[str, dict]:
     for code in symbols:
         if code not in out:
             try:
-                row, _date = tcbs.fetch_quote(code)
-                if row:
-                    out[code] = {**_quote(row), "in_basket": False}
+                if quote := _quote_one(code):
+                    out[code] = quote
             except Exception as exc:  # noqa: BLE001 — that listing is shown as unread
                 logger.warning("No quote for %s: %s", code, exc)
     return out
+
+
+def _known_basket(config: dict, basket: str, day: str) -> list[str]:
+    body = daily.read_day(config, basket, day).get("scans") or {}
+    if isinstance(body.get("basket"), list):
+        return [str(code).upper() for code in body["basket"]]
+    ranked = [r for _path, r in rank.load_rankings(config, basket) if r.get("as_of", "") <= day]
+    return [str(code).upper() for code in (ranked[-1].get("basket", []) if ranked else [])]
+
+
+def _websocket_state(config: dict, basket: str, symbols: list[str], day: str, now: datetime):
+    from tradingagents import collect, market_stream
+    from tradingagents.dataflows.vendors import tcbs
+
+    try:
+        stored, _minutes = market_stream.scan_state(collect.db_path(config), day, now=now, symbols=symbols,
+                                                   since="09:15")
+    except Exception as exc:  # noqa: BLE001 — REST is the existing fallback
+        logger.warning("The stored market stream could not be read: %s", exc)
+        return {}, symbols, {}
+    fresh = {}
+    use_stream = rank.session_open(day, now) and day == now.date().isoformat()
+    known = set(_known_basket(config, basket, day))
+    for code, row in stored.items():
+        parsed = {key: tcbs._number(row.get(key)) for key in ("price", "reference", "ceiling", "floor")}
+        price_is_damaged = row.get("price") is not None and parsed["price"] is None
+        has_levels = all(parsed[key] is not None for key in ("reference", "ceiling", "floor"))
+        if use_stream and row.get("day") == day and row.get("age") is not None and row["age"] <= 60 \
+                and not price_is_damaged and has_levels:
+            fresh[code] = {**_stream_quote(row), "in_basket": code in known}
+    return fresh, [code for code in symbols if code not in fresh], _minutes
+
+
+def _websocket_quotes(config: dict, basket: str, symbols: list[str], day: str, now: datetime) -> tuple[dict, list[str]]:
+    fresh, missing, _minutes = _websocket_state(config, basket, symbols, day, now)
+    return fresh, missing
 
 
 def index_levels(day: str, bars: Callable | None = None) -> dict[str, dict]:
@@ -272,6 +371,131 @@ def evaluate(w: rank.Watch | None, held: dict[str, dict], table: dict[str, dict]
     return rows, alerts, replan
 
 
+def _trading_minutes(day: str) -> list[str]:
+    return ([f"{day} 09:{minute:02d}" for minute in range(15, 60)] +
+            [f"{day} 10:{minute:02d}" for minute in range(60)] +
+            [f"{day} 11:{minute:02d}" for minute in range(30)] +
+            [f"{day} 13:{minute:02d}" for minute in range(60)] +
+            [f"{day} 14:{minute:02d}" for minute in range(30)])
+
+
+def _sell_window_state(now: datetime, rows: list[dict]) -> tuple[list[dict] | None, bool]:
+    """Return the window and whether its absence should be reported as missing data."""
+    day = now.date().isoformat()
+    schedule = _trading_minutes(day)
+    current = f"{day} {now:%H:%M}"
+    finished = [stamp for stamp in schedule if stamp < current]
+    if not finished:
+        return None, False
+    known = {f"{row.get('day', day)} {row.get('time', '')}": row for row in rows
+             if row.get("day", day) == day and row.get("time")}
+    complete = [stamp for stamp in finished if (known.get(stamp) or {}).get("buy_volume") is not None
+                and (known.get(stamp) or {}).get("sell_volume") is not None]
+    if not complete:
+        return None, len(finished) >= 30
+    end = complete[-1]
+    if finished.index(finished[-1]) - finished.index(end) > 3:
+        return None, True
+    end_index = schedule.index(end)
+    if end_index < 29:
+        return None, False
+    window_stamps = schedule[end_index - 29:end_index + 1]
+    values = [known.get(stamp) for stamp in window_stamps]
+    if any(row is None or row.get("buy_volume") is None or row.get("sell_volume") is None for row in values):
+        return None, True
+    if any(not isinstance(row[side], (int, float)) or isinstance(row[side], bool)
+           for row in values for side in ("buy_volume", "sell_volume")):
+        return None, True
+    return values, True
+
+
+def sell_window(now: datetime, rows: list[dict]) -> tuple[float, float] | None:
+    """Return active buying and selling in the latest complete 30 trading-minute window."""
+    values, _report_missing = _sell_window_state(now, rows)
+    if values is None:
+        return None
+    return (sum(row["buy_volume"] for row in values), sum(row["sell_volume"] for row in values))
+
+
+def _missing_part(label: str, symbols: list[str]) -> str:
+    shown = symbols[:3]
+    text = ", ".join(shown)
+    if len(symbols) > 3:
+        text += f" và {len(symbols) - 3} mã khác"
+    return f"chưa xét được {label} của {text}"
+
+
+def flow_alerts(rows: list[dict], live: dict[str, dict], day: str, now: datetime,
+                minutes: dict[str, list[dict]] | None = None) -> tuple[list[Alert], str | None]:
+    """Raise book, foreign-flow and active-selling alerts without a request."""
+    if not rank.session_open(day, now):
+        return [], None
+    continuous = (now.hour, now.minute) >= (9, 15) and (
+        (now.hour, now.minute) < (11, 30) or (now.hour, now.minute) >= (13, 0) and (now.hour, now.minute) < (14, 30)
+    )
+    alerts, selling_missing, book_missing = [], [], []
+    sell_eligible = (now.hour, now.minute) >= (9, 45) and (now.hour, now.minute) < (15, 0)
+    for item in rows:
+        symbol, price = item.get("symbol"), item.get("price")
+        quote = live.get(symbol) or {}
+        stop = item.get("stop")
+        near_stop = stop is not None and price is not None and price <= stop * SELL_PRESSURE_PRICE
+        if near_stop and sell_eligible:
+            window_rows = (minutes or {}).get(symbol, []) if minutes is not None else []
+            window_values, report_missing = _sell_window_state(now, window_rows)
+            window = ((sum(row["buy_volume"] for row in window_values),
+                       sum(row["sell_volume"] for row in window_values))
+                      if window_values is not None else None)
+            if window is None and report_missing:
+                selling_missing.append(symbol)
+            elif window is not None:
+                buying, selling = window
+                total = buying + selling
+                if total and selling / total >= SELL_PRESSURE_RATIO and total * price >= SELL_PRESSURE_VALUE:
+                    alerts.append(Alert("watch", symbol, "sell_pressure",
+                                        f"bán chủ động chiếm {selling / total:.1%} trong 30 phút giao dịch gần nhất "
+                                        f"(khớp {total * price / 1e9:.1f} tỷ đồng); giá {price:,.0f}, mức cắt lỗ {stop:,.0f}."))
+        near_floor = (continuous and price is not None and quote.get("floor") is not None
+                      and price <= quote["floor"] * BID_DRY_PRICE)
+        if near_floor:
+            bids, asks = quote.get("bids"), quote.get("asks")
+            if bids is None or asks is None:
+                book_missing.append(symbol)
+            else:
+                ask_levels = [level for level in asks if level is not None and level["volume"]]
+                bid_levels = [level for level in bids if level is not None and level["volume"]]
+                ask_value = sum(level["price"] * level["volume"] for level in ask_levels)
+                bid_volume = sum(level["volume"] for level in bid_levels)
+                ask_volume = sum(level["volume"] for level in ask_levels)
+                if ask_value >= BID_DRY_ASK_VALUE and (not bid_levels or bid_volume <= BID_DRY_RATIO * ask_volume):
+                    if not bid_levels:
+                        message = (f"không còn lệnh mua ở ba giá tốt nhất, bên bán đang chờ "
+                                   f"{ask_value / 1e9:.1f} tỷ đồng; "
+                                   f"giá {price:,.0f}, giá sàn {quote['floor']:,.0f}.")
+                    else:
+                        ratio = bid_volume / ask_volume * 100 if ask_volume else 0
+                        message = (f"ba giá mua tốt nhất còn {bid_volume:,.0f} cổ phiếu, bằng "
+                                   f"{ratio:.1f}% ba giá bán tốt nhất "
+                                   f"({ask_value / 1e9:.1f} tỷ đồng); giá {price:,.0f}, giá sàn {quote['floor']:,.0f}.")
+                    alerts.append(Alert("watch", symbol, "bid_dry", message))
+        volume, foreign_buy, foreign_sell = quote.get("volume"), quote.get("foreign_buy"), quote.get("foreign_sell")
+        if price and volume and foreign_buy is not None and foreign_sell is not None:
+            net = foreign_sell - foreign_buy
+            ratio = net / volume
+            value = net * price
+            if ratio >= FOREIGN_SELL_RATIO and value >= FOREIGN_SELL_VALUE:
+                message = (f"khối ngoại bán ròng {value / 1e9:.1f} tỷ đồng từ đầu phiên, "
+                           f"bằng {ratio:.1%} khối lượng khớp.")
+                alerts.append(Alert("watch", symbol, "foreign_sell", message))
+    parts = []
+    if selling_missing:
+        parts.append(_missing_part("lực bán 30 phút qua", selling_missing))
+    if book_missing:
+        parts.append(_missing_part("bên mua gần sàn", book_missing))
+    missing_text = f"Thiếu số liệu: {'; '.join(parts)}." if parts else None
+    return alerts, missing_text
+
+
 # --- a scan ----------------------------------------------------------------------------------------
 
 def run(*args, review: bool = False, **kwargs) -> Scan:
@@ -293,14 +517,61 @@ def _scan(config: dict, basket: str = "VN30", book=None, day: str | None = None,
     codes = rank.held_codes(book)
     held = {c: {"shares": positions[c].quantity, "cost": positions[c].average_price} for c in codes}
     symbols = list(dict.fromkeys(codes + [p["symbol"] for p in (w.picks if w else [])]))
-    live = (table or (lambda: quotes(basket, symbols)))()
+    rest_basket = None
+    rest_answered = False
+    rest_error = None
+    minutes = {}
+    if table is not None:
+        live = table()
+        try:
+            from tradingagents import collect, market_stream
+            _stored, minutes = market_stream.scan_state(collect.db_path(config), day, now=now, symbols=symbols,
+                                                        since="09:15")
+        except Exception as exc:  # noqa: BLE001 — table quotes remain usable without stored minutes
+            logger.warning("The stored market minutes could not be read: %s", exc)
+    else:
+        known_basket = set(_known_basket(config, basket, day))
+        read_symbols = list(dict.fromkeys(symbols + list(known_basket)))
+        live, missing, minutes = _websocket_state(config, basket, read_symbols, day, now)
+        basket_needed = not known_basket or any(code in missing for code in known_basket)
+        if basket_needed:
+            try:
+                rest = quotes(basket, [code for code in missing if code in symbols])
+                rest_answered = True
+            except Exception as exc:  # noqa: BLE001 — fresh websocket rows remain usable
+                logger.warning("The basket quote could not be read: %s", exc)
+                rest = {}
+                rest_error = exc
+            live.update({code: quote for code, quote in rest.items() if code not in live or code in missing})
+            rest_basket = [code for code, quote in rest.items() if quote.get("in_basket")]
+            if rest_answered:
+                members = set(rest_basket)
+                for code, quote in live.items():
+                    quote["in_basket"] = code in members
+        else:
+            for code in missing:
+                try:
+                    if quote := _quote_one(code):
+                        live[code] = quote
+                except Exception as exc:  # noqa: BLE001 — this listing keeps its no_quote alert
+                    logger.warning("No quote for %s: %s", code, exc)
+    if rest_error is not None and not any(quote.get("price") for quote in live.values()):
+        raise rest_error
     indices = index_levels(day, index_bars)
     width = basket_width(live)
     capital = None
     if book is not None:
         capital = (book.cash or 0) + sum(h["shares"] * (live.get(c, {}).get("price") or 0) for c, h in held.items())
     rows, alerts, replan = evaluate(w, held, live, indices, width, latest_levels(config, basket, day), now, capital)
-    result = Scan(basket.upper(), day, now.strftime("%H:%M"), indices, width, rows, alerts, replan)
+    missing_text = None
+    try:
+        extra, missing_text = flow_alerts(rows, live, day, now, minutes)
+        alerts.extend(extra)
+        alerts.sort(key=lambda a: _ORDER[a.level])
+    except Exception as exc:  # noqa: BLE001 — flow must never stop the scan
+        logger.warning("Flow alerts could not be computed: %s", exc)
+    result = Scan(basket.upper(), day, now.strftime("%H:%M"), indices, width, rows, alerts, replan,
+                  missing=missing_text)
     result.quotes = {s: live[s] for s in symbols if s in live}
 
     if capture is not None:
@@ -347,7 +618,10 @@ def _scan(config: dict, basket: str = "VN30", book=None, day: str | None = None,
         if result.at >= (kept.get("last_at") or ""):      # a slow scan merging late keeps the newer snapshot
             kept.update(last_at=result.at, replan=replan, width=width, indices=indices,
                         active=[a.key for a in alerts], targets=w.holdings if w else None,
-                        met=sorted(_met(w)), ranked_on=w.ranked_on if w else None, ranking=w.ranking if w else None)
+                        met=sorted(_met(w)), ranked_on=w.ranked_on if w else None, ranking=w.ranking if w else None,
+                        missing=result.missing)
+            if rest_basket:
+                kept["basket"] = rest_basket
             if result.review is not None:
                 kept["review"] = {"at": result.at, **result.review.model_dump()}
         return kept

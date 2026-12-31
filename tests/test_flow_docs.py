@@ -69,5 +69,8 @@ def test_live_check_records_the_whole_of_one_card_s_flow_lines():
 @pytest.mark.unit
 def test_live_check_evening_entry_is_the_one_the_evening_report_writes():
     """AC-48: the evening reads with ``day_totals=True``, so its entry always names a day, never "không rõ"."""
-    assert "của ngày không rõ" not in _read("docs/office/t420/live-check.md")
+    text = _read("docs/office/t420/live-check.md")
+    assert "của ngày không rõ" not in text
+    assert "- **Mua chủ động ròng**: TCB +60.0 tỷ (mua 71%)" in text
+    assert "- **Bán chủ động ròng**: FPT -60.0 tỷ (mua 43%)" in text
 

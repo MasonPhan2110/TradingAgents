@@ -170,6 +170,11 @@ describe("taskRow", () => {
     expect(taskRow(t("tcbs", { state: "blocked" }), base, false).note).toBe("Cần chạy lệnh trong terminal");
   });
 
+  test("signed out without an expiry, prices served: the line under the heading names the account (design 3.3)", () => {
+    const status = { ...tcbs({ signed_in: false }), scan: { ...base.scan, fast: { running: true, listings: { served: 30, total: 30 }, indices: { served: 2, total: 2 } } } };
+    expect(heading(status, false).sub).toBe("Đọc tài khoản, báo cáo sáng, báo cáo chiều và xếp hạng lại bị chặn tới khi đăng nhập.");
+  });
+
   test("an expired TCBS keeps the account wording", () => {
     const status = { ...tcbs({ expired: true, signed_in: false }), scan: { ...base.scan, fast: { running: true, listings: { served: 30, total: 30 }, indices: { served: 2, total: 2 } } } };
     expect(heading(status, false)).toEqual({

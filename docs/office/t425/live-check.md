@@ -1,24 +1,39 @@
 # Live check s12
 
-Run: 2027-01-01, `Nhats-MacBook-Pro.local` (macOS arm64). The server was a fake
-`create_app` instance with a `TemporaryDirectory` results directory, served at
-`127.0.0.1:8711` (the real UI port 8700 was not used). No TCBS request, websocket
-connection, or `~/.tradingagents` write was made.
+Run: 2027-01-01, `Nhats-MacBook-Pro.local` (macOS arm64). Four fake
+`create_app` instances used a `ScanLoop` with an in-session fake clock, fake
+`read_book`, `run` and `read_live`, and a `TemporaryDirectory` results directory.
+The browser helper selected `127.0.0.1:59179`, `59196`, `59212` and `59228`
+(the real UI port 8700 was not used). No TCBS request, websocket connection, or
+`~/.tradingagents` write was made.
 
 ## Browser check
 
-At 1440 px the page rendered the navigation and the before-session status text
-(`Chưa quét giá lần nào`, `Chưa có dữ liệu`) without an error. At 360 px the
-navigation collapsed, the same status and task text remained readable, and
-`document.documentElement.scrollWidth > innerWidth` was `false`. The browser
-used the built `ui/dist` assets and the fake API routes.
+The browser loaded the real built interface at 1440 px, navigated to Tác vụ and
+the HDB chart, triggered a new fast alert through the fake server, toggled the
+theme through `data-theme="light"` and the system/dark state, then checked 360
+px. Every run reported `overflow: false`. The alert bar read `Cảnh báo mới:
+TCB vừa biến động mạnh lúc 09:00` (and HDB in the all-served run); the updated
+row visibly included `Theo dõi 09:00 Mới`.
 
-The exact AC-49–AC-53 variants were also exercised by the existing status,
-tasks, chart and screen tests: `Giá đang khớp, cập nhật lúc HH:MM`, fallback
-`N mã cập nhật mỗi 2 phút` / `chỉ số`, `Giá đang khớp, quét lúc HH:MM`,
-`giá lúc HH:MM`, the fresh-price/old-account banner, `Giá mỗi 5 giây, tài
-khoản mỗi 2 phút`, and the chart lines `giá cập nhật mỗi 5 giây` /
-`giá quét mỗi 2 phút`.
+Observed screen words by fake state:
+
+- all listings and indices served: `Giá đang khớp, cập nhật lúc 09:00`,
+  `Giá mỗi 5 giây, tài khoản mỗi 2 phút, gần nhất 09:00`, and the chart line
+  `giá cập nhật mỗi 5 giây`;
+- one listing and one index on fallback: `Giá đang khớp, cập nhật lúc 09:00,
+  1 mã và 1 chỉ số cập nhật mỗi 2 phút`, HDB `giá lúc 09:00`, and
+  `giá quét mỗi 2 phút` on its chart;
+- no listing or index served: `Giá đang khớp, quét lúc 09:00`,
+  `Mỗi 2 phút, gần nhất 09:00`, and `giá quét mỗi 2 phút`;
+- three failed slow scans after the initial successful scan: `Tài khoản và lệnh
+  khớp là số lúc 09:00, giá vẫn cập nhật. Quét lỗi 3 lần liên tiếp, lần cuối
+  lúc 09:06: fake slow scan`, while the status still said `Giá đang khớp,
+  cập nhật lúc 09:06`, and the chart said `giá cập nhật mỗi 5 giây`.
+
+These observations cover AC-49–AC-53 directly on the screens, including the
+previously missing `Giá đang khớp, quét lúc HH:MM` case and the alert bar/
+`Mới` row in both wide and narrow layouts.
 
 ## Measurements
 

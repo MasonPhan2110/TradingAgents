@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Alert, Overview } from "./api";
 import { rowAlert } from "./today";
+import { useStatus } from "./status";
 
 type NewsItem = { alert: Alert; received: number; newUntil: number };
 type News = {
@@ -25,15 +26,16 @@ function alertAge(a: Alert, o: Overview): number | null {
   return Math.round((now - then) / 60000);
 }
 
-function currentAlerts(o: Overview): Alert[] {
+/** What may be told of: each row's alert, as Hôm nay picks it, and the index alerts that can take the headline. */
+function currentAlerts(o: Overview, kill: boolean): Alert[] {
   if ((o.phase ?? "open") !== "open") return [];
   const selected = o.tiles.flatMap((t) => {
-    const a = rowAlert(t, o.alerts);
+    const a = rowAlert(t, o.alerts, kill);
     return a ? [a] : [];
   });
   const indices = o.alerts.filter((a) => indexKinds.has(a.kind) && a.level === "action" && a.active !== false);
-  const result = [...selected, ...indices];
-  return [...new Map(result.map((a) => [a.symbol, a])).values()];
+  // an index may have both at once: each is its own entry, and the bar keeps one per listing
+  return [...selected, ...indices];
 }
 
 export function NewsProvider({ children }: { children: ReactNode }) {
@@ -44,69 +46,62 @@ export function NewsProvider({ children }: { children: ReactNode }) {
   const [marks, setMarks] = useState<Map<string, number>>(() => new Map());
   const [clock, setClock] = useState(() => Date.now());
   const day = useRef<string | null>(null);
-  const initialized = useRef(false);
+  const loaded = useRef(false);
   const knownRef = useRef<Set<string>>(new Set());
+  const barRef = useRef<NewsItem[]>([]);
   const announcementId = useRef(0);
+  // read when data arrives, so that ``take`` stays the same function for the screens that call it
+  const killRef = useRef(false);
+  killRef.current = !!useStatus().status?.kill;
   useEffect(() => {
     const id = window.setInterval(() => setClock(Date.now()), 1000);
     return () => window.clearInterval(id);
   }, []);
+  const show = useCallback((items: NewsItem[]) => { barRef.current = items; setBar(items); }, []);
   const take = useCallback((o: Overview) => {
-    const found = currentAlerts(o);
+    const found = currentAlerts(o, killRef.current);
     setSymbols(new Set(o.tiles.map((t) => t.symbol)));
-    setCurrent(new Set(found.map((a) => `${a.symbol}|${a.kind}|${a.level}`)));
+    setCurrent(new Set(found.map(keyOf)));
+    // a new day forgets the old one; only the first data after a page load is a base
     if (day.current !== o.day) {
+      day.current = o.day;
       knownRef.current = new Set();
-      setBar([]);
+      show([]);
       setMarks(new Map());
       setAnnouncement("");
-      day.current = o.day;
-      initialized.current = false;
     }
-    if (!initialized.current) {
-      const baseline = new Set(o.alerts.map(keyOf));
-      knownRef.current = baseline;
-      initialized.current = true;
-      return;
-    }
-    const next = new Set(knownRef.current);
-    const fresh = found.filter((a) => {
-        const key = keyOf(a);
-        if (next.has(key)) return false;
-        next.add(key);
-        return true;
-      });
-      for (const a of o.alerts) next.add(keyOf(a));
-      knownRef.current = next;
-      if (fresh.length) {
-      const received = Date.now();
-      const items = fresh.map((alert) => ({ alert, received,
-        newUntil: (alertAge(alert, o) ?? Infinity) <= 2 ? received + 60_000 : 0 }));
-      setBar((oldBar) => {
-        const merged = [...oldBar];
-        for (const item of items) {
-          const at = merged.findIndex((old) => old.alert.symbol === item.alert.symbol);
-          if (at < 0) merged.push(item);
-          else {
-            const old = merged[at];
-            const better = levelRank[item.alert.level] < levelRank[old.alert.level]
-              || (item.alert.level === old.alert.level && item.alert.at > old.alert.at);
-            if (better) merged[at] = item;
-          }
-        }
-        return merged;
-      });
-      setMarks((old) => {
-        const nextMarks = new Map(old);
-        for (const item of items) if (item.newUntil) nextMarks.set(keyOf(item.alert), item.newUntil);
-        return nextMarks;
-      });
-      const id = ++announcementId.current;
-      setAnnouncement(`Cảnh báo mới: ${fresh.map((a) => textOf(a)).join("; ")}`);
-      window.setTimeout(() => { if (announcementId.current === id) setAnnouncement(""); }, 60_000);
+    const known = knownRef.current;
+    const fresh = loaded.current ? found.filter((a) => !known.has(keyOf(a))) : [];
+    loaded.current = true;
+    for (const a of o.alerts) known.add(keyOf(a));
+    if (!fresh.length) return;
+    const received = Date.now();
+    const items = fresh.map((alert) => ({ alert, received,
+      newUntil: (alertAge(alert, o) ?? Infinity) <= 2 ? received + 60_000 : 0 }));
+    const merged = [...barRef.current];
+    for (const item of items) {
+      const at = merged.findIndex((old) => old.alert.symbol === item.alert.symbol);
+      if (at < 0) merged.push(item);
+      else {
+        const old = merged[at];
+        const better = levelRank[item.alert.level] < levelRank[old.alert.level]
+          || (item.alert.level === old.alert.level && item.alert.at > old.alert.at);
+        if (better) merged[at] = item;
       }
-  }, []);
-  const close = useCallback(() => { setBar([]); setAnnouncement(""); }, []);
+    }
+    show(merged);
+    setMarks((old) => {
+      const nextMarks = new Map(old);
+      for (const item of items) if (item.newUntil) nextMarks.set(keyOf(item.alert), item.newUntil);
+      return nextMarks;
+    });
+    const joined = items.filter((item) => merged.includes(item));
+    if (!joined.length) return;
+    const id = ++announcementId.current;
+    setAnnouncement(`Cảnh báo mới: ${joined.map((item) => textOf(item.alert)).join("; ")}`);
+    window.setTimeout(() => { if (announcementId.current === id) setAnnouncement(""); }, 60_000);
+  }, [show]);
+  const close = useCallback(() => { show([]); setAnnouncement(""); }, [show]);
   const isNew = useCallback((symbol: string, kind: string, level: Alert["level"]) =>
     current.has(`${symbol}|${kind}|${level}`) && (marks.get(`${symbol}|${kind}|${level}`) ?? 0) > clock, [clock, current, marks]);
   const value = useMemo(() => ({ bar, symbols, close, take, isNew }), [bar, symbols, close, take, isNew]);

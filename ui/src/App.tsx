@@ -32,9 +32,9 @@ function useHash() {
 
 export default function App() {
   return (
-    <NewsProvider>
-      <StatusProvider><Screens /></StatusProvider>
-    </NewsProvider>
+    <StatusProvider>
+      <NewsProvider><Screens /></NewsProvider>
+    </StatusProvider>
   );
 }
 

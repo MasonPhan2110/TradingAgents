@@ -202,3 +202,22 @@ def test_hold_buys_requires_two_minutes_above_stop():
     assert ("HDB", "buy_under_stop") in state
     state = held_alerts.hold_buys(state, {"HDB": 101}, {"HDB": 100}, NOW + timedelta(seconds=125))
     assert ("HDB", "buy_under_stop") not in state
+
+
+def test_a_scan_that_finds_an_alert_does_not_restart_the_calm_of_other_listings():
+    both = ("HDB", "FPT")
+    state = beat({}, [alert(symbol="HDB"), alert(symbol="FPT")], NOW, read=both)
+    for seconds in range(5, 125, 5):
+        state = beat(state, [alert(symbol="FPT")], at(seconds), read=both)
+        if seconds == 60:
+            state = held_alerts.settle(state, [alert(symbol="FPT")], set(both), set(both), at(seconds), SLOW)
+    state = beat(state, [alert(symbol="FPT")], at(125), read=both)
+    assert set(state) == {("FPT", "stop")}
+
+
+def test_an_older_scan_finding_alerts_does_not_replace_newer_reads():
+    both = ("HDB", "FPT")
+    state = beat({}, [alert(level="action", symbol=s) for s in both], at(30), read=both)
+    older = [alert("near_stop", symbol=s) for s in both]
+    state = held_alerts.settle(state, older, set(both), set(both), NOW, SLOW)
+    assert set(state) == {("HDB", "stop"), ("FPT", "stop")}

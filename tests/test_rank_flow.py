@@ -4,8 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tradingagents import rank
-from tradingagents import money_flow
+from tradingagents import money_flow, rank
 
 
 def _card(symbol="FPT"):

@@ -6,7 +6,6 @@ import pytest
 
 from tradingagents import rank, scan
 
-
 DAY = "2026-11-04"
 OPEN = datetime(2026, 11, 4, 10, 0, tzinfo=rank.HANOI)
 

@@ -1,6 +1,6 @@
 # t420 live check
 
-Checked 2026-12-31 after the market session. The market was closed and this worktree had no usable signed-in TCBS session, so no live request was made; these parts were not checked live. The user's market database was not opened. No credentials or portfolio details are recorded.
+Checked 2026-12-31 at 07:40–07:42 (+07), before the session opened. The user's `market.db` was opened read-only; no TCBS request was made because the check was before the session and there was no usable signed-in session. The real store contained only `bars_1m`, `ticks`, and `collect_runs`; `flow_15m`, `day_summary`, `stream_latest`, and `stream_1m` were absent. Thus `money_flow.read` returned `empty=True`, the FPT card had no lines, and the evening formatter returned `Không có số liệu dòng tiền của ngày không rõ. Chạy `tradingagents collect` để có.` No credentials or portfolio details are recorded. The real-data flow checks were not checked live because the required tables were absent.
 
 ## Safe replacement
 
@@ -19,4 +19,4 @@ The replacement was actually run on scratch data under `results_dir=/private/tmp
   Foreign room: 0 shares.
   ```
 
-The three new alert kinds were not raised in this scratch price-source run: `sell_pressure` 0, `bid_dry` 0, `foreign_sell` 0. Threshold behaviour and missing-data wording were checked with scratch fixtures at the exact boundaries in the scan tests. Whether the user's `market.db` contains `stream_1m` or `stream_latest` was not checked because it was not opened. The Hôm nay screen was not checked in a browser because the market was closed and no live server session was started; UI build and vitest were the replacement. No threshold calibration judgement was made and constants were not changed.
+The three new alert kinds were not raised in this scratch price-source run: `sell_pressure` 0, `bid_dry` 0, `foreign_sell` 0. Threshold behaviour and missing-data wording were checked with scratch fixtures at the exact boundaries in the scan tests. A real-store websocket scan and REST scan were not possible before the session and without a usable sign-in, so the scratch price-source run is the replacement. The Hôm nay browser check was also not completed: the fixture server failed while importing pandas compiled for NumPy 1.x under NumPy 2.5.5, before it could serve the page; the sandbox separately rejected the localhost bind with EPERM. Therefore desktop/phone and light/dark rendering were not observed; UI build and vitest were the available replacements. No threshold calibration judgement was made and constants were not changed.

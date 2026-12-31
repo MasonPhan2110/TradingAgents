@@ -1,7 +1,6 @@
 from datetime import datetime
 
-from tradingagents import collect
-from tradingagents import money_flow
+from tradingagents import collect, money_flow
 from tradingagents.dataflows import order_flow
 
 

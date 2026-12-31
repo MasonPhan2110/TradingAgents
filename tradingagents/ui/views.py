@@ -5,9 +5,12 @@ price carries its time and whether it is a live match or a close."""
 from __future__ import annotations
 
 import contextlib
+import copy
 import dataclasses
+import json
 import re
 import sqlite3
+import threading
 from datetime import date, datetime
 from pathlib import Path
 
@@ -21,6 +24,53 @@ NO_ACCOUNT = ("Chưa có dữ liệu tài khoản: chạy `tradingagents evening
 __all__ = ["EVERY", "account", "chart", "collect_gate", "overview", "scan_status", "status", "tasks"]
 
 
+_FILE_CACHE: dict[Path, tuple[int, int, object]] = {}
+_FILE_CACHE_LOCK = threading.RLock()
+
+
+def _cached_day(config: dict, basket: str, path: Path) -> dict:
+    """Read one journal file only when its identity changed; callers receive their own copy."""
+    try:
+        stat = path.stat()
+    except OSError:
+        return {}
+    key = path.resolve()
+    marker = (stat.st_mtime_ns, stat.st_size)
+    with _FILE_CACHE_LOCK:
+        cached = _FILE_CACHE.get(key)
+        if cached is None or cached[:2] != marker:
+            value = daily.read_day(config, basket, path.stem)
+            _FILE_CACHE[key] = (*marker, value)
+        return copy.deepcopy(_FILE_CACHE[key][2])
+
+
+def _cached_rankings(config: dict, basket: str) -> list[tuple[Path, dict]]:
+    """Cache rankings per file while retaining ``rank.load_rankings``' ordering."""
+    paths = sorted(rank.rankings_dir(config).glob(f"{basket.upper()}_*.json"))
+    current = set()
+    with _FILE_CACHE_LOCK:
+        for path in paths:
+            key = path.resolve()
+            current.add(key)
+            try:
+                stat = path.stat()
+            except OSError:
+                continue
+            marker = (stat.st_mtime_ns, stat.st_size)
+            cached = _FILE_CACHE.get(key)
+            if cached is None or cached[:2] != marker:
+                try:
+                    value = json.loads(path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    value = None
+                _FILE_CACHE[key] = (*marker, value)
+        for key in [key for key in _FILE_CACHE if key.parent == rank.rankings_dir(config).resolve() and key not in current]:
+            del _FILE_CACHE[key]
+        rows = [(path, _FILE_CACHE[path.resolve()][2]) for path in paths
+                if path.resolve() in _FILE_CACHE and _FILE_CACHE[path.resolve()][2] is not None]
+    return sorted(rows, key=lambda pair: (pair[1].get("as_of", ""), pair[0].stat().st_mtime))
+
+
 def _hm(t: datetime | None) -> str | None:
     return t.strftime("%H:%M") if t else None
 
@@ -28,7 +78,15 @@ def _hm(t: datetime | None) -> str | None:
 def _recent(config: dict, basket: str, day: str, keep: int = 0) -> list[tuple[str, dict]]:
     """The recorded days up to ``day``, oldest first: all of them, as the scan reads its stops, or the last ``keep``."""
     stems = sorted(p.stem for p in rank.journal_dir(config, basket).glob("*.json") if p.stem <= day)
-    return [(d, daily.read_day(config, basket, d)) for d in stems[-keep:]]
+    paths = [rank.journal_dir(config, basket) / f"{d}.json" for d in stems[-keep:] if keep]
+    if not keep:
+        paths = [rank.journal_dir(config, basket) / f"{d}.json" for d in stems]
+    current = {path.resolve() for path in paths}
+    with _FILE_CACHE_LOCK:
+        folder = rank.journal_dir(config, basket).resolve()
+        for key in [key for key in _FILE_CACHE if key.parent == folder and key not in current]:
+            del _FILE_CACHE[key]
+    return [(path.stem, _cached_day(config, basket, path)) for path in paths]
 
 
 def _evenings(days: list[tuple[str, dict]], day: str) -> list[tuple[str, dict]]:
@@ -41,7 +99,7 @@ def _latest(days: list[tuple[str, dict]], part: str, day: str) -> dict:
 
 def _ranking(config: dict, basket: str) -> dict:
     """The latest ranking, with its file name and whether it is the only one of its date."""
-    rankings = rank.load_rankings(config, basket)
+    rankings = _cached_rankings(config, basket)
     if not rankings:
         return {}
     path, latest = rankings[-1]
@@ -513,11 +571,19 @@ def signature(config: dict, basket: str, loop, now: datetime) -> tuple:
     its phase, and a write to the basket's journal or rankings, whichever process made it."""
     day = now.date().isoformat()
     newest = 0
+    journal_today = rank.journal_dir(config, basket) / f"{day}.json"
+    mark = getattr(loop, "journal_mark", (None, None)) if loop is not None else (None, None)
     for path in (*rank.journal_dir(config, basket).glob("*.json"), *rank.rankings_dir(config).glob(f"{basket.upper()}_*.json")):
         with contextlib.suppress(OSError):          # moved away since it was listed
-            newest = max(newest, path.stat().st_mtime_ns)
-    return (loop.version if loop is not None else 0, day,
-            _phase(now, loop is not None and loop.state.no_session == day), newest)
+            mtime = path.stat().st_mtime_ns
+            if path == journal_today and mark[0] is not None and (mark[1] is None or mtime == mark[1]):
+                mtime = mark[0]
+            newest = max(newest, mtime)
+    state = loop.state if loop is not None else None
+    fast = _today_fast(state, day)
+    served = _fast_served(fast, now) if fast is not None else (frozenset(), frozenset())
+    return (loop.version if loop is not None else 0, getattr(fast, "rev", 0), served, day,
+            _phase(now, loop is not None and state.no_session == day), newest)
 
 
 def _written(record: dict) -> datetime | None:
@@ -802,10 +868,17 @@ def chart(config: dict, basket: str, symbol: str, loop, now: datetime, tf: str =
         line, source = [], "scan"
     fast_reading = _fast_reading(fast, symbol, phase)
     candle_line = [*line, [_fast_at(fast_reading.read_at)[11:16], fast_reading.price]] if fast_reading else line
-    today = {"candle": _candle(candle_line, day), "points": scan_line or line, "source": source} if candle_line else None
-    if today and tile["kind"] == "close":       # the record's close, not the last price the line saw
-        candle, price = today["candle"], tile["price"]
-        candle.update(c=price, h=max(candle["h"], price), l=min(candle["l"], price))
+    if not candle_line and tile.get("price") is not None and phase == "open" and \
+            (fast_reading is not None or tile.get("kind") in ("live", "last")):
+        candle_line = [[_hm(now), tile["price"]]]
+    today = {"candle": _candle(candle_line, day), "points": scan_line, "source": source} if candle_line else None
+    if today:
+        candle, price = today["candle"], tile.get("price")
+        if fast is not None and symbol in fast.range:
+            low, high = fast.range[symbol]
+            candle.update(h=max(candle["h"], high), l=min(candle["l"], low))
+        if price is not None:
+            candle.update(c=price, h=max(candle["h"], price), l=min(candle["l"], price))
 
     candles = [{"t": b["day"], "o": b["open"], "h": b["high"], "l": b["low"], "c": b["close"], "v": b["volume"]}
                for b in bars if not (today and b["day"] == day)]

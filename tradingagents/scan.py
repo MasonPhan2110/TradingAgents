@@ -605,6 +605,8 @@ def _scan(config: dict, basket: str = "VN30", book=None, day: str | None = None,
                     logger.warning("No quote for %s: %s", code, exc)
     if rest_error is not None and not any(quote.get("price") for quote in live.values()):
         raise rest_error
+    # The fast beat orders its index readings against this time, as it does a listing's.
+    read_at.update(dict.fromkeys(rank.INDICES, rank.hanoi_now().isoformat()))
     indices = index_levels(day, index_bars)
     width = basket_width(live)
     capital = None

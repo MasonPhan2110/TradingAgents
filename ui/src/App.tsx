@@ -17,6 +17,8 @@ import SystemBanners from "./SystemBanners";
 import ThemeButton from "./ThemeButton";
 import TasksScreen from "./TasksScreen";
 import Today from "./TodayScreen";
+import AlertBar from "./AlertBar";
+import { NewsProvider } from "./news";
 
 function useHash() {
   const [hash, setHash] = useState(window.location.hash);
@@ -31,7 +33,7 @@ function useHash() {
 export default function App() {
   return (
     <StatusProvider>
-      <Screens />
+      <NewsProvider><Screens /></NewsProvider>
     </StatusProvider>
   );
 }
@@ -106,6 +108,7 @@ function Shell({ current, route, children }: { current: string; route: string; c
       <div className="main-col">
         <SystemBanners />
         <RunStrip route={route} />
+        <AlertBar />
         <main id="main" className="content" tabIndex={-1}>
           <StatusLine />
           {children}

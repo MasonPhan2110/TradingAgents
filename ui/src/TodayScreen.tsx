@@ -7,6 +7,7 @@ import Ruler from "./Ruler";
 import { useStatus } from "./status";
 import { dayLabel, groups, headline, isEmpty, reason, rowAlert, type Group } from "./today";
 import TodaySide from "./TodaySide";
+import { useNews } from "./news";
 
 const LEVELS: [Alert["level"], string][] = [["action", "Hành động"], ["watch", "Theo dõi"], ["info", "Thông tin"]];
 const LEVEL_NAME = Object.fromEntries(LEVELS) as Record<Alert["level"], string>;
@@ -143,7 +144,7 @@ export function TodayView({ overview: o, status }: { overview: Overview; status:
   const [jump, setJump] = useState(0);
   const kill = !!status?.kill;
   const list = groups(o, kill);
-  const { query } = useHashParams();
+  const { query, revision } = useHashParams();
 
   // a deep link first opens what it points into, then marks it once that is drawn
   useEffect(() => {
@@ -154,7 +155,7 @@ export function TodayView({ overview: o, status }: { overview: Overview; status:
     setJump((n) => n + 1);
     // keyed on the raw query: overview refreshes must not re-highlight
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query]);
+  }, [query, revision]);
   useEffect(() => {
     if (!jump) return;
     const params = hashParams();
@@ -212,10 +213,12 @@ export function TodayView({ overview: o, status }: { overview: Overview; status:
 export default function Today() {
   const { data, error } = useOverview();
   const { status, refresh } = useStatus();
+  const { take } = useNews();
   // the status line above reads again with the new numbers
   useEffect(() => {
     if (data) refresh();
   }, [data, refresh]);
+  useEffect(() => { if (data) take(data); }, [data, take]);
 
   if (!data) {
     if (error) return <p>Không đọc được dữ liệu: {error}</p>;

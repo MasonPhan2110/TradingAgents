@@ -25,7 +25,7 @@ const ratio = (a: string, b: string) => {
 
 const vars: Record<string, Record<string, string>> = { dark: theme("dark"), light: theme("light") };
 const INK = ["text", "text-2", "muted", "up", "down", "flat", "warn"];
-const PAPER = ["bg", "panel", "panel-2", "warn-bg"];
+const PAPER = ["bg", "panel", "panel-2", "warn-bg", "new-bg"];
 
 // the office floor's names sit on the rooms' floors, plain, running or broken
 test.each(["dark", "light"])("%s: the agents' names read on every floor (4.5:1)", (theme) => {
@@ -34,7 +34,7 @@ test.each(["dark", "light"])("%s: the agents' names read on every floor (4.5:1)"
 });
 
 test.each(["dark", "light"])("%s: the running label reads on the page and the picked row (4.5:1)", (theme) => {
-  for (const paper of ["bg", "panel-2"])
+  for (const paper of ["bg", "panel-2", "new-bg"])
     expect(ratio(vars[theme].accent, vars[theme][paper]), `accent on ${paper}`).toBeGreaterThanOrEqual(4.5);
 });
 

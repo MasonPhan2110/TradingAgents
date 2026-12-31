@@ -109,7 +109,7 @@ describe("styles.css", () => {
     Object.fromEntries([...body.matchAll(/(--[a-z0-9-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]));
 
   const names = ["bg", "panel", "panel-2", "line", "line-strong", "text", "text-2", "muted", "up", "down", "flat",
-    "accent", "info", "accent-bg", "warn", "warn-bg", "bad-bg", "on-warn"];
+    "accent", "info", "accent-bg", "warn", "warn-bg", "new-bg", "bad-bg", "on-warn"];
   const palette = (values: string) =>
     Object.fromEntries(values.split(" ").map((v, i) => [`--${names[i]}`, `#${v}`]));
   // the office drawing's own colours
@@ -117,10 +117,10 @@ describe("styles.css", () => {
   const office = (values: string) =>
     Object.fromEntries(values.split(" ").map((v, i) => [`--${drawing[i]}`, `#${v}`]));
   const dark = { ...palette("15181b 1c2024 272c32 30363c 68737e e9ebed b4bbc2 9da6af 4cc38a ff7587 e8d05a " +
-    "8fb3ff 8fb3ff 2a3a5c ff9f47 33271b 33271b 1d1206"),
+    "8fb3ff 8fb3ff 2a3a5c ff9f47 33271b 453218 33271b 1d1206"),
     ...office("1d2227 23292f 4a4038 372f29 7c8996 a3937f 2b2522 39424b d9b08c") };
   const light = { ...palette("f5f6f7 ffffff e5e8eb d6dbdf 7f8992 15181b 465058 566069 0b7547 c01f3d 756000 " +
-    "2354c4 2354c4 d3dffb a34700 ffecd8 ffecd8 ffffff"),
+    "2354c4 2354c4 d3dffb a34700 ffecd8 ffe0ba ffecd8 ffffff"),
     ...office("eceef0 dfe3e7 c8b9a6 ae9d88 75838f a08c74 3a302a b4bdc5 d9b08c") };
 
   test("theme blocks hold the values of the redesign palette", () => {

@@ -80,10 +80,13 @@ def observe(held: dict[Key, Held], found: Iterable[scan.Alert], read: Iterable[s
             result[key] = _new(alert, now)
 
     for key, current in before.items():
-        if current.symbol not in read_symbols or current.kind in slow_only:
+        if current.symbol not in read_symbols:
+            result[key] = replace(current, calm=0, last_read=None)
             continue
         if current.kind == "no_quote":
             result.pop(key, None)
+            continue
+        if current.kind in slow_only:
             continue
         if key in candidates:
             continue
@@ -109,15 +112,18 @@ def settle(held: dict[Key, Held], found: Iterable[scan.Alert], covered: Iterable
         for alert in _best(found_by_symbol.get(symbol, ())).values():
             result[_key(alert)] = _new(alert, now)
     for symbol in served_symbols:
-        if any(item.symbol == symbol and item.last_read is not None and item.last_read > now
-               for item in result.values()):
-            continue
         for key in [key for key, item in result.items() if item.symbol == symbol and item.kind in slow_only]:
             result.pop(key)
         for alert in found_by_symbol.get(symbol, ()):
-            if alert.kind in slow_only:
+            if alert.kind in slow_only and alert.kind != "no_quote":
                 result[_key(alert)] = _new(alert, now)
-        result = observe(result, found_by_symbol.get(symbol, ()), {symbol}, now, slow_only)
+        newer_fast_read = any(item.symbol == symbol and item.last_read is not None and item.last_read > now
+                              for item in result.values())
+        price_alerts = [] if newer_fast_read else [
+            alert for alert in found_by_symbol.get(symbol, ())
+            if alert.kind not in slow_only and alert.kind != "no_quote"
+        ]
+        result = observe(result, price_alerts, {symbol}, now, slow_only)
     return result
 
 
@@ -135,7 +141,7 @@ def hold_buys(held: dict[Key, Held], prices: dict[str, float | None], stops: dic
             result[key] = Held("watch", symbol, "buy_under_stop",
                                f"giá {price:,.0f} dưới mức cắt lỗ {stop:,.0f} của kế hoạch: đừng mua theo.",
                                now, 0, True, now)
-        elif current is not None:
+        elif current is not None and price is not None and stop is not None:
             quiet = _false(current, now)
             if quiet is None:
                 result.pop(key, None)

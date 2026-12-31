@@ -276,11 +276,14 @@ class ScanLoop:
     def _record_fast_alerts(self, state, now: datetime) -> None:
         from tradingagents.ui import fastlog
 
-        before = self.journal_mark[0] or self._journal_mtime()
+        previous_mark = self.journal_mark
+        current_mtime = self._journal_mtime()
+        before = (previous_mark[0] if previous_mark[1] == current_mtime else current_mtime)
         self.journal_mark = (before, None)
         try:
             recorded = fastlog.record(self.config, self.basket, state, now)
         except Exception as exc:  # noqa: BLE001 — keep the alert live and retry next beat
+            self.journal_mark = previous_mark
             error = redact_ids(str(exc))
             if error != self._fastlog_error:
                 logger.warning("The UI's fast alert log failed: %s", error)

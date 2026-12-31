@@ -499,3 +499,52 @@ def test_a_plan_that_removes_the_stop_of_a_listing_drops_its_buy_block():
     state = fastbeat.merge_scan(state, slow(scan.Basis(without, {}, 1_000, {}, ["HDB"], {}, {})), later(5),
                                 object(), set(), [])
     assert state.buys_held == {}
+
+
+@pytest.mark.parametrize("other", [None, {**quote(), "age": 61, "board_at": later(-56).isoformat()},
+                                   {**quote(), "day": "2026-12-30"}, {**quote(), "reference": None}])
+def test_one_listing_on_the_fallback_leaves_the_others_served(other):
+    b = basis()
+    b.symbols = ["HDB", "FPT"]
+    state = fastbeat.beat(started(b), {"HDB": quote(), "FPT": quote()}, {}, NOW)
+    rows = {"HDB": quote(at=later(5))} | ({"FPT": other} if other else {})
+    state = fastbeat.beat(state, rows, {}, later(5))
+    assert state.serving(later(5))[0] == {"HDB"}
+    assert state.readings["FPT"].read_at == NOW
+
+
+@pytest.mark.parametrize("row", [{**index(), "day": "2026-12-30"}, {**index(), "value": 0},
+                                 {**index(), "age": 61}])
+def test_an_unusable_index_row_falls_back_keeps_its_value_and_returns(row):
+    state = fastbeat.beat(started(), {}, {"VNINDEX": index(), "VN30": index(value=1_280)}, NOW)
+    state = fastbeat.beat(state, {}, {"VNINDEX": row, "VN30": index(value=1_280)}, later(5))
+    assert state.serving(later(5))[1] == {"VN30"}
+    assert (state.indices["VNINDEX"].last, state.indices["VNINDEX"].read_at) == (1_180, NOW)
+    state = fastbeat.beat(state, {}, {"VNINDEX": index(at=later(10), value=1_185),
+                                      "VN30": index(value=1_280)}, later(10))
+    assert state.serving(later(10))[1] == {"VNINDEX", "VN30"}
+    assert state.indices["VNINDEX"].last == 1_185
+
+
+def test_a_failed_index_read_keeps_a_fresh_index_but_not_an_old_one():
+    state = fastbeat.beat(started(), {}, {"VNINDEX": index()}, NOW)
+    state = fastbeat.beat(state, {}, None, later(60))
+    assert state.serving(later(60))[1] == {"VNINDEX"}
+    state = fastbeat.beat(state, {}, None, later(61))
+    assert state.serving(later(61))[1] == set()
+
+
+def test_a_new_holding_and_plan_count_from_the_first_beat_after_the_slow_scan():
+    state = fastbeat.beat(started(), {"HDB": quote()}, {}, NOW)
+    b = basis()
+    b.held = {**b.held, "FPT": {"shares": 1, "cost": 100}}
+    b.levels = {**b.levels, "FPT": {"stop": 100}}
+    b.watch = SimpleNamespace(picks=[{"symbol": "VCB", "stop": "100000"}], holdings={"VCB": 5},
+                              triggers=[], stance=None)
+    b.symbols = ["HDB", "FPT", "VCB"]
+    planned = {**quote(at=later(10), price=90_000), "reference": 92_000, "ceiling": 98_000, "floor": 86_000}
+    state = fastbeat.merge_scan(state, slow(b), later(5), object(), set(), [])
+    state = fastbeat.beat(state, {"HDB": quote(at=later(10)), "FPT": quote(at=later(10)), "VCB": planned},
+                          {}, later(10))
+    assert ("FPT", "stop") in state.alerts
+    assert ("VCB", "buy_under_stop") in state.alerts

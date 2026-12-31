@@ -306,7 +306,8 @@ def merge_scan(state: FastState, result, now: datetime, book, recorded, points) 
     unpriced = set(state.basis.held) if book is None and state.basis is not None else set()
     kept = newer | served_indices | served_before | served_indices_before | (earlier_bars & set(merged.indices)) | unpriced
     scan_alerts = [alert for alert in (getattr(result, "alerts", ()) or ())
-                   if alert.kind in scan.SLOW_ONLY or alert.symbol not in kept]
+                   if alert.kind in scan.SLOW_ONLY or alert.symbol not in
+                   (newer | served_indices | served_indices_before | (earlier_bars & set(merged.indices)) | unpriced)]
     followed_now = set(basis.symbols) | set(basis.held) | set(INDEXES)
     # A holding such a scan did not read at all keeps its slow-only alerts too.
     covered = followed_now - (unpriced - set(result.basis.symbols))

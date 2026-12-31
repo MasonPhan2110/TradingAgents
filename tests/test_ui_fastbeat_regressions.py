@@ -93,7 +93,7 @@ def test_a_slow_rest_read_raises_the_stop_alert_of_a_listing_whose_row_was_gone(
     at = NOW.replace(second=8)
     scan_basis = scan.Basis(None, basis.held, basis.cash, basis.levels, basis.symbols, {}, {"HDB": at.isoformat()})
     alert = scan.Alert("watch", "HDB", "stop", "stop crossed")
-    result = scan.Scan("VN30", DAY, "10:00", {}, {}, [alert], [], [], basis=scan_basis)
+    result = scan.Scan("VN30", DAY, "10:00", {}, {}, [], [alert], [], basis=scan_basis)
     result.quotes = {"HDB": {"price": 99, "ref": 103, "ceil": 110, "floor": 90, "source": "rest"}}
 
     merged = fastbeat.merge_scan(state, result, at, object(), set(), [])

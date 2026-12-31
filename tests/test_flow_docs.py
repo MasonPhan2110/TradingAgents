@@ -57,3 +57,12 @@ def test_live_check_holds_the_flow_entry_and_card_lines_themselves():
     assert "Latest session " in text and "Foreign room" in text
     assert "Nguồn:" in text
 
+
+@pytest.mark.unit
+def test_live_check_records_the_whole_of_one_card_s_flow_lines():
+    """AC-48: all the card's flow lines, with their figures, not fragments cut off by "..."."""
+    text = _read("docs/office/t420/live-check.md")
+    for start in ("Latest session ", "Large institutions (shark) net:", "Foreign net:", "Foreign room:"):
+        assert start in text, start
+    assert "buy ratio ..." not in text
+

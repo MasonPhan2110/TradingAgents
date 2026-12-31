@@ -238,6 +238,17 @@ def test_ac39_a_removed_alert_is_not_active_though_the_last_scan_listed_it(confi
 
 
 @pytest.mark.unit
+def test_ac48_the_time_of_the_last_good_reading_stands_still_when_nothing_is_read(config):
+    """A store without the stream tables reads as two empty answers: no reading came of it."""
+    world = _World(config)
+    world.scan()
+    world.beat()
+    world.loop._read_live = lambda *a, **k: ({}, {})
+    world.beat(300)
+    assert views.scan_status(world.loop, world.clock)["fast"]["at"] == "10:00"
+
+
+@pytest.mark.unit
 def test_ac45_the_evening_record_s_close_replaces_the_last_price_read(config):
     world = _World(config)
     world.clock = CLOSE - timedelta(minutes=1)

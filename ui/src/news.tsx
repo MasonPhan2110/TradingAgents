@@ -41,10 +41,10 @@ function currentAlerts(o: Overview, kill: boolean): Alert[] {
 }
 
 /** Alerts that happened while the page was away, but are still worth telling once. */
-function missedAlerts(o: Overview, kill: boolean): Alert[] {
+function missedAlerts(o: Overview, kill: boolean, known: ReadonlySet<string>): Alert[] {
   if ((o.phase ?? "open") !== "open") return [];
   const today = (a: Alert) => a.at.length < 10 || a.at.slice(0, 10) === o.day;
-  const dayAlerts = o.alerts.filter(today);
+  const dayAlerts = o.alerts.filter((a) => today(a) && !known.has(keyOf(a)));
   const history = dayAlerts.map((a) => a.active === false ? { ...a, active: true } : a);
   const selected = o.tiles.flatMap((t) => {
     const picked = rowAlert(t, history, kill);
@@ -84,8 +84,6 @@ export function NewsProvider({ children }: { children: ReactNode }) {
   const show = useCallback((items: NewsItem[]) => { barRef.current = items; setBar(items); }, []);
   const take = useCallback((o: Overview) => {
     const found = currentAlerts(o, killRef.current);
-    const missed = missedAlerts(o, killRef.current);
-    const candidates = [...found, ...missed];
     setSymbols(new Set(o.tiles.map((t) => t.symbol)));
     setCurrent(new Set(found.map(keyOf)));
     // a new day forgets the old one; only the first data after a page load is a base
@@ -97,6 +95,8 @@ export function NewsProvider({ children }: { children: ReactNode }) {
       setAnnouncement("");
     }
     const known = knownRef.current;
+    const missed = loaded.current ? missedAlerts(o, killRef.current, known) : [];
+    const candidates = [...found, ...missed];
     const fresh = loaded.current ? candidates.filter((a) => !known.has(keyOf(a))) : [];
     loaded.current = true;
     for (const a of o.alerts) known.add(keyOf(a));

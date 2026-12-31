@@ -85,6 +85,20 @@ test("UX-7: a missed inactive index alert joins after the page was asleep", () =
 });
 
 test("UX-7: an alert already known and over does not hide one missed later on the same listing", () => {
+  const known = alert({ kind: "move", level: "action", at: "09:30" });
+  const missed = alert({ kind: "stop", level: "watch", at: "10:42", active: false });
+  run(data([known]), data([{ ...known, active: false }, missed], "10:50"));
+  expect(bar()).toHaveTextContent("TCB vừa xuống dưới cắt lỗ lúc 10:42");
+});
+
+test("UX-7: a known index alert still active does not hide another missed on the same index", () => {
+  const known = alert({ symbol: "VNINDEX", kind: "cross_cut", level: "action", at: "09:20" });
+  const missed = alert({ symbol: "VNINDEX", kind: "fall", level: "action", at: "10:42", active: false });
+  run(data([known]), data([known, missed], "10:50"));
+  expect(bar()).toHaveTextContent("VNINDEX vừa giảm mạnh lúc 10:42");
+});
+
+test("UX-7: an alert already known and over does not hide one missed later on the same listing", () => {
   const earlier = alert({ at: "09:30", kind: "move", level: "action", active: false });
   run(data([earlier], "10:00"), data([alert({ at: "10:42", active: false }), earlier], "10:50"));
   expect(bar()).toHaveTextContent("lúc 10:42");

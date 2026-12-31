@@ -78,6 +78,13 @@ def test_alert_keeps_first_seen_time_across_fast_slow_and_buy_reads():
 SLOW = {"no_quote", "sell_pressure", "bid_dry", "foreign_sell"}
 
 
+def test_slow_only_alert_of_a_served_listing_keeps_first_seen_time():
+    found = [alert(kind="bid_dry")]
+    state = held_alerts.settle({}, found, {"HDB"}, {"HDB"}, NOW, SLOW)
+    state = held_alerts.settle(state, found, {"HDB"}, {"HDB"}, at(120), SLOW)
+    assert state[("HDB", "bid_dry")].at == NOW
+
+
 def at(seconds):
     return NOW + timedelta(seconds=seconds)
 

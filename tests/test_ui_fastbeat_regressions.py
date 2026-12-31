@@ -112,7 +112,7 @@ def test_a_slow_rest_read_raises_the_level_of_a_held_alert_and_keeps_the_others(
     state = fastbeat.replace(state, alerts=held)
     at = NOW.replace(second=8)
     scan_basis = scan.Basis(None, {}, 0, {}, ["HDB"], {}, {"HDB": at.isoformat()})
-    result = scan.Scan("VN30", DAY, "10:00", {}, {}, [scan.Alert("action", "HDB", "move", "down 5%")], [], [],
+    result = scan.Scan("VN30", DAY, "10:00", {}, {}, [], [scan.Alert("action", "HDB", "move", "down 5%")], [],
                        basis=scan_basis)
     result.quotes = {"HDB": {"price": 23_000, "ref": 24_000, "ceil": 25_000, "floor": 22_000, "source": "rest"}}
 

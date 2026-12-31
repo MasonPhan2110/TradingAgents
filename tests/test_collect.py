@@ -16,16 +16,27 @@ def _bar(ts_utc, volume=100, close=21_800):
 
 
 class Tcbs:
-    """TCBS's two endpoints: bars by ``to``, a tape by page."""
+    """TCBS's endpoints: bars by ``to``, a tape by page, and the day's other data, empty unless given:
+    ``flow`` and ``month`` rows by (symbol, group), the ``board``'s answer, ``deals`` answers by floor number."""
 
     def __init__(self, pages=None, tape=None):
         self.pages, self.tape, self.calls, self.fail = pages or {}, tape or [], [], {}
+        self.flow, self.month, self.board, self.deals = {}, {}, {}, {}
 
     def __call__(self, path, params):
         self.calls.append((path, dict(params)))
-        symbol = params.get("ticker") or path.split("/")[4]
+        # The /tartarus/ paths name no listing: they fail by their last part.
+        symbol = params.get("ticker") or (path.split("/")[4] if path.startswith("/nyx/") else path.split("/")[-1])
         if self.fail.get(symbol):
             raise self.fail[symbol]
+        if path.endswith("/bsa-ext"):
+            return {"data": self.flow.get((symbol, params["type"]), [])}
+        if path.endswith("/bsa-month"):
+            return {"data": self.month.get((symbol, params["type"]), [])}
+        if path.endswith("/tickerCommons"):
+            return self.board or {"data": []}
+        if path.endswith("/putThroughSnaps"):
+            return self.deals.get(params["floor"], {"match": []})
         if "bars" in path:
             rows = [r for r in self.pages.get(symbol, []) if _epoch(r["tradingDate"]) <= params["to"]]
             return {"data": rows[-params["countBack"]:]}

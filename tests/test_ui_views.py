@@ -1263,3 +1263,18 @@ def test_a_ranking_report_written_elsewhere_shows_beside_a_successful_run(tasks_
     runner = SimpleNamespace(history=[_run("rank", _clock(10, 0), _clock(10, 30), report=own)])
     out = views.tasks(tasks_config, "VN30", None, AFTER, runner)["activity"]
     assert [a["report"] for a in out if a["kind"] == "report"] == [elsewhere]
+
+
+@pytest.mark.unit
+def test_put_through_floors_are_not_counted_as_listings(tasks_config):
+    conn = collect.connect(tasks_config)
+    records = [(s, kind) for s in ("HDB", "FPT") for kind in ("bars", "ticks", "flow_15m", "day_summary")]
+    records += [(floor, "put_through") for floor in ("HOSE", "HNX", "UPCOM")]
+    with conn:
+        for i, (symbol, kind) in enumerate(records):
+            conn.execute("INSERT INTO collect_runs VALUES (?, ?, ?, 'ok', 1, 1, '', ?)",
+                         (symbol, DAY, kind, _clock(15, 10 + i).isoformat()))
+    conn.close()
+    out = views.tasks(tasks_config, "VN30", None, AFTER, IDLE)["activity"]
+    assert [(a["kind"], a["symbols"]) for a in out] == [("collect", 2)]
+    assert views.status(tasks_config, None, AFTER)["collect"]["day"] == DAY

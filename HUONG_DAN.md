@@ -44,7 +44,7 @@ Lần đầu, thêm vào `.env` đường dẫn tới thư mục mã nguồn Doc
 | Trước 9:00 | `tradingagents morning VN30 --portfolio tcbs` | Thế giới, nhận định, tin qua đêm, chiến lược mã đang giữ, lệnh cần đặt; đặt lệnh cho tài khoản ảo |
 | Trong phiên | `tradingagents scan VN30 --portfolio tcbs` | So giá trực tiếp với các mức của kế hoạch, báo biến động, tự lưu lệnh khớp thật |
 | Sau 15:00, trước nửa đêm | `tradingagents evening VN30 --portfolio tcbs` | Chấm lại theo giá đóng cửa, khớp tài khoản ảo, cho biết có nên xếp hạng lại không |
-| Sau 15:00, cùng ngày | `tradingagents collect VN30 --portfolio tcbs` | Lưu nến 1 phút và từng lệnh khớp của cả thị trường; dữ liệu từng lệnh khớp chỉ có trong ngày |
+| Sau 15:00, cùng ngày | `tradingagents collect VN30 --portfolio tcbs` | Lưu nến 1 phút, từng lệnh khớp, cung cầu, khối ngoại, room và giao dịch thỏa thuận; trừ nến và một tháng tỷ lệ cung cầu, TCBS chỉ có dữ liệu trong ngày |
 | Khi `evening` hoặc `scan` báo cần, hoặc 1–2 tuần một lần | `tradingagents rank VN30 --portfolio tcbs` | Lập lại kế hoạch (tốn chi phí model nhất) |
 | Bất cứ lúc nào | `tradingagents paper status`, `tradingagents db summary` | Xem tài khoản ảo so với tài khoản thật và VN30 |
 
@@ -339,6 +339,13 @@ tradingagents executions                      # chỉ xem các lệnh đã lưu 
 
 Lưu lại **nến 1 phút** và **từng lệnh khớp của toàn thị trường** (giờ, giá, khối lượng, mua hay bán chủ động) cho VN30 và các mã đang giữ, để sau này backtest. Dữ liệu này ẩn danh và chỉ có bảng chính, không có lô lẻ.
 
+Cùng lượt đó, lệnh lưu thêm dữ liệu cuối ngày để sau này so sánh nhiều phiên:
+
+- **Cung cầu theo khung 15 phút** của từng mã, tách bốn nhóm: `sheep` (cá nhân), `wolf` (tổ chức vừa), `shark` (tổ chức lớn) và `all` (tất cả). TCBS không công bố ngưỡng chia nhóm.
+- **Tổng kết ngày** của từng mã: giá tham chiếu, mở, cao, thấp, đóng, trung bình, tổng khối lượng và giá trị, khối ngoại mua và bán, room còn lại (có thể âm), sổ lệnh 3 mức lúc lấy (chưa kiểm chứng TCBS còn giữ gì trong sổ lệnh sau giờ đóng cửa; mức không có thì để trống).
+- **Giao dịch thỏa thuận đã khớp** của cả ba sàn HOSE, HNX, UPCOM (mọi mã, không chỉ mã đang thu; không lưu lệnh rao).
+- **Một tháng tỷ lệ cung cầu** ở lần chạy đầu của mỗi mã (lấy chưa được thì lần sau thử lại). Phần này **chỉ có tỷ lệ, không có khối lượng**, nên để ở bảng riêng và ghi nguồn `bsa-month`.
+
 ```bash
 tradingagents collect VN30 --portfolio tcbs --backfill   # lần đầu: tải bù nến 1 phút xa nhất có thể
 tradingagents collect VN30 --portfolio tcbs              # các ngày sau, một lần sau 15:00
@@ -346,11 +353,21 @@ tradingagents collect --symbols HDB,FPT                  # chỉ vài mã
 tradingagents collect --status                           # xem đã lưu được gì
 ```
 
-- **Phải chạy trong ngày:** TCBS chỉ giữ từng lệnh khớp của ngày hiện tại, ngày nào không lưu là mất ngày đó. Nến 1 phút thì lùi được khoảng 27 phiên, nên lỡ vài ngày thì lần chạy sau tự lấy bù. Lệnh không chạy khi phiên còn đang giao dịch.
+- **Phải chạy trong ngày (sau 15:00, trước nửa đêm):** TCBS chỉ giữ từng lệnh khớp, cung cầu, khối ngoại, room, sổ lệnh và thỏa thuận của ngày hiện tại, ngày nào không lưu là mất ngày đó. Riêng thỏa thuận không ghi ngày, nên sang hôm sau thì không lưu được nữa. Nến 1 phút thì lùi được khoảng 27 phiên, nên lỡ vài ngày thì lần chạy sau tự lấy bù. Lệnh không chạy khi phiên còn đang giao dịch.
 - **Thời gian:** ước lượng khoảng 10 phút và 1.800 request một ngày cho VN30. Lần `--backfill` đầu tiên tốn thêm khoảng 900 request nữa.
+- **Dữ liệu cuối ngày tốn thêm:** với 30 mã, 124 request mỗi lượt (4 request cung cầu mỗi mã, 1 bảng giá, 3 sàn), khoảng 40 giây ở 3 request/giây. Lượt đầu thêm 120 request cho một tháng tỷ lệ (tổng 244, khoảng 80 giây). Số request đã được test đếm; thời gian là ước tính, chưa đo trên lượt chạy thật.
 - **Tốc độ:** mặc định 3 request/giây (`--rate`), dưới mức TCBS khuyên là 10. TCBS không trả lời thì đợi 5, 15, 45 giây rồi thử lại; vẫn lỗi thì dừng. Chạy lại lệnh sẽ làm tiếp từ chỗ dừng, không tải lại phần đã có.
-- **Kiểm tra ngày:** dữ liệu từng lệnh khớp không có trường ngày, nên lệnh lấy ngày từ nến 1 phút và chỉ lưu khi tổng khối lượng hai bên lệch không quá 5%. Lệch nhiều hơn thì không lưu và báo "lệch khối lượng".
-- **Nơi lưu:** `~/.tradingagents/data/market.db` (SQLite), gồm bảng `bars_1m`, `ticks`, `collect_runs`. Dữ liệu này **không dựng lại được** và đã nằm trong `tradingagents backup`.
+- **Kiểm tra ngày:** dữ liệu từng lệnh khớp không có trường ngày, nên lệnh lấy ngày từ nến 1 phút và chỉ lưu khi tổng khối lượng hai bên lệch không quá 5%. Lệch nhiều hơn thì không lưu và báo "lệch khối lượng". Cung cầu chỉ được lưu khi mọi dòng ghi đúng ngày của nến và nhóm `all` không vượt khối lượng nến quá 5% (thấp hơn là bình thường, vì ATO/ATC không có bên chủ động). Tổng kết ngày chỉ được lưu khi bảng giá ghi đúng ngày đó, phiên đã đóng và khối lượng lệch không quá 5%. Thỏa thuận không ghi ngày, nên chỉ được lưu trong chính ngày phiên sau 15:00 và khi danh sách khác lần lưu trước.
+- **Trạng thái của dữ liệu cuối ngày** (lệnh in ra sau mỗi lượt):
+  - `ok` ("đã lưu"): đã lưu đủ.
+  - `partial` ("thiếu vài nhóm"): vài nhóm nhà đầu tư không có dòng nào, các nhóm còn lại đã lưu.
+  - `empty` ("không có dữ liệu"): TCBS không có gì, ví dụ sàn hôm đó không có thỏa thuận.
+  - `undated` ("không xác định được ngày"): không chứng minh được dữ liệu thuộc ngày nào, không lưu.
+  - `mismatch` ("lệch ngày hoặc khối lượng"): ghi ngày khác, khối lượng không khớp với nến, phiên chưa đóng, hoặc danh sách thỏa thuận giống hệt ngày trước; không lưu.
+
+  Phần đã `ok` thì chạy lại không hỏi TCBS nữa; các trạng thái khác được thử lại. Kết quả kém hơn không ghi đè dữ liệu đã lưu.
+- **Nơi lưu:** `~/.tradingagents/data/market.db` (SQLite), gồm bảng `bars_1m`, `ticks`, `collect_runs` và bốn bảng mới: `flow_15m` (cung cầu 15 phút), `flow_ratio_1d` (một tháng tỷ lệ), `day_summary` (tổng kết ngày), `put_through` (thỏa thuận). Giá và giá trị tính bằng VND, khối lượng bằng cổ phiếu, tỷ lệ từ 0 đến 1, số không biết để trống. Dữ liệu này **không dựng lại được** và đã nằm trong `tradingagents backup`.
+- **`collect --status`** không gửi request nào. Ngoài bảng nến và lệnh khớp, bảng "Cung cầu, khối ngoại và thỏa thuận" cho biết theo từng ngày: số mã có cung cầu, số mã có khối ngoại và room, số sàn đã trả lời, số thỏa thuận (3 sàn và 0 thỏa thuận là hôm đó không có; 0 sàn là chưa thu), và số mã có tỷ lệ từ tháng.
 
 ---
 
@@ -373,7 +390,7 @@ Nhắn lệnh cho bot và nhận phân tích, báo cáo ngay trong chat.
 | `/morning` | Báo cáo trước phiên, kèm file HTML | Vài lần gọi model nhẹ |
 | `/evening` | Báo cáo sau 15:00, kèm file HTML | Gọi model nhẹ, khoảng 2 phút |
 | `/paper`, `/summary` | Tài khoản ảo; thật, ảo, VN30 | Không gọi model |
-| `/capture`, `/collect` | Lưu lệnh khớp; lưu nến và từng lệnh khớp | Không gọi model |
+| `/capture`, `/collect` | Lưu lệnh khớp; lưu nến, từng lệnh khớp và dữ liệu cuối ngày | Không gọi model |
 | `/report morning`, `evening` hoặc `rank` | Gửi lại báo cáo gần nhất | Không gọi model |
 | `/analyze TCB ok` | Phân tích đầy đủ một mã | Một lượt đầy đủ |
 | `/rank ok` | Lập lại kế hoạch VN30 | Nhiều nhất |
@@ -898,7 +915,7 @@ Mỗi ô là một lượt phân tích đầy đủ, tốn token. Kết quả ch
 | Báo cáo công ty chứng khoán | PDF bạn tự tải hoặc link trong email, qua `research-ingest` | |
 | Thị trường thế giới trong `morning` và `rank` | Yahoo | |
 | Nến 1 phút, chỉ số VN-Index/VN30 | vnstock | |
-| Lưu trữ nến 1 phút và từng lệnh khớp (`collect`) | TCBS | |
+| Lưu trữ nến 1 phút, từng lệnh khớp, cung cầu, khối ngoại, room và thỏa thuận (`collect`) | TCBS | |
 | Lệnh khớp thật, số dư | TCBS | |
 | Tin toàn cầu | Yahoo | Yahoo |
 | Tâm lý nhà đầu tư | Diễn đàn F319 (newf319.com) | StockTwits, Reddit |

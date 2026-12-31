@@ -66,6 +66,59 @@ test("UX-7: an alert raised 10 minutes ago, while nothing was received, joins th
   expect(bar()).toHaveTextContent("lúc 13:04");
 });
 
+test("UX-7: a missed inactive listing alert joins without a new mark", () => {
+  function Mark() {
+    return <output>{String(useNews().isNew("TCB", "stop", "watch"))}</output>;
+  }
+  const page = (o: Overview) => <NewsProvider><Feed value={o} /><AlertBar /><Mark /></NewsProvider>;
+  const view = render(page(data([], "13:00")));
+  fireEvent.click(screen.getByRole("button", { name: "take" }));
+  view.rerender(page(data([alert({ at: "13:04", active: false })], "13:14")));
+  fireEvent.click(screen.getByRole("button", { name: "take" }));
+  expect(bar()).toHaveTextContent("lúc 13:04");
+  expect(view.container.querySelector("output")).toHaveTextContent("false");
+});
+
+test("UX-7: a missed inactive index alert joins after the page was asleep", () => {
+  run(data([]), data([alert({ symbol: "VNINDEX", kind: "fall", level: "action", at: "09:20", active: false })], "10:00"));
+  expect(bar()).toHaveTextContent("VNINDEX vừa giảm mạnh lúc 09:20");
+});
+
+test("UX-7: an alert already known and over does not hide one missed later on the same listing", () => {
+  const known = alert({ kind: "move", level: "action", at: "09:30" });
+  const missed = alert({ kind: "stop", level: "watch", at: "10:42", active: false });
+  run(data([known]), data([{ ...known, active: false }, missed], "10:50"));
+  expect(bar()).toHaveTextContent("TCB vừa xuống dưới cắt lỗ lúc 10:42");
+});
+
+test("UX-7: a known index alert still active does not hide another missed on the same index", () => {
+  const known = alert({ symbol: "VNINDEX", kind: "cross_cut", level: "action", at: "09:20" });
+  const missed = alert({ symbol: "VNINDEX", kind: "fall", level: "action", at: "10:42", active: false });
+  run(data([known]), data([known, missed], "10:50"));
+  expect(bar()).toHaveTextContent("VNINDEX vừa giảm mạnh lúc 10:42");
+});
+
+test("UX-7: an alert already known and over does not hide one missed later on the same listing", () => {
+  const earlier = alert({ at: "09:30", kind: "move", level: "action", active: false });
+  run(data([earlier], "10:00"), data([alert({ at: "10:42", active: false }), earlier], "10:50"));
+  expect(bar()).toHaveTextContent("lúc 10:42");
+});
+
+test("UX-7: a known index alert still active does not hide another missed on the same index", () => {
+  const known = alert({ symbol: "VNINDEX", kind: "cross_cut", level: "action", at: "09:20" });
+  const missed = alert({ symbol: "VNINDEX", kind: "fall", level: "action", at: "10:42", active: false });
+  run(data([known], "10:00"), data([missed, known], "10:50"));
+  expect(bar()).toHaveTextContent("VNINDEX vừa giảm mạnh lúc 10:42");
+});
+
+// while connected this alert would not join: the row is held by the more serious one all along
+test("UX-6: a missed alert behind a known, still active, more serious one raises no bar", () => {
+  const top = alert({ kind: "stop", level: "action", at: "09:30" });
+  const hidden = alert({ kind: "move", level: "watch", at: "10:42", active: false });
+  run(data([top], "10:00"), data([hidden, top], "10:50"));
+  expect(bar()).toBeNull();
+});
+
 test("UX-5: pressing a listing again, with the address already there, is heard again", async () => {
   run(data([]), data([alert()]));
   window.location.hash = "#/?symbol=TCB";

@@ -132,7 +132,7 @@ const SPANS: [number, string][] = [[22, "1 tháng"], [60, "3 tháng"]];
 function PriceChart({ data }: { data: ChartData }) {
   const [span, setSpan] = useState(60);
   const [picked, setPicked] = useState<string | null>(null);
-  const [announced, setAnnounced] = useState<string | null>(() => bars(data.candles, data.today?.candle).at(-1)?.t ?? null);
+  const [announcement, setAnnouncement] = useState("");
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<{
     api: IChartApi; price: ISeriesApi<"Candlestick">; volume: ISeriesApi<"Histogram">;
@@ -172,7 +172,14 @@ function PriceChart({ data }: { data: ChartData }) {
     let markers: ISeriesMarkersPluginApi<Time> | undefined;
     try { markers = createSeriesMarkers(price, []); } catch (e) { console.warn("markers rejected", e); }
     // only a pointer's: the library also reports the session a scroll or new data slides under a resting crosshair
-    api.subscribeCrosshairMove((p) => { if (p.time && p.sourceEvent) { const day = dayOf(p.time); setPicked(day); setAnnounced(day); } });
+    api.subscribeCrosshairMove((p) => {
+      if (p.time && p.sourceEvent) {
+        const day = dayOf(p.time);
+        const bar = drawn.find((c) => c.t === day);
+        setPicked(day);
+        setAnnouncement(readoutText(data, bar));
+      }
+    });
     chart.current = { api, price, volume: vol, markers };
     return () => { api.remove(); chart.current = null; };
     // today's candle is applied by the effect below, so a live tick does not rebuild the chart
@@ -229,7 +236,7 @@ function PriceChart({ data }: { data: ChartData }) {
   const step = (by: number) => {
     const next = at + by, bar = all[next];
     setPicked(bar.t);
-    setAnnounced(bar.t);
+    setAnnouncement(readoutText(data, bar));
     const drawn = chart.current;
     if (!drawn) return;
     const mark = () => drawn.api.setCrosshairPosition(bar.c, bar.t as Time, drawn.price);
@@ -259,10 +266,18 @@ function PriceChart({ data }: { data: ChartData }) {
         </div>
       </div>
       <Readout data={data} all={all} at={at} />
-      <p className="sr-only" aria-live="polite">{readoutText(data, all.find((bar) => bar.t === announced))}</p>
+      <p className="sr-only" aria-live="polite">{announcement}</p>
       <div ref={box} className="chart-box" />
       <p className="muted">Mũi tên màu: khớp thật. Mũi tên xám: giả lập.</p>
-      <p className="muted">{data.tile?.served === false ? "giá quét mỗi 2 phút" : "giá cập nhật mỗi 5 giây"}</p>
+      {(() => {
+        const time = data.now?.slice(11, 16) ?? "";
+        const weekday = data.now ? new Date(`${data.now.slice(0, 10)}T12:00:00+07:00`).getDay() : 0;
+        const inSession = weekday >= 1 && weekday <= 5 && ((time >= "09:00" && time < "11:30") || (time >= "13:00" && time < "15:00"));
+        const cadence = inSession
+          ? data.tile?.served === true ? "giá cập nhật mỗi 5 giây" : data.tile?.served === false ? "giá quét mỗi 2 phút" : null
+          : data.today?.source === "scan" ? "giá quét mỗi 2 phút" : null;
+        return cadence && <p className="muted">{cadence}</p>;
+      })()}
     </section>
   );
 }
@@ -334,7 +349,6 @@ function Head({ symbol, data, alerts, overview }: { symbol: string; data: ChartD
           {tile?.served === false && someServed && tile.as_of?.slice(11, 16)
             ? `giá lúc ${tile.as_of.slice(11, 16)}`
             : priceLabel(tile?.kind ?? data.kind)}{priced && priced !== day && ` ${stamp(priced)}`}
-          {alert && <NewMark symbol={symbol} alert={alert} />}
         </span>
         <span className="muted">
           {!held ? "Chưa nắm giữ" : tile ? `${vnd(tile.shares)} cp đang giữ` : "Đang nắm giữ"}
@@ -342,7 +356,7 @@ function Head({ symbol, data, alerts, overview }: { symbol: string; data: ChartD
       </div>
       {(alert || why) && (
         <div className="why">
-          {alert && <Chip level={alert.level} at={alert.at} />}
+          {alert && <><Chip level={alert.level} at={alert.at} /> <NewMark symbol={symbol} alert={alert} /></>}
           {why && <p>{why}</p>}
         </div>
       )}
@@ -424,6 +438,7 @@ export default function Chart({ symbol, back }: { symbol: string; back: { href: 
   const [overview, setOverview] = useState<Overview | null>(null);
   const { take } = useNews();
   const loaded = useRef<string | undefined>(undefined);     // the day of the candles on screen
+  const tileOrder = useRef<{ scan: string; symbols: string[] } | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -488,6 +503,15 @@ export default function Chart({ symbol, back }: { symbol: string; back: { href: 
   const gap = shown && gapNote(bars(shown.candles, shown.today?.candle), shown.day ?? shown.as_of);
   // the chart's alerts come without the symbol the shared rules match on
   const alerts = (shown?.alerts ?? []).map((a) => ({ ...a, symbol }));
+  const scanKey = overview?.scan.last_ok ?? "";
+  if (overview) {
+    const symbols = overview.tiles.map((t) => t.symbol);
+    if (!tileOrder.current || tileOrder.current.scan !== scanKey) tileOrder.current = { scan: scanKey, symbols };
+    else tileOrder.current = { ...tileOrder.current, symbols: tileOrder.current.symbols.filter((s) => symbols.includes(s)).concat(symbols.filter((s) => !tileOrder.current!.symbols.includes(s))) };
+  }
+  const orderedTiles = overview && tileOrder.current
+    ? tileOrder.current.symbols.map((s) => overview.tiles.find((t) => t.symbol === s)).filter((t): t is NonNullable<typeof t> => !!t)
+    : [];
 
   return (
     <div className="today detail">
@@ -496,7 +520,7 @@ export default function Chart({ symbol, back }: { symbol: string; back: { href: 
           <a className="btn" href={back.href}>← {back.label}</a>
           {overview && (
             <nav className="buttons codes" aria-label="Chọn mã">
-              {overview.tiles.map((t) => (
+              {orderedTiles.map((t) => (
                 <a key={t.symbol} className="btn" href={`#/chart/${t.symbol}`}
                   aria-current={t.symbol === symbol ? "page" : undefined}>{t.symbol}</a>
               ))}

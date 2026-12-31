@@ -33,7 +33,7 @@ function Row({ real, assumed, fallback, stopAlert }: { real: AccountRow; assumed
         {assumed
           ? <div className="small muted">thật {vnd(real.price)}</div>
           : <><div className={"small " + pctTone(change)}>{pct(change)}</div>
-            {fallback && real.as_of && <div className="small muted">giá lúc {real.as_of.slice(11, 16)}</div>}</>}
+            {fallback && real.as_of && <div className="small muted">lúc {real.as_of.slice(11, 16)}</div>}</>}
       </div>
       <PriceScale row={real} assumed={assumed?.price} />
       <div className="num distances-cut"><span className="distances-name">Cách cắt lỗ: </span>{cutWords(shown)}
@@ -71,10 +71,19 @@ export default function Distances({ real, assumed, overview }: { real: Account; 
   const at = new Map(assumed?.rows.map((r) => [r.symbol, r]));
   const someServed = ((overview?.scan.fast?.listings?.served ?? 0) + (overview?.scan.fast?.indices?.served ?? 0)) > 0;
   const stopAlerts = new Set((overview?.alerts ?? []).filter((a) => a.kind === "stop" && a.active !== false).map((a) => a.symbol));
-  const key = `${overview?.scan.last_ok ?? ""}|${real.rows.map((r) => r.symbol).join(",")}|${sort}`;
-  const order = useRef<{ key: string; symbols: string[] } | null>(null);
-  if (!order.current || order.current.key !== key) {
-    order.current = { key, symbols: sortRows(real.rows, sort).map((r) => r.symbol) };
+  const scanKey = overview?.scan.last_ok ?? "";
+  const symbolKey = real.rows.map((r) => r.symbol).join(",");
+  const accountKey = real.rows.map((r) => `${r.symbol}:${r.price}:${r.stop}:${r.value}:${r.zone?.join("-") ?? ""}`).join("|");
+  const order = useRef<{ scanKey: string; symbolKey: string; accountKey: string; sort: SortKey; pending: boolean; symbols: string[] } | null>(null);
+  if (!order.current) {
+    order.current = { scanKey, symbolKey, accountKey, sort, pending: false, symbols: sortRows(real.rows, sort).map((r) => r.symbol) };
+  } else if (order.current.sort !== sort || order.current.symbolKey !== symbolKey) {
+    order.current = { scanKey, symbolKey, accountKey, sort, pending: false, symbols: sortRows(real.rows, sort).map((r) => r.symbol) };
+  } else if (order.current.scanKey !== scanKey) {
+    // The overview leads the account request. Wait for the corresponding account values.
+    order.current = { ...order.current, scanKey, pending: true };
+  } else if (order.current.pending && order.current.accountKey !== accountKey) {
+    order.current = { ...order.current, accountKey, pending: false, symbols: sortRows(real.rows, sort).map((r) => r.symbol) };
   }
   const bySymbol = new Map(real.rows.map((r) => [r.symbol, r]));
   const rows = order.current.symbols.map((symbol) => bySymbol.get(symbol)).filter((r): r is AccountRow => !!r);

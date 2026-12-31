@@ -73,7 +73,7 @@ async function open(data: ChartData = DATA, o: Overview | Error = OVERVIEW) {
 const box = (name: string) => screen.getByRole("heading", { name }).closest("section")!;
 const kv = (section: string, name: string) =>
   within(box(section)).getByText(name, { selector: "span" }).closest(".kv")!.lastElementChild!.textContent;
-const readout = () => document.querySelector<HTMLElement>("[aria-live=polite]")!;
+const readout = () => document.querySelector<HTMLElement>(".readout")!;
 const button = (name: string) => screen.getByRole("button", { name });
 const lines = () => mockSeries.createPriceLine.mock.calls.map((c) => c[0] as { title: string; price: number });
 

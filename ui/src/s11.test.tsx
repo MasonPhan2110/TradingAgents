@@ -24,7 +24,7 @@ test("fallback distance rows show their read time only when another listing is s
     running: true, at: "13:14", listings: { served: 4, total: 5 }, indices: { served: 0, total: 2 },
   } } }} />);
   expect(item("FPT")).not.toHaveTextContent("giá lúc 13:12");
-  expect(item("VCB")).toHaveTextContent("giá lúc 13:12");
+  expect(item("VCB")).toHaveTextContent("lúc 13:12");
   fireEvent.click(screen.getByRole("button", { name: "Gần vùng mua trước" }));
   expect(order()).toEqual(["TCB", "FPT", "HPG", "MWG", "VCB"]);
 });

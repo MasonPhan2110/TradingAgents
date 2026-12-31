@@ -124,11 +124,12 @@ class ScanLoop:
         with self._scan_lock:
             with self._state_lock:
                 initial = self.state
-            s, portfolio = dataclasses.replace(initial, last_try=now), None
+            s, portfolio, account_read = dataclasses.replace(initial, last_try=now), None, False
             try:
                 data = self._read_book()
                 portfolio = tcbs.portfolio_from_book(data)
                 s.book, s.book_at, s.book_error = data, now, ""
+                account_read = True
             except Exception as exc:  # noqa: BLE001 — the market is still read without the account
                 s.book_error = redact_ids(str(exc))
             try:
@@ -151,16 +152,21 @@ class ScanLoop:
                 recorded = _recorded_alerts(record)
                 points = record.get("scans", {}).get("points", [])
                 with self._state_lock:
-                    source_fast = self.state.fast
+                    original_fast = self.state.fast
+                source_fast = original_fast
                 if source_fast is None or source_fast.day != day:
                     source_fast = fastbeat.FastState.empty(day, result.basis, recorded=recorded, points=points)
-                merged_fast = fastbeat.merge_scan(source_fast, result, now, s.book, recorded, points)
+                merged_fast = fastbeat.merge_scan(source_fast, result, now,
+                                                  s.book if account_read else None, recorded, points)
             with self._state_lock:
                 current = self.state
                 if merged_fast is not None:
-                    if current.fast is not source_fast:
-                        current_fast = current.fast or fastbeat.FastState.empty(day, result.basis)
-                        merged_fast = fastbeat.merge_scan(current_fast, result, now, s.book, recorded, points)
+                    if current.fast is not original_fast:
+                        current_fast = current.fast
+                        if current_fast is None or current_fast.day != day:
+                            current_fast = fastbeat.FastState.empty(day, result.basis)
+                        merged_fast = fastbeat.merge_scan(current_fast, result, now,
+                                                         s.book if account_read else None, recorded, points)
                     current = dataclasses.replace(current, fast=merged_fast)
                 current = dataclasses.replace(current, book=s.book, book_at=s.book_at,
                                               book_error=s.book_error, failures=s.failures, error=s.error,
@@ -234,12 +240,29 @@ class ScanLoop:
                 current = self.state
                 if current.fast is not source_fast:
                     updated = fastbeat.beat(current.fast or fastbeat.FastState.empty(day, basis), rows, indices, now)
-                if updated != current.fast:
-                    self.state = dataclasses.replace(current, fast=updated)
+                old_rev = current.fast.rev if current.fast is not None else None
+                self.state = dataclasses.replace(current, fast=updated)
+                if updated.rev != old_rev:
                     self.version += 1
             self._fast_error = None
             return True
         except Exception as exc:  # noqa: BLE001 — fast failures do not affect slow health
+            try:
+                with self._state_lock:
+                    current = self.state
+                    current_fast = current.fast
+                if current_fast is not None:
+                    updated = fastbeat.beat(current_fast, None, None, now)
+                    with self._state_lock:
+                        current = self.state
+                        if current.fast is not current_fast:
+                            updated = fastbeat.beat(current.fast or current_fast, None, None, now)
+                        old_rev = current.fast.rev if current.fast is not None else None
+                        self.state = dataclasses.replace(current, fast=updated)
+                        if updated.rev != old_rev:
+                            self.version += 1
+            except Exception:  # noqa: BLE001 — preserve the original store error
+                logger.exception("The UI's fast fallback transition failed")
             error = redact_ids(str(exc))
             if error != self._fast_error:
                 logger.warning("The UI's fast beat failed: %s", error)

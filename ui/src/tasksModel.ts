@@ -34,7 +34,7 @@ export function heading(status: Status, lost: boolean): { title: string; sub: st
     : tcbs.seconds_left !== null && tcbs.seconds_left < 3600
       ? `TCBS sắp hết hạn, còn ${minutesText(Math.floor(tcbs.seconds_left / 60))}`
     : "Hệ thống sẵn sàng, không có lệnh đang chạy";
-  const sub = tcbs.expired ? (listingsServed ? "Đọc tài khoản, báo cáo sáng, báo cáo chiều và xếp hạng lại bị chặn tới khi đăng nhập." : "Quét giá, báo cáo sáng, báo cáo chiều và xếp hạng lại bị chặn tới khi đăng nhập.")
+  const sub = signedOut(status) && listingsServed ? "Đọc tài khoản, báo cáo sáng, báo cáo chiều và xếp hạng lại bị chặn tới khi đăng nhập."
     : signedOut(status) ? "Quét giá, báo cáo sáng, báo cáo chiều và xếp hạng lại bị chặn tới khi đăng nhập."
     : running ? "Các lệnh khác chờ tới khi lệnh này xong."
     : "Mỗi lúc chỉ chạy một lệnh. Lệnh đã chạy thì không hủy được.";

@@ -144,7 +144,7 @@ export function TodayView({ overview: o, status }: { overview: Overview; status:
   const [jump, setJump] = useState(0);
   const kill = !!status?.kill;
   const list = groups(o, kill);
-  const { query } = useHashParams();
+  const { query, revision } = useHashParams();
 
   // a deep link first opens what it points into, then marks it once that is drawn
   useEffect(() => {
@@ -155,7 +155,7 @@ export function TodayView({ overview: o, status }: { overview: Overview; status:
     setJump((n) => n + 1);
     // keyed on the raw query: overview refreshes must not re-highlight
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query]);
+  }, [query, revision]);
   useEffect(() => {
     if (!jump) return;
     const params = hashParams();

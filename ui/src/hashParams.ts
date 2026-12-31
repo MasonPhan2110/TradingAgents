@@ -1,5 +1,5 @@
 /** Deep links: the params after "?" in the hash, and the highlight of the element a link points at. */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 export const CONTROL_SECTIONS = ["run", "login"] as const;
 export const DASHBOARD_SECTIONS = ["holdings", "alerts", "market", "plan"] as const;
@@ -28,16 +28,27 @@ export function hashParams(hash: string = window.location.hash): URLSearchParams
 }
 
 /** The params of the current hash, kept up to date; ``query`` is the raw string, usable as an effect key. */
-export function useHashParams(): { params: URLSearchParams; query: string } {
-  const [hash, setHash] = useState(() => window.location.hash);
+export function useHashParams(): { params: URLSearchParams; query: string; revision: number } {
+  const [state, setState] = useState(() => ({ hash: window.location.hash, revision: 0 }));
+  const queued = useRef<string | null>(null);
+  const currentHash = useRef(state.hash);
   useEffect(() => {
-    const on = () => setHash(window.location.hash);
+    const on = (event: HashChangeEvent) => {
+      const hash = window.location.hash;
+      // Browsers emit an initial hashchange asynchronously after assigning location.hash.
+      // The initial state already contains that hash; synthetic same-address events still count.
+      if (event.oldURL && hash === currentHash.current) return;
+      if (queued.current === hash) return;
+      queued.current = hash;
+      currentHash.current = hash;
+      setState((old) => ({ hash, revision: old.revision + 1 }));
+      window.setTimeout(() => { if (queued.current === hash) queued.current = null; }, 0);
+    };
     window.addEventListener("hashchange", on);
-    on(); // the hash may have changed between the first render and this effect
     return () => window.removeEventListener("hashchange", on);
   }, []);
-  const query = queryOf(hash);
-  return { params: parse(query), query };
+  const query = queryOf(state.hash);
+  return { params: parse(query), query, revision: state.revision };
 }
 
 let cancelCurrent: (() => void) | null = null;

@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { Alert, Overview } from "./api";
 import { rowAlert } from "./today";
 
-type NewsItem = { alert: Alert; received: number };
+type NewsItem = { alert: Alert; received: number; newUntil: number };
 type News = {
   bar: NewsItem[];
   symbols: ReadonlySet<string>;
@@ -12,8 +12,9 @@ type News = {
 };
 const Context = createContext<News | null>(null);
 const EMPTY: News = { bar: [], symbols: new Set(), close: () => {}, take: () => {}, isNew: () => false };
-const rank: Record<Alert["level"], number> = { action: 0, watch: 1, info: 2 };
 const indexKinds = new Set(["cross_cut", "fall"]);
+const levelRank: Record<Alert["level"], number> = { action: 0, watch: 1, info: 2 };
+const keyOf = (a: Alert) => `${a.symbol}|${a.kind}|${a.level}`;
 
 function alertAge(a: Alert, o: Overview): number | null {
   const at = a.at.length >= 16 ? a.at.slice(0, 16) : `${o.day}T${a.at}:00`;
@@ -31,23 +32,21 @@ function currentAlerts(o: Overview): Alert[] {
     return a ? [a] : [];
   });
   const indices = o.alerts.filter((a) => indexKinds.has(a.kind) && a.level === "action" && a.active !== false);
-  const result = [...selected, ...indices].filter((a) => {
-    const age = alertAge(a, o);
-    return age != null && age >= 0 && age <= 2;
-  });
-  return result;
+  const result = [...selected, ...indices];
+  return [...new Map(result.map((a) => [a.symbol, a])).values()];
 }
 
 export function NewsProvider({ children }: { children: ReactNode }) {
-  const [known, setKnown] = useState<Set<string>>(() => new Set());
   const [bar, setBar] = useState<NewsItem[]>([]);
   const [announcement, setAnnouncement] = useState("");
   const [symbols, setSymbols] = useState<ReadonlySet<string>>(new Set());
   const [current, setCurrent] = useState<ReadonlySet<string>>(new Set());
+  const [marks, setMarks] = useState<Map<string, number>>(() => new Map());
   const [clock, setClock] = useState(() => Date.now());
   const day = useRef<string | null>(null);
   const initialized = useRef(false);
-  const knownRef = useRef(known);
+  const knownRef = useRef<Set<string>>(new Set());
+  const announcementId = useRef(0);
   useEffect(() => {
     const id = window.setInterval(() => setClock(Date.now()), 1000);
     return () => window.clearInterval(id);
@@ -57,39 +56,59 @@ export function NewsProvider({ children }: { children: ReactNode }) {
     setSymbols(new Set(o.tiles.map((t) => t.symbol)));
     setCurrent(new Set(found.map((a) => `${a.symbol}|${a.kind}|${a.level}`)));
     if (day.current !== o.day) {
-      setKnown(new Set());
       knownRef.current = new Set();
       setBar([]);
+      setMarks(new Map());
       setAnnouncement("");
       day.current = o.day;
       initialized.current = false;
     }
     if (!initialized.current) {
-      const baseline = new Set(found.map((a) => `${a.symbol}|${a.kind}|${a.level}`));
+      const baseline = new Set(o.alerts.map(keyOf));
       knownRef.current = baseline;
-      setKnown(baseline);
       initialized.current = true;
       return;
     }
     const next = new Set(knownRef.current);
     const fresh = found.filter((a) => {
-        const key = `${a.symbol}|${a.kind}|${a.level}`;
+        const key = keyOf(a);
         if (next.has(key)) return false;
         next.add(key);
         return true;
       });
+      for (const a of o.alerts) next.add(keyOf(a));
       knownRef.current = next;
-      setKnown(next);
       if (fresh.length) {
       const received = Date.now();
-      setBar((oldBar) => [...oldBar, ...fresh.map((alert) => ({ alert, received }))]);
-      setAnnouncement(fresh.map((a) => textOf(a)).join("; "));
-      window.setTimeout(() => setAnnouncement(""), 60_000);
+      const items = fresh.map((alert) => ({ alert, received,
+        newUntil: (alertAge(alert, o) ?? Infinity) <= 2 ? received + 60_000 : 0 }));
+      setBar((oldBar) => {
+        const merged = [...oldBar];
+        for (const item of items) {
+          const at = merged.findIndex((old) => old.alert.symbol === item.alert.symbol);
+          if (at < 0) merged.push(item);
+          else {
+            const old = merged[at];
+            const better = levelRank[item.alert.level] < levelRank[old.alert.level]
+              || (item.alert.level === old.alert.level && item.alert.at > old.alert.at);
+            if (better) merged[at] = item;
+          }
+        }
+        return merged;
+      });
+      setMarks((old) => {
+        const nextMarks = new Map(old);
+        for (const item of items) if (item.newUntil) nextMarks.set(keyOf(item.alert), item.newUntil);
+        return nextMarks;
+      });
+      const id = ++announcementId.current;
+      setAnnouncement(`Cảnh báo mới: ${fresh.map((a) => textOf(a)).join("; ")}`);
+      window.setTimeout(() => { if (announcementId.current === id) setAnnouncement(""); }, 60_000);
       }
   }, []);
   const close = useCallback(() => { setBar([]); setAnnouncement(""); }, []);
   const isNew = useCallback((symbol: string, kind: string, level: Alert["level"]) =>
-    current.has(`${symbol}|${kind}|${level}`) && bar.some((n) => n.alert.symbol === symbol && n.alert.kind === kind && n.alert.level === level && clock - n.received < 60_000), [bar, clock, current]);
+    current.has(`${symbol}|${kind}|${level}`) && (marks.get(`${symbol}|${kind}|${level}`) ?? 0) > clock, [clock, current, marks]);
   const value = useMemo(() => ({ bar, symbols, close, take, isNew }), [bar, symbols, close, take, isNew]);
   return <Context.Provider value={value}><div data-news-announcement="true" aria-live="polite" role="status" className="sr-only">{announcement}</div>{children}</Context.Provider>;
 }

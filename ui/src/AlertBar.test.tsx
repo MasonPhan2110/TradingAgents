@@ -35,7 +35,7 @@ test("close empties the bar and the next different alert can reopen it", () => {
   render(<NewsProvider><Harness values={[data([]), data([alert()])]} /></NewsProvider>);
   const receive = screen.getByRole("button", { name: "nhận dữ liệu" });
   fireEvent.click(receive); fireEvent.click(receive);
-  fireEvent.click(screen.getByRole("button", { name: "Đóng" }));
+  fireEvent.click(screen.getByRole("button", { name: "Đóng cảnh báo mới" }));
   expect(screen.queryByRole("link", { name: /TCB vừa/ })).toBeNull();
   fireEvent.click(receive);
   expect(screen.queryByRole("link", { name: /TCB vừa/ })).toBeNull();
@@ -58,7 +58,7 @@ test("bar keeps at most three alerts, links only current listings, and closes by
   expect(screen.getByRole("link", { name: /TCB / })).toHaveAttribute("href", "#/?symbol=TCB");
   expect(screen.getByRole("link", { name: /VNINDEX vừa/ })).toHaveAttribute("href", "#/?section=market");
   expect(screen.getByText(/và 1 cảnh báo khác/)).toHaveAttribute("href", "#/?section=alerts");
-  fireEvent.keyDown(screen.getByRole("button", { name: "Đóng" }), { key: "Enter" });
+  fireEvent.keyDown(screen.getByRole("button", { name: "Đóng cảnh báo mới" }), { key: "Enter" });
   expect(screen.queryByRole("link", { name: /TCB vừa/ })).toBeNull();
 });
 

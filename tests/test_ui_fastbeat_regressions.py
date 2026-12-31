@@ -1,0 +1,63 @@
+from datetime import datetime
+from types import SimpleNamespace
+
+from tradingagents import scan
+from tradingagents.ui import fastbeat
+
+DAY = "2026-12-31"
+NOW = datetime(2026, 12, 31, 10, 0)
+
+
+def quote(price=24_000):
+    return {"day": DAY, "age": 0, "price": price, "reference": 24_000,
+            "ceiling": 25_000, "floor": 23_000, "board_at": NOW.isoformat()}
+
+
+def buy_plan(stop="24.500"):
+    return SimpleNamespace(
+        picks=[{"symbol": "HDB", "stop": stop, "entry_zone": "23.000-25.000", "action": "buy"}],
+        holdings={"HDB": 100}, triggers=[], stance=None,
+    )
+
+
+def test_fastbeat_treats_unknown_cash_as_zero_like_slow_scan_for_held_position():
+    plan = buy_plan(stop=None)
+    basis = scan.Basis(plan, {"HDB": {"shares": 1, "cost": 100}}, None, {}, ["HDB"], {}, {})
+    state = fastbeat.FastState.empty(DAY, basis)
+
+    fast = fastbeat.beat(state, {"HDB": {**quote(100), "reference": 100, "ceiling": 110, "floor": 90}}, {}, NOW)
+    _, slow_alerts, _ = scan.evaluate(plan, basis.held, {"HDB": {"price": 100, "ref": 100, "ceil": 110, "floor": 90}},
+                                      {}, {}, {}, NOW, 100)
+
+    assert [(a.kind, a.level, a.message) for a in fast.alerts.values()] == [
+        (a.kind, a.level, a.message) for a in slow_alerts if a.kind not in scan.SLOW_ONLY
+    ]
+    assert not any(a.kind in {"in_zone", "buy_under_stop"} for a in fast.alerts.values())
+
+
+def test_plan_stop_ignores_unrelated_large_number_before_price_near_stop():
+    plan = buy_plan("1.700 / 24.500")
+
+    assert fastbeat._plan_stops(plan, {"HDB": 24_000}) == {"HDB": 24_500}
+
+
+def test_a_buy_is_held_back_at_the_real_stop_after_another_number_in_the_text():
+    plan = buy_plan("VN-Index 1.700, cắt lỗ 24.500")
+    basis = scan.Basis(plan, {}, 1_000_000, {}, ["HDB"], {}, {})
+    state = fastbeat.beat(fastbeat.FastState.empty(DAY, basis), {"HDB": quote(24_000)}, {}, NOW)
+    assert ("HDB", "buy_under_stop") in state.alerts
+    assert ("HDB", "buy_under_stop") in state.buys_held
+
+    result = scan.Scan("VN30", DAY, "10:00", {}, {}, [], [], [], basis=basis)
+    merged = fastbeat.merge_scan(state, result, NOW, object(), set(), [])
+    assert ("HDB", "buy_under_stop") in merged.buys_held
+
+
+def test_fastbeat_ignores_rows_outside_latest_followed_symbols():
+    basis = scan.Basis(None, {}, 0, {}, ["HDB"], {}, {})
+    state = fastbeat.FastState.empty(DAY, basis)
+
+    after = fastbeat.beat(state, {"FPT": quote()}, {}, NOW)
+
+    assert after.readings == {}
+    assert after.serving(NOW)[0] == set()

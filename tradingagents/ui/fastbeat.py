@@ -133,13 +133,12 @@ def _newer(old: Reading | IndexReading | None, new: Reading | IndexReading) -> b
     return old is None or _later(new.read_at, old.read_at)
 
 
-def _plan_stops(watch: rank.Watch | None) -> dict[str, float | None]:
+def _plan_stops(watch: rank.Watch | None, prices: dict[str, float] | None = None) -> dict[str, float | None]:
     """The plan's first stop level of each pick; ``None`` when the plan gives none."""
     stops = {}
     for pick in watch.picks if watch else []:
         if pick.get("symbol"):
-            levels = rank.vnd_levels(pick.get("stop"))
-            stops[pick["symbol"]] = levels[0] if levels else None
+            stops[pick["symbol"]] = scan.stop_of(None, pick, (prices or {}).get(pick["symbol"]))
     return stops
 
 
@@ -152,6 +151,8 @@ def _evaluate(state: FastState, now: datetime, served: set[str], served_indices:
     indices = {s: {"last": r.last, "prev": r.prev, "change": r.change, "date": r.date}
                for s, r in state.indices.items() if s in served_indices}
     capital = basis.cash
+    if capital is None and basis.held:
+        capital = 0
     if capital is not None:
         capital += sum(item.get("shares", 0) * state.readings[symbol].price
                        for symbol, item in basis.held.items() if symbol in state.readings)
@@ -159,8 +160,8 @@ def _evaluate(state: FastState, now: datetime, served: set[str], served_indices:
     found = [alert for alert in found if alert.symbol in served or alert.symbol in served_indices
              if alert.kind not in scan.SLOW_ONLY and alert.kind != "no_quote"]
     alerts = held_alerts.observe(state.alerts, found, served | served_indices, now, scan.SLOW_ONLY)
-    stops = _plan_stops(basis.watch)
     prices = {s: r.price for s, r in state.readings.items() if s in served}
+    stops = _plan_stops(basis.watch, prices)
     buys = held_alerts.hold_buys(state.buys_held, prices, stops, now)
     return alerts, buys
 
@@ -196,6 +197,14 @@ def beat(state: FastState, rows: dict[str, dict] | None, index_rows: dict[str, d
     indices = dict(state.indices)
     blocked = set(state.blocked)
     blocked_indices = set(state.blocked_indices)
+    followed = set(state.basis.symbols) | set(state.basis.held)
+    followed.update(pick.get("symbol") for pick in (state.basis.watch.picks if state.basis.watch else [])
+                    if pick.get("symbol"))
+    readings = {symbol: reading for symbol, reading in readings.items() if symbol in followed}
+    indices = {symbol: reading for symbol, reading in indices.items() if symbol in INDEXES}
+    rows = {symbol: row for symbol, row in (rows or {}).items() if symbol in followed} if rows is not None else None
+    index_rows = {symbol: row for symbol, row in (index_rows or {}).items() if symbol in INDEXES} \
+        if index_rows is not None else None
     if rows is not None:
         blocked.update(set(state.readings) - set(rows))
     for symbol, row in (rows or {}).items():
@@ -302,7 +311,8 @@ def merge_scan(state: FastState, result, now: datetime, book, recorded, points) 
     covered = followed_now - (unpriced - set(result.basis.symbols))
     alerts = held_alerts.settle(merged.alerts, scan_alerts, covered, served | kept, now, scan.SLOW_ONLY)
     alerts = {key: item for key, item in alerts.items() if item.symbol in followed_now}
-    stops = _plan_stops(basis.watch)
+    prices = {symbol: reading.price for symbol, reading in readings.items()}
+    stops = _plan_stops(basis.watch, prices)
     buys = {key: item for key, item in state.buys_held.items() if stops.get(key[0]) is not None}
     return _finish(state, replace(merged, alerts=alerts, buys_held=buys,
                                   served_listings=served, served_indices=served_indices))

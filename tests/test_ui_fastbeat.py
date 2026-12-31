@@ -291,6 +291,49 @@ def test_a_new_price_from_the_slow_scan_changes_the_revision():
     assert fastbeat.merge_scan(state, newer, later(120), object(), set(), []).rev > state.rev
 
 
+def test_a_newer_rest_price_replaces_an_older_reading_of_the_same_minute():
+    state = fastbeat.beat(started(), {"HDB": quote(at=later(10), price=101)}, {}, later(10))
+    state = fastbeat.beat(state, {}, {}, later(15))
+    b = basis()
+    b.read_at = {"HDB": later(40).isoformat()}
+    state = fastbeat.merge_scan(state, slow(b, {"HDB": rest(99)}), later(45), object(), set(), [])
+    assert (state.readings["HDB"].price, state.readings["HDB"].read_at) == (99, later(40))
+
+
+def test_a_late_slow_scan_does_not_bring_back_an_older_alert_of_a_lost_listing():
+    state = fastbeat.beat(started(), {"HDB": quote(at=later(30), price=105)}, {}, later(30))
+    state = fastbeat.beat(state, {}, {}, later(100))
+    b = basis()
+    b.read_at = {"HDB": NOW.isoformat()}
+    old = scan.Alert("watch", "HDB", "stop", "old")
+    state = fastbeat.merge_scan(state, slow(b, {"HDB": rest(99)}, alerts=[old]), later(600), object(), set(), [])
+    assert state.readings["HDB"].price == 105
+    assert ("HDB", "stop") not in state.alerts
+
+
+def test_a_late_slow_scan_does_not_bring_back_an_older_value_of_a_lost_index():
+    state = fastbeat.beat(started(), {}, {"VNINDEX": index(at=later(30), value=1_180)}, later(30))
+    state = fastbeat.beat(state, {}, {}, later(100))
+    bar = {"VNINDEX": {"last": 1_150, "prev": 1_200, "change": -1 / 24, "date": DAY}}
+    # The scan started at 10:00, before the reading above, and only ends ten minutes later.
+    state = fastbeat.merge_scan(state, slow(basis(), indices=bar), later(600), object(), set(), [])
+    assert state.indices["VNINDEX"].last == 1_180
+
+
+def test_an_index_with_no_row_falls_back_when_the_other_row_is_unusable():
+    state = fastbeat.beat(started(), {}, {"VNINDEX": index(), "VN30": index(value=1_280)}, NOW)
+    state = fastbeat.beat(state, {}, {"VN30": {**index(), "age": 61}}, later(5))
+    assert state.serving(later(5))[1] == set()
+
+
+def test_a_valid_row_just_older_than_the_rest_read_is_served_at_the_next_beat():
+    b = basis()
+    b.read_at = {"HDB": later(40).isoformat()}
+    state = fastbeat.merge_scan(started(b), slow(b, {"HDB": rest(99)}), later(41), object(), set(), [])
+    state = fastbeat.beat(state, {"HDB": quote(at=later(39))}, {}, later(42))
+    assert state.serving(later(42))[0] == {"HDB"}
+
+
 def test_a_scan_without_the_account_keeps_the_stop_alert_of_a_holding():
     b = basis()
     state = fastbeat.merge_scan(started(b), slow(b, {"HDB": rest(99)},

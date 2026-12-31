@@ -235,3 +235,55 @@ def test_ac39_a_removed_alert_is_not_active_though_the_last_scan_listed_it(confi
     assert not world.loop.state.fast.alerts
     alert = next(a for a in world.overview()["alerts"] if a["kind"] == "to_sell")
     assert alert["active"] is False
+
+
+@pytest.mark.unit
+def test_ac45_the_evening_record_s_close_replaces_the_last_price_read(config):
+    world = _World(config)
+    world.clock = CLOSE - timedelta(minutes=1)
+    world.scan()
+    world.price = 21_900
+    world.beat()
+    daily.write_day(config, "VN30", DAY, "evening", {
+        "closes": {"VNINDEX": 1750.0, "VN30": 1860.0},
+        "account": {"cash": 403_969.0, "positions": {"TCB": {"shares": 433.0, "price": 22_000, "cost": 22_909.0}}}})
+    daily.update_top(config, "VN30", DAY, "evening",
+                     lambda body: {**body, "written_at": f"{DAY}T15:30:00+07:00"})
+    world.clock = CLOSE + timedelta(minutes=45)
+    tile, row = world.tile(), world.row()
+    assert (row["price"], tile["price"], tile["kind"]) == (22_000, 22_000, "close")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("cash", [403_969.0, 23_000.0])
+def test_ac30_a_held_back_buy_changes_nothing_of_a_listing_not_due_to_be_bought(config, cash):
+    """HDB waits for cash (23,000) or is due otherwise; only a due buy may turn into "waits for the stop"."""
+    held = Held("watch", "HDB", "buy_under_stop", "dưới", IN_SESSION, last_read=IN_SESSION)
+    loop, state = _with_fast(config, price=22_450, buys_held={("HDB", "buy_under_stop"): held})
+    state.book["accounts"][0]["cash"] = 1_000.0 if cash < 100_000 else cash
+    before = _hdb(config, loop, replace(state, fast=None))
+    if before["todo"] == "buy":
+        return
+    after = _hdb(config, loop, state)
+    assert (after["todo"], after["waiting_for"]) == (before["todo"], before["waiting_for"])
+
+
+@pytest.mark.unit
+def test_ac39_an_alert_not_yet_written_has_the_time_form_of_the_journal(config):
+    _records(config)
+    loop = _live(config)
+    held = Held("action", "HDB", "stop", "chạm cắt lỗ", IN_SESSION, last_read=IN_SESSION)
+    state = replace(loop.state, fast=replace(fastbeat.FastState.empty(DAY), alerts={("HDB", "stop"): held}))
+    alerts = views.overview(config, "VN30", loop, IN_SESSION, state=state)["alerts"]
+    assert [(a["kind"], a["at"]) for a in alerts] == [("stop", "10:00"), ("in_zone", "09:58"), ("to_sell", "09:56")]
+
+
+@pytest.mark.unit
+def test_ac39_a_held_info_alert_does_not_frame_the_tile(config):
+    """Without the fast state an ``info`` alert leaves ``alert`` false; holding the same one must too."""
+    _records(config)
+    loop = _live(config)
+    held = Held("info", "HDB", "in_zone", "trong vùng mua", IN_SESSION, last_read=IN_SESSION)
+    state = replace(loop.state, fast=replace(fastbeat.FastState.empty(DAY), alerts={("HDB", "in_zone"): held}))
+    assert _hdb(config, loop, replace(state, fast=None))["alert"] is False
+    assert _hdb(config, loop, state)["alert"] is False

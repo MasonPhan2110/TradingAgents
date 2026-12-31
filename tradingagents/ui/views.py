@@ -581,7 +581,9 @@ def signature(config: dict, basket: str, loop, now: datetime) -> tuple:
     state = loop.state if loop is not None else None
     fast = _today_fast(state, day)
     served = _fast_served(fast, now) if fast is not None else (frozenset(), frozenset())
-    return (loop.version if loop is not None else 0, getattr(fast, "rev", 0), served, day,
+    # one change of source, one change here: the beat's own counts of a served set would repeat ``served``
+    scanned = getattr(loop, "slow_version", loop.version) if loop is not None else 0
+    return (scanned, getattr(fast, "data_rev", 0), served, day,
             _phase(now, loop is not None and state.no_session == day), newest)
 
 

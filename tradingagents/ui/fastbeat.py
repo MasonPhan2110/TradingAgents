@@ -54,6 +54,7 @@ class FastState:
     blocked_indices: frozenset[str] = field(default_factory=frozenset)
     served_listings: frozenset[str] = field(default_factory=frozenset)
     served_indices: frozenset[str] = field(default_factory=frozenset)
+    data_rev: int = 0   # as ``rev``, but not raised by the served sets, which ``serving`` tells by the clock
 
     @classmethod
     def empty(cls, day: str, basis: scan.Basis | None = None, *, recorded=(), points=()) -> FastState:
@@ -175,9 +176,9 @@ def _finish(old: FastState, new: FastState, *, force_changed=False) -> FastState
     changed = (_readings_view(new.readings) != _readings_view(old.readings) or
                _indices_view(new.indices) != _indices_view(old.indices) or
                _alerts_view(new.alerts) != _alerts_view(old.alerts) or
-               _alerts_view(new.buys_held) != _alerts_view(old.buys_held) or
-               new.served_listings != old.served_listings or new.served_indices != old.served_indices)
-    return replace(new, rev=old.rev + int(changed or force_changed))
+               _alerts_view(new.buys_held) != _alerts_view(old.buys_held))
+    served = new.served_listings != old.served_listings or new.served_indices != old.served_indices
+    return replace(new, rev=old.rev + int(changed or served or force_changed), data_rev=old.data_rev + int(changed))
 
 
 def _readings_view(readings):

@@ -236,3 +236,78 @@ def test_ac41_a_price_passing_60_seconds_pushes_once_not_again_at_the_next_beat(
 
     events = _events(config, world, [expire, world.beat, lambda: None])
     assert [name for name, _ in events] == ["overview", "chart"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("gone", ["index rows stop ageing", "store unreadable", "row missing", "lunch"])
+def test_ac41_one_change_of_source_pushes_once_whoever_sees_it_first(tmp_path, gone):
+    config = {"results_dir": str(tmp_path), "market_db_path": str(tmp_path / "market.db")}
+    world = _World(config)
+    if gone == "lunch":
+        world.clock = world.clock.replace(hour=11, minute=29, second=40)
+    world.scan()
+    world.beat()
+    stamp, live = world.clock, world.loop._read_live
+
+    def broken(db, symbols, now=None, timeout=0.5):
+        if gone == "store unreadable":
+            raise RuntimeError("database is locked")
+        rows, indices = live(db, symbols, now=now, timeout=timeout)
+        if gone == "row missing":
+            return {}, indices
+        old = {s: {**row, "board_at": stamp.isoformat(), "age": (now - stamp).total_seconds()}
+               for s, row in indices.items()}
+        return rows, old
+
+    def change():
+        if gone == "lunch":
+            world.clock = world.clock.replace(hour=11, minute=30, second=1)
+            return
+        world.loop._read_live = broken
+        if gone == "row missing":
+            world.beat()
+        elif gone == "store unreadable":
+            world.clock += timedelta(seconds=61)
+        else:                       # the listings stay fresh; the indices pass 60 seconds between two beats
+            for _ in range(11):
+                world.beat()
+            world.clock += timedelta(seconds=6)
+
+    def beat():
+        if gone == "lunch":
+            assert not world.loop.fast_tick()
+        else:
+            world.beat()
+
+    events = _events(config, world, [change, beat, beat, lambda: None])
+    assert [name for name, _ in events] == ["overview", "chart"]
+
+
+@pytest.mark.unit
+def test_ac41_a_price_coming_back_after_expiry_pushes_once_more(tmp_path):
+    config = {"results_dir": str(tmp_path), "market_db_path": str(tmp_path / "market.db")}
+    world = _World(config)
+    world.scan()
+    world.beat()
+
+    def expire():
+        world.clock += timedelta(seconds=61)
+
+    events = _events(config, world, [expire, world.beat, world.beat])
+    assert [name for name, _ in events] == ["overview", "chart"] * 2
+
+
+@pytest.mark.unit
+def test_a_scan_that_changes_no_price_still_changes_the_signature(tmp_path):
+    config = {"results_dir": str(tmp_path), "market_db_path": str(tmp_path / "market.db")}
+    world = _World(config)
+    world.scan()
+    world.beat()
+    before = views.signature(config, "VN30", world.loop, world.clock)
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("source down")
+
+    world.loop._run = fail
+    world.scan()
+    assert views.signature(config, "VN30", world.loop, world.clock) != before

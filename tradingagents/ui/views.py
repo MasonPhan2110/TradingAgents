@@ -126,7 +126,7 @@ def scan_status(loop, now: datetime, state: LoopState | None = None) -> dict:
     fast = _today_fast(s, day)
     if fast is not None:
         served, served_indices = _fast_served(fast, now)
-        result["fast"] = {"running": in_session and not fastbeat.time_in_lunch(now), "at": _hm(fast.last_good),
+        result["fast"] = {"running": in_session and not fastbeat.time_in_lunch(now), "at": _hm(_hanoi_at(fast.last_good)) if fast.last_good else None,
                           "listings": {"served": len(served), "total": len(_fast_symbols(fast))},
                           "indices": {"served": len(served_indices), "total": 2}}
     return result
@@ -156,12 +156,8 @@ def account(config: dict, basket: str, loop, now: datetime, moves: dict | None =
     book_today = state is not None and state.book is not None and state.book_at and state.book_at.date() == now.date()
     if book_today and not (evenings and evenings[-1][0] == day):   # a written evening is the final word
         holdings = [pnl.Holding(symbol=r["symbol"], shares=r["shares"], cost=r["cost"],
-                                price=((_fast_reading(fast, r["symbol"], phase).price
-                                        if _fast_reading(fast, r["symbol"], phase) is not None else None) or
-                                       (quotes.get(r["symbol"]) or {}).get("price") or r["price"]),
-                                ref=((_fast_reading(fast, r["symbol"], phase).ref
-                                      if _fast_reading(fast, r["symbol"], phase) is not None else None) or
-                                     (quotes.get(r["symbol"]) or {}).get("ref") or None),
+                                price=(quotes.get(r["symbol"]) or {}).get("price") or r["price"],
+                                ref=(quotes.get(r["symbol"]) or {}).get("ref") or None,
                                 available=r["available"], settling=r["settling"])
                     for r in pnl.holdings_from_book(state.book)]
         cash, as_of, fills_day = pnl.cash_from_book(state.book), state.book_at.isoformat(timespec="minutes"), day
@@ -183,8 +179,10 @@ def account(config: dict, basket: str, loop, now: datetime, moves: dict | None =
                                 ref=(before.get(s) or {}).get("price"))
                     for s, p in (acc.get("positions") or {}).items()]
         cash = acc.get("cash")
+    # the rows of today's record hold the close, which no reading of the session replaces
+    priced = None if evenings and evenings[-1][0] == day else fast
     for holding in holdings:
-        reading = _fast_reading(fast, holding.symbol, phase)
+        reading = _fast_reading(priced, holding.symbol, phase)
         if reading is not None:
             holding.price, holding.ref = reading.price, reading.ref
     # since the reference: a day between them may have no close of its own
@@ -199,7 +197,7 @@ def account(config: dict, basket: str, loop, now: datetime, moves: dict | None =
     fee, tax = guard.Limits.from_config(config).fee_pct, paper.TAX_PCT
     figures = pnl.whatif(holdings, cash, fills, fee, tax, **moves) if moves else pnl.table(holdings, cash, fills, fee, tax)
     for row in figures["rows"]:
-        reading = _fast_reading(fast, row["symbol"], phase)
+        reading = _fast_reading(priced, row["symbol"], phase)
         row["served"] = row["symbol"] in fast_served
         row["as_of"] = _fast_at(reading.read_at) if reading is not None else as_of
     return {"source": source, "as_of": as_of, "ref_as_of": ref_as_of, "message": "",
@@ -343,7 +341,8 @@ def _tiles(config: dict, days: list[tuple[str, dict]], acc: dict, ranking: dict,
             else:
                 kind, as_of = ("close", line_day) if line_day else (acc_kind, acc_at if r else None)
         slow_prices[s] = price
-        reading = _fast_reading(fast, s, phase)
+        closed = s in rows and acc.get("source") == "close" and acc.get("as_of") == day
+        reading = None if closed else _fast_reading(fast, s, phase)
         served = s in _fast_served(fast, now)[0] if fast is not None and now is not None else False
         if reading is not None:
             price, ref, kind, as_of = reading.price, reading.ref, "live" if phase == "open" else "last", _fast_at(reading.read_at)
@@ -353,7 +352,8 @@ def _tiles(config: dict, days: list[tuple[str, dict]], acc: dict, ranking: dict,
                       "cost": r.get("cost"), "weight": r.get("weight"), "alert": False,
                       **{k: r.get(k) for k in _ROW}})
     zones = _zones(ranking, prices)
-    alerting = {a.get("symbol") for a in scans.get("alerts") or [] if a.get("level") in ("action", "watch")}
+    alerting = {a.get("symbol") for a in _marked(scans.get("alerts") or [], scans, phase, fast)
+                if a.get("level") in ("action", "watch")}
     reviewed, reviews = daily.latest_review(days, day)
     morning_of = daily.latest_review(days, day, before_evening=True)[1]
     targets, met = _targets(days, day, ranking)
@@ -362,8 +362,7 @@ def _tiles(config: dict, days: list[tuple[str, dict]], acc: dict, ranking: dict,
     stance = ranking.get("stance") or {}
     for t in tiles:
         s = t["symbol"]
-        t["price"], t["zone"], t["alert"] = prices[s], zones.get(s), s in alerting or (
-            fast is not None and any(item.symbol == s for item in fast.alerts.values()))
+        t["price"], t["zone"], t["alert"] = prices[s], zones.get(s), s in alerting
         pick, review = picks.get(s), reviews.get(s)
         t["action"] = pick.get("action") if pick else None
         t["buy_on"] = int(pick["buy_on"]) if pick and pick.get("buy_on") is not None else None
@@ -381,14 +380,14 @@ def _tiles(config: dict, days: list[tuple[str, dict]], acc: dict, ranking: dict,
         due = scan.todo(pick, review, held=t["held"], share=share, target=target, met=met, planned=bool(stance),
                         cash=(slow_acc or acc).get("cash"), price=slow_price)
         # under the plan's own stop a buy is not to be followed, whatever stop is in force
-        stopped = due == "buy" and None not in (slow_price, t["plan_stop"]) and slow_price <= t["plan_stop"]
-        fast_buy_stopped = fast is not None and any(key[0] == s and key[1] == "buy_under_stop"
-                                                   for key in fast.buys_held)
-        if stopped or (due == "buy" and fast_buy_stopped):
+        stopped = due == "buy" and (
+            (None not in (slow_price, t["plan_stop"]) and slow_price <= t["plan_stop"])
+            or (fast is not None and (s, "buy_under_stop") in fast.buys_held))
+        if stopped:
             due = "wait"
         t["todo"] = due
         t["target"] = target / 100 if target is not None else None
-        t["waiting_for"] = {"kind": "stop"} if stopped or fast_buy_stopped else _waiting_for(pick, stance, met) if due == "wait" else None
+        t["waiting_for"] = {"kind": "stop"} if stopped else _waiting_for(pick, stance, met) if due == "wait" else None
         order, side = orders.get(s), {"buy": "buy", "sell": "sell", "trim": "sell"}.get(due)
         t["order"] = ({"side": side, "shares": order["shares"]}
                       if order and order.get("side") == side and (order.get("shares") or 0) > 0 else None)
@@ -408,28 +407,29 @@ def _tcbs(now: datetime) -> dict:
 
 
 def _marked(alerts: list[dict], scans: dict, phase: str, fast=None) -> list[dict]:
-    """Each alert with whether it still holds: in the session, and raised by the latest scan.
-    A journal without the scan's own list counts them all."""
-    held = scans.get("active")
-    fast_held = fast.alerts if fast is not None else {}
-    result, seen = [], set()
-    for a in alerts:
-        key = (a.get("symbol"), a.get("kind"), a.get("level"))
-        item = fast_held.get(key[:2])
-        marked = {**a, "active": phase == "open" and (item is not None or held is None or
-                    f"{a['symbol']}:{a['kind']}:{a['level']}" in held)}
-        if fast is not None:
-            marked["active"] = phase == "open" and key == (item.symbol, item.kind, item.level) if item else False
-        if fast is not None:
-            marked["holds"] = item.holds if item is not None else None
-        result.append(marked)
-        seen.add(key)
-    for _key, item in fast_held.items():
-        full_key = (item.symbol, item.kind, item.level)
-        if full_key not in seen:
-            result.append({"at": _fast_at(item.at), "level": item.level, "symbol": item.symbol,
-                           "kind": item.kind, "message": item.message, "active": phase == "open",
-                           "holds": item.holds})
+    """The day's alerts in the journal's order, each with whether it still holds in the session. Without the
+    fast beat: raised by the latest scan (a journal without the scan's own list counts them all). With it:
+    held by the beat, and the alerts the journal does not have yet are put in by their time."""
+    if fast is None:
+        held = scans.get("active")
+        return [{**a, "active": phase == "open" and (held is None or f"{a['symbol']}:{a['kind']}:{a['level']}" in held)}
+                for a in alerts]
+    entries = list(alerts)
+    written = {(a.get("symbol"), a.get("kind"), a.get("level")) for a in entries}
+    pending = dict(fast.unwritten)
+    for item in fast.alerts.values():
+        pending.setdefault((item.symbol, item.kind, item.level), {
+            "at": item.at, "level": item.level, "symbol": item.symbol, "kind": item.kind, "message": item.message})
+    for key, entry in sorted(pending.items(), key=lambda pair: (_hanoi_at(pair[1]["at"]), pair[0])):
+        if key not in written:
+            at = _hm(_hanoi_at(entry["at"]))
+            later = (i for i, a in enumerate(entries) if (a.get("at") or "") > at)
+            entries.insert(next(later, len(entries)), {**entry, "at": at})
+    result = []
+    for a in entries:
+        item = fast.alerts.get((a.get("symbol"), a.get("kind")))
+        held = item is not None and item.level == a.get("level")
+        result.append({**a, "active": phase == "open" and held, "holds": item.holds if item is not None else None})
     return result
 
 
@@ -464,7 +464,7 @@ def overview(config: dict, basket: str, loop, now: datetime, *, state: LoopState
             "world": _latest(days, "morning", day).get("world") or [],
             "plan": _plan(ranking, evenings),
             "rerank": list(dict.fromkeys([*last_rerank, *replan])),
-            "alerts": _marked(list(reversed(scans.get("alerts") or [])), scans, phase, fast),
+            "alerts": list(reversed(_marked(scans.get("alerts") or [], scans, phase, fast))),
             "flow_missing": scans.get("missing") if phase == "open" else None,
             "account": {k: acc.get(k) for k in keys},
             "tiles": _tiles(config, days, acc, ranking, day, phase, fast=fast, now=now, slow_acc=slow_acc),
@@ -796,7 +796,7 @@ def chart(config: dict, basket: str, symbol: str, loop, now: datetime, tf: str =
         line, source = scan_line, "scan"
     else:
         line, source = [], "scan"
-    fast_reading = fast.readings.get(symbol) if fast is not None and phase == "open" else None
+    fast_reading = _fast_reading(fast, symbol, phase)
     candle_line = [*line, [_fast_at(fast_reading.read_at)[11:16], fast_reading.price]] if fast_reading else line
     today = {"candle": _candle(candle_line, day), "points": scan_line or line, "source": source} if candle_line else None
     if today and tile["kind"] == "close":       # the record's close, not the last price the line saw

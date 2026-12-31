@@ -1,5 +1,7 @@
 from datetime import datetime, timedelta
 
+import pytest
+
 from tradingagents import scan
 from tradingagents.ui import held_alerts
 
@@ -58,6 +60,103 @@ def test_slow_result_older_than_fast_read_does_not_replace_served_alert():
     state = beat({}, [alert(level="action")], NOW + timedelta(seconds=30))
     state = held_alerts.settle(state, [alert(level="watch")], {"HDB"}, {"HDB"}, NOW, set())
     assert state[("HDB", "stop")].level == "action"
+
+
+SLOW = {"no_quote", "sell_pressure", "bid_dry", "foreign_sell"}
+
+
+def at(seconds):
+    return NOW + timedelta(seconds=seconds)
+
+
+def test_still_active_at_1m55_gone_at_2m5_and_one_true_reading_restarts():
+    state = beat({}, [alert()], NOW)
+    for seconds in range(5, 120, 5):
+        state = beat(state, [], at(seconds))
+    assert ("HDB", "stop") in state  # 1 min 55 s
+    state = beat(state, [alert()], at(120))
+    for seconds in range(125, 240, 5):
+        state = beat(state, [], at(seconds))
+    assert ("HDB", "stop") in state
+    state = beat(state, [], at(245))
+    assert state == {}
+
+
+@pytest.mark.parametrize("kind,level,symbol", [
+    ("stop", "watch", "HDB"), ("in_zone", "info", "HDB"), ("floor", "action", "HDB"),
+    ("move", "watch", "HDB"), ("move", "action", "HDB"), ("cross_cut", "action", "VNINDEX"),
+])
+def test_ten_minutes_of_oscillation_raises_once_and_never_leaves(kind, level, symbol):
+    state, raised = {}, 0
+    for index, seconds in enumerate(range(0, 605, 5)):
+        found = [alert(kind, level, symbol)] if index % 2 == 0 else []
+        new = beat(state, found, at(seconds), read=(symbol,))
+        raised += (symbol, kind) in new and (symbol, kind) not in state
+        state = new
+        assert (symbol, kind) in state
+    assert raised == 1
+
+
+def test_stop_becomes_action_at_the_first_beat_after_1415_without_a_price_change():
+    def found(now):
+        return scan.evaluate(None, {"HDB": {"shares": 100, "cost": 110}}, {"HDB": {"price": 99, "ref": 100}},
+                             {}, {}, {"HDB": {"stop": 100}}, now)[1]
+
+    before, after = datetime(2026, 12, 31, 14, 14, 55), datetime(2026, 12, 31, 14, 15)
+    state = beat({}, found(before), before)
+    assert state[("HDB", "stop")].level == "watch"
+    state = beat(state, found(after), after)
+    assert state[("HDB", "stop")].level == "action"
+
+
+def test_lunch_gap_does_not_count_as_calm():
+    state = beat({}, [alert()], datetime(2026, 12, 31, 11, 29, 50))
+    state = beat(state, [], datetime(2026, 12, 31, 11, 29, 55))
+    state = beat(state, [], datetime(2026, 12, 31, 13, 0))
+    assert ("HDB", "stop") in state
+
+
+def test_time_without_readings_does_not_count_after_leaving_the_fast_beat():
+    state = beat({}, [alert()], NOW)
+    for seconds in range(5, 120, 5):
+        state = beat(state, [], at(seconds))  # 110 s of calm
+    state = beat(state, [], at(120), read=())  # on the fallback
+    state = beat(state, [], at(125))  # served again: 10 s without a reading are not calm
+    assert ("HDB", "stop") in state
+
+
+def test_no_quote_from_a_scan_goes_as_soon_as_a_beat_reads_a_price():
+    state = held_alerts.settle({}, [alert("no_quote")], {"HDB"}, set(), NOW, SLOW)
+    state = beat(state, [], at(5))
+    assert ("HDB", "no_quote") not in state
+
+
+def test_slow_scan_does_not_raise_no_quote_beside_a_served_price():
+    state = held_alerts.settle({}, [alert("no_quote")], {"HDB"}, {"HDB"}, NOW, SLOW)
+    assert ("HDB", "no_quote") not in state
+
+
+@pytest.mark.parametrize("kind", ["sell_pressure", "bid_dry", "foreign_sell"])
+def test_slow_only_alerts_change_with_a_scan_even_when_older_than_the_last_beat(kind):
+    state = beat({}, [alert()], at(30))
+    state = held_alerts.settle(state, [alert(), alert(kind)], {"HDB"}, {"HDB"}, NOW, SLOW)
+    assert ("HDB", kind) in state
+    state = beat(state, [alert(kind)], at(35))
+    assert ("HDB", kind) in state
+
+
+def test_a_missing_price_does_not_count_toward_unblocking_a_buy():
+    state = held_alerts.hold_buys({}, {"HDB": 99}, {"HDB": 100}, NOW)
+    for seconds in range(5, 135, 5):
+        state = held_alerts.hold_buys(state, {}, {"HDB": 100}, at(seconds))
+    assert ("HDB", "buy_under_stop") in state
+
+
+def test_buy_crossing_the_stop_back_and_forth_stays_blocked():
+    state = {}
+    for index, seconds in enumerate(range(0, 605, 5)):
+        state = held_alerts.hold_buys(state, {"HDB": 100 if index % 2 == 0 else 101}, {"HDB": 100}, at(seconds))
+        assert ("HDB", "buy_under_stop") in state
 
 
 def test_hold_buys_requires_two_minutes_above_stop():

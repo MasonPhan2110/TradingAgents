@@ -417,6 +417,26 @@ def test_a_plan_that_drops_a_listing_drops_its_buy_block():
     assert state.buys_held == {}
 
 
+@pytest.mark.parametrize("kind", ["sell_pressure", "bid_dry", "foreign_sell"])
+def test_a_scan_without_the_account_still_gives_the_slow_only_alerts_of_a_held_pick(kind):
+    b = basis()
+    b.watch = SimpleNamespace(picks=[{"symbol": "HDB"}], holdings={"HDB": 5}, triggers=[], stance=None)
+    state = fastbeat.merge_scan(started(b), slow(b, {"HDB": rest(99)}), NOW, object(), set(), [])
+    # The account read fails; the scan still reads HDB as a pick of the plan.
+    blind = scan.Basis(b.watch, {}, None, {}, ["HDB"], {}, {"HDB": later(120).isoformat()})
+    found = scan.Alert("watch", "HDB", kind, "slow")
+    state = fastbeat.merge_scan(state, slow(blind, {"HDB": rest(99)}, alerts=[found]), later(121), None, set(), [])
+    assert ("HDB", kind) in state.alerts
+
+
+def test_a_scan_without_the_account_keeps_the_holdings_of_the_last_good_read():
+    b = basis()
+    state = fastbeat.merge_scan(started(b), slow(b, {"HDB": rest(99)}), NOW, object(), set(), [])
+    blind = scan.Basis(None, {}, None, {}, [], {}, {})
+    state = fastbeat.merge_scan(state, slow(blind), later(120), None, set(), [])
+    assert state.basis.held == b.held
+
+
 def test_a_scan_without_the_account_keeps_the_stop_alert_of_a_holding():
     b = basis()
     state = fastbeat.merge_scan(started(b), slow(b, {"HDB": rest(99)},

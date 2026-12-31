@@ -500,6 +500,21 @@ describe("t425: the chart under the fast beat", () => {
     expect(spoken()).toHaveTextContent("05/11");
   });
 
+  test("AC-47: pointing at today after a price push announces the price on screen", async () => {
+    await open();
+    await push(moved(21700));
+    act(() => mockChart.subscribeCrosshairMove.mock.calls[0][0]({ time: "2026-11-06", sourceEvent: {} }));
+    expect(readout()).toHaveTextContent("Giá 21.700");
+    expect(spoken()).toHaveTextContent("Giá 21.700");
+  });
+
+  test("AC-47: pointing at a today candle that arrived by push announces it", async () => {
+    await open({ ...DATA, today: null });
+    await push(moved(21700));
+    act(() => mockChart.subscribeCrosshairMove.mock.calls[0][0]({ time: "2026-11-06", sourceEvent: {} }));
+    expect(spoken()).toHaveTextContent("Giá 21.700");
+  });
+
   test("AC-46: a push keeps the order filter, the focus, the zoom and the picked session", async () => {
     await open();
     fireEvent.click(button("1 tháng"));

@@ -25,6 +25,18 @@ test("UX-18: the order is computed from the account read after a slow scan", () 
   expect(order()[0]).toBe("HPG");
 });
 
+test("UX-17: a price tick after a slow scan that left the account as it was keeps the order", () => {
+  const scanned = (last_ok: string) => ({ ...overview, scan: { ...overview.scan, last_ok } });
+  const view = render(<Distances real={held} assumed={null} overview={scanned("13:14")} />);
+  const before = order();
+  // the new scan's overview, then its account: the same figures as before
+  view.rerender(<Distances real={held} assumed={null} overview={scanned("13:16")} />);
+  view.rerender(<Distances real={{ ...held, rows: [...held.rows] }} assumed={null} overview={scanned("13:16")} />);
+  // a later fast beat moves one price only
+  view.rerender(<Distances real={patch("HPG", { price: 24900 })} assumed={null} overview={scanned("13:16")} />);
+  expect(order()).toEqual(before);
+});
+
 test("UX-23: a fallback row says \"lúc HH:MM\", as design 2.5 words it", () => {
   const real = patch("VCB", { served: false, as_of: "2026-11-06 13:12" });
   render(<Distances real={real} assumed={null} overview={{ ...overview, scan: { ...overview.scan,

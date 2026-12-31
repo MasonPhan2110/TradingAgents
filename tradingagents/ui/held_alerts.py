@@ -124,7 +124,9 @@ def settle(held: dict[Key, Held], found: Iterable[scan.Alert], covered: Iterable
             if alert.kind not in slow_only and alert.kind != "no_quote"
         ]
         if price_alerts:
-            result = observe(result, price_alerts, {symbol}, now, slow_only)
+            local = {key: item for key, item in result.items() if item.symbol == symbol}
+            updated = observe(local, price_alerts, {symbol}, now, slow_only)
+            result = {key: item for key, item in result.items() if item.symbol != symbol} | updated
     return result
 
 

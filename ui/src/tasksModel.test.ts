@@ -15,7 +15,7 @@ describe("heading", () => {
   test.each<[string, Status, boolean, string, string]>([
     ["lost", base, true, "Mất kết nối tới TradingAgents", idle],
     ["scan failing", failing, false, "Quét giá lỗi 3 lần liên tiếp", idle],
-    ["expired", tcbs({ expired: true, signed_in: false }), false, "TCBS đã hết hạn, tài khoản đang giữ số cũ", "Đọc tài khoản, báo cáo sáng, báo cáo chiều và xếp hạng lại bị chặn tới khi đăng nhập."],
+    ["expired", tcbs({ expired: true, signed_in: false }), false, "TCBS đã hết hạn, đang dừng quét giá", blocked],
     ["signed out", tcbs({ signed_in: false }), false, "Chưa đăng nhập TCBS", blocked],
     ["a morning run", { ...base, run: run("morning") }, false, "Đang chạy báo cáo sáng", "Các lệnh khác chờ tới khi lệnh này xong."],
     ["an analysis", { ...base, run: run("research", { ticker: "HPG.VN" }) }, false, "Đang chạy phân tích HPG", "Các lệnh khác chờ tới khi lệnh này xong."],
@@ -171,7 +171,8 @@ describe("taskRow", () => {
   });
 
   test("an expired TCBS keeps the account wording", () => {
-    expect(heading(tcbs({ expired: true, signed_in: false }), false)).toEqual({
+    const status = { ...tcbs({ expired: true, signed_in: false }), scan: { ...base.scan, fast: { running: true, listings: { served: 30, total: 30 }, indices: { served: 2, total: 2 } } } };
+    expect(heading(status, false)).toEqual({
       title: "TCBS đã hết hạn, tài khoản đang giữ số cũ",
       sub: "Đọc tài khoản, báo cáo sáng, báo cáo chiều và xếp hạng lại bị chặn tới khi đăng nhập.",
     });

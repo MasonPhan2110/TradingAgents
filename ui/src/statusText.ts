@@ -44,7 +44,10 @@ export function dayText({ day, phase }: Status): string | null {
 
 export function priceText({ price, scan }: Status, t: Trouble): Part | null {
   const fast = scan.fast;
-  if (fastServing(fast) && fast?.at) return { text: `Giá đang khớp, cập nhật lúc ${fast.at}${countText(fast)}`, warn: false };
+  if (fastServing(fast) && fast?.at) {
+    if (t && price?.kind === "live") return { text: `Số cũ, quét lúc ${price.at}`, warn: true };
+    return { text: `Giá đang khớp, cập nhật lúc ${fast.at}${countText(fast)}`, warn: false };
+  }
   if (price === undefined) return null;
   if (price === null) return { text: "Chưa quét giá lần nào", warn: false };
   if (price.kind === "close") {
@@ -87,7 +90,7 @@ export function banners(s: StatusState): Banner[] {
   }
   if (status && failing(status.scan)) {
     const { failures, last_try, error } = status.scan;
-    if (fastServing(status.scan.fast)) {
+    if (!lost && fastServing(status.scan.fast)) {
       const since = status.scan.last_ok ?? status.price?.at ?? last_try;
       const suffix = countText(status.scan.fast).replace(/^, /, ", trừ ").replace(/ cập nhật mỗi 2 phút$/, ".");
       found.push({ id: "failing", action: "tasks",
@@ -98,14 +101,14 @@ export function banners(s: StatusState): Banner[] {
     }
   }
   // its time is the price's: scan.last_ok may be yesterday's
-  if (!failing(status?.scan) && status?.scan.stale && status.price?.kind === "live") {
+  if (!lost && !failing(status?.scan) && status?.scan.stale && status.price?.kind === "live") {
     if (status && fastServing(status.scan.fast)) {
       const since = status.scan.last_ok ?? status.price?.at;
       const suffix = countText(status.scan.fast).replace(/^, /, ", trừ ").replace(/ cập nhật mỗi 2 phút$/, ".");
       found.push({ id: "stale", action: "tasks",
         text: `Tài khoản và lệnh khớp là số lúc ${since}, giá vẫn cập nhật${suffix || "."} Bình thường đọc mỗi 2 phút.` });
     } else found.push({ id: "stale", action: "tasks",
-      text: `Số liệu đã cũ. Lần quét gần nhất lúc ${status?.scan.last_ok ?? status?.price?.at}, bình thường giá cập nhật mỗi 5 giây, tài khoản mỗi 2 phút.` });
+      text: `Số liệu đã cũ. Lần quét gần nhất lúc ${status?.price?.at}, bình thường giá cập nhật mỗi 5 giây, tài khoản mỗi 2 phút.` });
   }
   return found;
 }

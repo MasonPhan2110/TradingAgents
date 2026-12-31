@@ -101,7 +101,7 @@ test("banners: each one's words and action", () => {
   expect(banners(state(scan(failing)))).toEqual([{ id: "failing", action: "tasks",
     text: "Quét giá lỗi 3 lần liên tiếp, lần cuối lúc 10:48: timeout" }]);
   expect(banners(state(scan({ stale: true })))).toEqual([{ id: "stale", action: "tasks",
-    text: "Số liệu đã cũ. Lần quét gần nhất lúc 13:14, bình thường giá cập nhật mỗi 5 giây, tài khoản mỗi 2 phút." }]);
+    text: "Số liệu đã cũ. Lần quét gần nhất lúc 10:42, bình thường giá cập nhật mỗi 5 giây, tài khoản mỗi 2 phút." }]);
 });
 
 test.each([null, "", undefined])("banners: a scan error of %j leaves a full sentence", (error) =>

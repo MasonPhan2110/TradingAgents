@@ -24,16 +24,17 @@ export function when(at: string, day: string | undefined): string {
 export function heading(status: Status, lost: boolean): { title: string; sub: string } {
   const { tcbs, run } = status;
   const fault = trouble({ status, lost, lastOk: null, refresh: () => {} });
+  const listingsServed = Boolean(status.scan.fast?.running !== false && (status.scan.fast?.listings?.served ?? 0) > 0);
   const running = isRunning(run);
   const title = fault === "lost" ? "Mất kết nối tới TradingAgents"
     : fault === "failing" ? `Quét giá lỗi ${status.scan.failures} lần liên tiếp`
-    : tcbs.expired ? "TCBS đã hết hạn, tài khoản đang giữ số cũ"
+    : tcbs.expired ? (listingsServed ? "TCBS đã hết hạn, tài khoản đang giữ số cũ" : "TCBS đã hết hạn, đang dừng quét giá")
     : !tcbs.signed_in ? "Chưa đăng nhập TCBS"
     : running ? `Đang chạy ${what(run!.command, run!.ticker?.split(".")[0])}`
     : tcbs.seconds_left !== null && tcbs.seconds_left < 3600
       ? `TCBS sắp hết hạn, còn ${minutesText(Math.floor(tcbs.seconds_left / 60))}`
     : "Hệ thống sẵn sàng, không có lệnh đang chạy";
-  const sub = tcbs.expired ? "Đọc tài khoản, báo cáo sáng, báo cáo chiều và xếp hạng lại bị chặn tới khi đăng nhập."
+  const sub = tcbs.expired ? (listingsServed ? "Đọc tài khoản, báo cáo sáng, báo cáo chiều và xếp hạng lại bị chặn tới khi đăng nhập." : "Quét giá, báo cáo sáng, báo cáo chiều và xếp hạng lại bị chặn tới khi đăng nhập.")
     : signedOut(status) ? "Quét giá, báo cáo sáng, báo cáo chiều và xếp hạng lại bị chặn tới khi đăng nhập."
     : running ? "Các lệnh khác chờ tới khi lệnh này xong."
     : "Mỗi lúc chỉ chạy một lệnh. Lệnh đã chạy thì không hủy được.";
@@ -86,7 +87,7 @@ function scanNote(task: Task, status: Status, at: string | null): string {
   if (task.phase === "after") return "Hết phiên";
   if (task.phase === "before") return "Bắt đầu lúc 09:00";
   const fast = status.scan.fast;
-  const served = fast && fast.running !== false && ((fast.listings?.served ?? 0) + (fast.indices?.served ?? 0) > 0);
+  const served = fast && fast.running !== false && (fast.listings?.served ?? 0) > 0;
   return `${served ? "Giá mỗi 5 giây, tài khoản mỗi 2 phút" : "Mỗi 2 phút"}${at ? `, gần nhất ${at}` : ""}`;
 }
 

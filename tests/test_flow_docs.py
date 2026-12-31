@@ -39,3 +39,21 @@ def test_live_check_records_safe_replacements_without_secrets():
         assert term.casefold() in text.casefold(), term
     assert "token" not in text.casefold() and "cổ phiếu đang giữ" not in text.casefold()
 
+
+@pytest.mark.unit
+def test_guide_today_screen_section_places_the_new_alerts():
+    """AC-49: 3m says where the three alerts appear on Hôm nay."""
+    section = _read("HUONG_DAN.md").split("\n## 3m.")[1].split("\n## 3n.")[0]
+    row = next(line for line in section.splitlines() if line.startswith("| Cần xem bây giờ"))
+    assert "bên mua cạn" in row
+    assert "bán mạnh" in row or "bán chủ động" in row
+    assert "ngoại bán ròng" in section
+
+
+@pytest.mark.unit
+def test_live_check_holds_the_flow_entry_and_card_lines_themselves():
+    """AC-48: the record shows the evening entry and one card's flow lines, not only test names."""
+    text = _read("docs/office/t420/live-check.md")
+    assert "Latest session " in text and "Foreign room" in text
+    assert "Nguồn:" in text
+

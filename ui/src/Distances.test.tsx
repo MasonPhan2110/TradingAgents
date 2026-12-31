@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, describe, expect, test } from "vitest";
 import type { Account, AccountRow } from "./api";
 import Distances from "./Distances";
-import { held } from "./fixtures";
+import { held, overview } from "./fixtures";
 
 afterEach(cleanup);
 
@@ -14,6 +14,23 @@ const rows = () => within(screen.getByRole("list")).getAllByRole("listitem");
 const row = (symbol: string) => rows().find((r) => r.dataset.symbol === symbol)!;
 const order = () => rows().map((r) => r.dataset.symbol);
 const mark = (symbol: string, name: string) => row(symbol).querySelector<HTMLElement>(`.scale-${name}`)!;
+
+test("UX-18: the order is computed from the account read after a slow scan", () => {
+  const scanned = (last_ok: string) => ({ ...overview, scan: { ...overview.scan, last_ok } });
+  const view = render(<Distances real={held} assumed={null} overview={scanned("13:14")} />);
+  expect(order()[0]).toBe("VCB");
+  // the overview of the new scan arrives first; the account is fetched after it
+  view.rerender(<Distances real={held} assumed={null} overview={scanned("13:16")} />);
+  view.rerender(<Distances real={patch("HPG", { price: 24900 })} assumed={null} overview={scanned("13:16")} />);
+  expect(order()[0]).toBe("HPG");
+});
+
+test("UX-23: a fallback row says \"lúc HH:MM\", as design 2.5 words it", () => {
+  const real = patch("VCB", { served: false, as_of: "2026-11-06 13:12" });
+  render(<Distances real={real} assumed={null} overview={{ ...overview, scan: { ...overview.scan,
+    fast: { running: true, at: "13:14", listings: { served: 4, total: 5 }, indices: { served: 0, total: 2 } } } }} />);
+  expect(within(row("VCB")).getByText("lúc 13:12")).toBeInTheDocument();
+});
 
 test("a row", () => {
   show();

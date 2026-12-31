@@ -250,3 +250,52 @@ def test_capital_counts_a_held_listing_that_is_on_the_fallback():
     finally:
         scan.evaluate = real
     assert seen == [1_000 + 10 * 99 + 1_000 * 100]
+
+
+def test_an_unchanged_row_stays_served_up_to_sixty_seconds():
+    rows, indices = {"HDB": quote()}, {"VNINDEX": index()}
+    state = fastbeat.beat(started(), rows, indices, NOW)
+    state = fastbeat.beat(state, rows, indices, later(60))
+    assert state.serving(later(60)) == ({"HDB"}, {"VNINDEX"})
+
+
+def test_a_slow_scan_leaves_fresh_websocket_readings_served():
+    state = fastbeat.beat(started(), {"HDB": quote()}, {"VNINDEX": index()}, NOW)
+    state = fastbeat.merge_scan(state, slow(basis()), later(5), object(), set(), [])
+    assert state.serving(later(5)) == ({"HDB"}, {"VNINDEX"})
+
+
+def test_an_index_with_no_row_is_on_the_fallback_and_the_other_is_not():
+    state = fastbeat.beat(started(), {}, {"VNINDEX": index(), "VN30": index(value=1_280)}, NOW)
+    state = fastbeat.beat(state, {}, {"VN30": index(at=later(5), value=1_280)}, later(5))
+    assert state.serving(later(5))[1] == {"VN30"}
+
+
+def test_the_slow_scan_updates_the_value_of_a_fallback_index():
+    state = fastbeat.beat(started(), {}, {"VNINDEX": index()}, NOW)
+    bar = {"VNINDEX": {"last": 1_100, "prev": 1_200, "change": -1 / 12, "date": DAY}}
+    state = fastbeat.merge_scan(state, slow(basis(), indices=bar), later(120), object(), set(), [])
+    assert state.indices["VNINDEX"].last == 1_100
+
+
+def test_a_late_slow_scan_does_not_bring_back_an_older_index_alert():
+    state = fastbeat.beat(started(), {}, {"VNINDEX": index(at=later(30), value=1_200)}, later(30))
+    old = scan.Alert("action", "VNINDEX", "fall", "old")
+    state = fastbeat.merge_scan(state, slow(basis(), alerts=[old]), later(35), object(), set(), [])
+    assert ("VNINDEX", "fall") not in state.alerts
+
+
+def test_a_new_price_from_the_slow_scan_changes_the_revision():
+    state = fastbeat.merge_scan(started(), slow(basis(), {"HDB": rest(105)}), NOW, object(), set(), [])
+    newer = slow(basis(), {"HDB": rest(106)})
+    assert fastbeat.merge_scan(state, newer, later(120), object(), set(), []).rev > state.rev
+
+
+def test_a_scan_without_the_account_keeps_the_stop_alert_of_a_holding():
+    b = basis()
+    state = fastbeat.merge_scan(started(b), slow(b, {"HDB": rest(99)},
+                                alerts=[scan.Alert("watch", "HDB", "stop", "under")]), NOW, object(), set(), [])
+    assert ("HDB", "stop") in state.alerts
+    blind = scan.Basis(None, {}, None, {}, [], {}, {})
+    state = fastbeat.merge_scan(state, slow(blind), later(120), None, set(), [])
+    assert ("HDB", "stop") in state.alerts

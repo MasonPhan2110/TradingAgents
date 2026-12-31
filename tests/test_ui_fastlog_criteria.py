@@ -5,7 +5,7 @@ from pathlib import Path
 from threading import Thread
 from types import SimpleNamespace
 
-from tradingagents import daily, rank, scan
+from tradingagents import daily, market_stream, rank, scan
 from tradingagents.ui import fastlog
 from tradingagents.ui.scanloop import ScanLoop
 
@@ -207,3 +207,21 @@ def test_a_failed_write_does_not_leave_the_journal_marked_as_being_written(tmp_p
     market.price = 20_000
     market.beat()
     assert market.loop.journal_mark[1] is not None or market.loop.journal_mark == (None, None)
+
+
+def test_24_beats_over_a_real_market_db_leave_it_the_journal_and_the_warehouse_unchanged(tmp_path):
+    market = Market(tmp_path)
+    at = (NOW + timedelta(seconds=5)).isoformat()
+    store = market_stream.Store(market.config)
+    store.write(latest=[{"symbol": "TCB", "day": DAY, "price": 20_000, "reference": 20_500, "ceiling": 23_000,
+                         "floor": 18_000, "board_at": at, "record_at": at}])
+    store._conn.close()
+    path = Path(market.config["market_db_path"])
+    market.loop._read_live = market_stream.live_state
+    market.beat()
+    assert [a["kind"] for a in market.alerts()].count("stop") == 1
+
+    before = market.files(), path.stat().st_mtime_ns, path.read_bytes()
+    for _ in range(24):
+        market.beat()
+    assert (market.files(), path.stat().st_mtime_ns, path.read_bytes()) == before

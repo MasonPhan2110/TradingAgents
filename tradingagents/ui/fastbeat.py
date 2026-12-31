@@ -188,18 +188,26 @@ def beat(state: FastState, rows: dict[str, dict] | None, index_rows: dict[str, d
         blocked.update(set(state.readings) - set(rows))
     for symbol, row in (rows or {}).items():
         reading = _quote(row, now)
-        if reading is not None and _newer(readings.get(symbol), reading):
-            readings[symbol] = reading
+        if reading is not None:
+            if _newer(readings.get(symbol), reading):
+                readings[symbol] = reading
             blocked.discard(symbol)
-        elif rows is not None:
+        else:
             blocked.add(symbol)
     for symbol, row in (index_rows or {}).items():
         reading = _index(row, state.basis.index_prev.get(symbol), state.day, now)
-        if reading is not None and _newer(indices.get(symbol), reading):
-            indices[symbol] = reading
+        if reading is not None:
+            if _newer(indices.get(symbol), reading):
+                indices[symbol] = reading
             blocked_indices.discard(symbol)
-        elif index_rows is not None:
+        else:
             blocked_indices.add(symbol)
+    if index_rows is not None:
+        if not index_rows:
+            blocked_indices.update(state.indices)
+        elif any(_index(row, state.basis.index_prev.get(symbol), state.day, now) is not None
+                 for symbol, row in index_rows.items()):
+            blocked_indices.update(set(state.indices) - set(index_rows))
     candidate = replace(state, readings=readings, indices=indices,
                         blocked=frozenset(blocked), blocked_indices=frozenset(blocked_indices),
                         last_good=now if rows is not None and index_rows is not None else state.last_good)
@@ -233,8 +241,12 @@ def merge_scan(state: FastState, result, now: datetime, book, recorded, points) 
                                                        for symbol in [pick.get("symbol")] if symbol}
     readings = {symbol: item for symbol, item in state.readings.items() if symbol in followed}
     indices = {symbol: item for symbol, item in state.indices.items() if symbol in INDEXES}
+    scan_at = _scan_time(result, now)
     for symbol, quote in (getattr(result, "quotes", {}) or {}).items():
         read_at = _parse_at(basis.read_at.get(symbol), now)
+        if readings.get(symbol) is not None and readings[symbol].source == "websocket" and \
+                _timestamps(readings[symbol].read_at, scan_at)[0] > _timestamps(readings[symbol].read_at, scan_at)[1]:
+            continue
         if quote.get("price") is None:
             continue
         item = Reading(quote["price"], quote.get("ref"), quote.get("ceil"), quote.get("floor"), read_at,
@@ -245,8 +257,7 @@ def merge_scan(state: FastState, result, now: datetime, book, recorded, points) 
     for symbol, item in (getattr(result, "indices", {}) or {}).items():
         if item.get("last") is None:
             continue
-        if symbol in served_indices or (indices.get(symbol) is not None and
-                                        indices[symbol].source == "websocket" and indices[symbol].date == state.day):
+        if symbol in served_indices or item.get("date", state.day) < state.day:
             continue
         reading = IndexReading(item["last"], item.get("prev"), item.get("change"), item.get("date", state.day), now, "rest")
         if _newer(indices.get(symbol), reading):
@@ -261,17 +272,18 @@ def merge_scan(state: FastState, result, now: datetime, book, recorded, points) 
     merged = replace(state, basis=basis, readings=readings, indices=indices, range=ranges, last_good=now,
                      recorded=frozenset(recorded or ()))
     served, served_indices = merged.serving(now)
-    scan_at = _scan_time(result, now)
     scan_alerts = [alert for alert in (getattr(result, "alerts", ()) or ())
-                   if not (alert.symbol in served and alert.kind not in scan.SLOW_ONLY and
+                   if not (alert.symbol in served | served_indices and alert.kind not in scan.SLOW_ONLY and
                            _newer_fast_alert(merged, alert.symbol, scan_at))]
-    covered = set(basis.symbols) | set(basis.held) | set(INDEXES)
+    preserved_held = set(state.basis.held) if book is None and state.basis is not None else set()
+    covered = (set(basis.symbols) | set(basis.held) | set(INDEXES)) - preserved_held
     alerts = held_alerts.settle(merged.alerts, scan_alerts, covered, served, now, scan.SLOW_ONLY)
     alerts = {key: item for key, item in alerts.items()
-              if item.symbol in covered}
-    merged = replace(merged, alerts=alerts)
-    merged = beat(merged, {}, {}, now)
-    return merged
+              if item.symbol in covered | preserved_held}
+    served_now, indices_now = merged.serving(now)
+    return _finish(state, basis=basis, readings=readings, indices=indices, range=ranges,
+                   last_good=now, recorded=frozenset(recorded or ()), alerts=alerts,
+                   served_listings=served_now, served_indices=indices_now)
 
 
 def _record_new(recorded, unwritten, alerts, now):
@@ -291,10 +303,7 @@ def _parse_at(value, now: datetime) -> datetime:
         try:
             return datetime.fromisoformat(value)
         except ValueError:
-            try:
-                return datetime.strptime(f"{now.date().isoformat()} {value}", "%Y-%m-%d %H:%M")
-            except ValueError:
-                pass
+            pass
     return now
 
 
@@ -309,5 +318,5 @@ def _scan_time(result, now: datetime) -> datetime:
 
 
 def _newer_fast_alert(state: FastState, symbol: str, scan_at: datetime) -> bool:
-    reading = state.readings.get(symbol)
+    reading = state.readings.get(symbol) or state.indices.get(symbol)
     return reading is not None and _timestamps(reading.read_at, scan_at)[0] > _timestamps(reading.read_at, scan_at)[1]

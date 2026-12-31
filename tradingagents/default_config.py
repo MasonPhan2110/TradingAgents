@@ -36,6 +36,7 @@ _ENV_OVERRIDES = {
     "TRADINGAGENTS_GOOGLE_THINKING_LEVEL":   "google_thinking_level",
     "TRADINGAGENTS_OPENAI_REASONING_EFFORT": "openai_reasoning_effort",
     "TRADINGAGENTS_ANTHROPIC_EFFORT":        "anthropic_effort",
+    "TRADINGAGENTS_MARKET_STREAM":        "market_stream",
 }
 
 
@@ -111,6 +112,9 @@ def build_default_config() -> dict:
         "warehouse_path": os.getenv("TRADINGAGENTS_WAREHOUSE_PATH") or os.path.join(_TRADINGAGENTS_HOME, "data", "tradingagents.db"),
         # One-minute bars and trade tapes kept by `tradingagents collect`; a record, not derived: it cannot be rebuilt.
         "market_db_path": os.getenv("TRADINGAGENTS_MARKET_DB_PATH") or os.path.join(_TRADINGAGENTS_HOME, "data", "market.db"),
+        # Follow the session over TCBS's websockets beside `tradingagents ui` (see market_stream.py);
+        # the command `tradingagents stream` runs whatever this says.
+        "market_stream": True,
         # Optional cap on the number of resolved memory log entries. When set,
         # the oldest resolved entries are pruned once this limit is exceeded.
         # Pending entries are never pruned. None disables rotation entirely.

@@ -59,6 +59,7 @@ GOOD = {
     "TELEGRAM_ALLOWED_USERS": ["123, 456", "7"],
     "TRADINGAGENTS_UI_ALLOWED_HOSTS": ["a.example.com, b.example.org"],
     "TRADINGAGENTS_CHECKPOINT_ENABLED": ["true", "FALSE", "1", "0"],
+    "TRADINGAGENTS_MARKET_STREAM": ["true", "FALSE", "1", "0"],
 }
 BAD = {
     "TRADINGAGENTS_MAX_TOOL_ROUNDS": ["abc", "1.5", ""],
@@ -67,6 +68,7 @@ BAD = {
     "TELEGRAM_ALLOWED_USERS": ["12,abc", "1,,2"],
     "TRADINGAGENTS_UI_ALLOWED_HOSTS": ["bad host", "a.com,,b.com", "http://a.com"],
     "TRADINGAGENTS_CHECKPOINT_ENABLED": ["yes", "2"],
+    "TRADINGAGENTS_MARKET_STREAM": ["yes", "2"],
 }
 
 

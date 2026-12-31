@@ -366,8 +366,55 @@ tradingagents collect --status                           # xem đã lưu đượ
   - `mismatch` ("lệch ngày hoặc khối lượng"): ghi ngày khác, khối lượng không khớp với nến, phiên chưa đóng, hoặc danh sách thỏa thuận giống hệt ngày trước; không lưu.
 
   Phần đã `ok` thì chạy lại không hỏi TCBS nữa; các trạng thái khác được thử lại. Kết quả kém hơn không ghi đè dữ liệu đã lưu.
-- **Nơi lưu:** `~/.tradingagents/data/market.db` (SQLite), gồm bảng `bars_1m`, `ticks`, `collect_runs` và bốn bảng mới: `flow_15m` (cung cầu 15 phút), `flow_ratio_1d` (một tháng tỷ lệ), `day_summary` (tổng kết ngày), `put_through` (thỏa thuận). Giá và giá trị tính bằng VND, khối lượng bằng cổ phiếu, tỷ lệ từ 0 đến 1, số không biết để trống. Dữ liệu này **không dựng lại được** và đã nằm trong `tradingagents backup`.
+- **Nơi lưu:** `~/.tradingagents/data/market.db` (SQLite), gồm bảng `bars_1m`, `ticks`, `collect_runs` và bốn bảng mới: `flow_15m` (cung cầu 15 phút), `flow_ratio_1d` (một tháng tỷ lệ), `day_summary` (tổng kết ngày), `put_through` (thỏa thuận); lệnh `stream` (mục 3i-2) ghi thêm `stream_latest`, `stream_index_latest`, `stream_1m`, `stream_index_1m`. Giá và giá trị tính bằng VND, khối lượng bằng cổ phiếu, tỷ lệ từ 0 đến 1, số không biết để trống. Dữ liệu này **không dựng lại được** và đã nằm trong `tradingagents backup`.
 - **`collect --status`** không gửi request nào. Ngoài bảng nến và lệnh khớp, bảng "Cung cầu, khối ngoại và thỏa thuận" cho biết theo từng ngày: số mã có cung cầu, số mã có khối ngoại và room, số sàn đã trả lời, số thỏa thuận (3 sàn và 0 thỏa thuận là hôm đó không có; 0 sàn là chưa thu), và số mã có tỷ lệ từ tháng.
+
+---
+
+## 3i-2. Theo dõi trong phiên qua websocket: `stream`
+
+Giữ hai kết nối websocket của TCBS suốt phiên (bảng giá và khớp lệnh) và ghi vào `market.db`, để scan, rank hay phân tích một mã đọc được dữ liệu đang chạy mà không mở thêm kết nối. Lệnh chỉ đọc từ TCBS, không đặt lệnh, không gọi model.
+
+```bash
+tradingagents login tcbs                        # cần token còn hạn
+tradingagents stream VN30 --portfolio tcbs      # rổ VN30 và các mã đang giữ, chạy tới khi Ctrl+C
+tradingagents stream                            # chỉ rổ VN30
+tradingagents ui                                # giao diện web, kèm luồng này chạy nền
+```
+
+**Lưu những gì** (giá và giá trị bằng VND, khối lượng bằng cổ phiếu, số không biết để trống):
+
+| Bảng trong `market.db` | Nội dung |
+|---|---|
+| `stream_latest` | Trạng thái mới nhất mỗi mã: giá, 3 mức mua và bán, trần/sàn/tham chiếu, khối ngoại, room, mua/bán chủ động lũy kế |
+| `stream_index_latest` | Trạng thái mới nhất của VNINDEX và VN30 |
+| `stream_1m` | Mỗi mã mỗi phút: giá, khối lượng, mua/bán chủ động của phút, độ lệch sổ lệnh (từ -1 đến 1), khối ngoại lũy kế |
+| `stream_index_1m` | Mỗi chỉ số mỗi phút: điểm, thay đổi, khối lượng, giá trị, số mã tăng giảm |
+
+Không ghi từng tin và không ghi vào `ticks`: `collect` (mục 3i) vẫn là nguồn đầy đủ của từng lệnh khớp, vẫn chạy sau 15:00 như cũ.
+
+**Dữ liệu này không dựng lại được:** TCBS không gửi lại phần đã qua của phiên, kể cả sau khi nối lại. Đoạn nào không nhận được thì mất. Các bảng nằm trong `tradingagents backup`.
+
+**Khi nào chạy:** chỉ nối trong phiên (ngày làm việc 09:00 đến 15:00), giữ qua nghỉ trưa; ngoài phiên, cuối tuần thì ngủ và tự nối khi đến phiên. Từ 09:20, nếu cả hai luồng đã sống 5 phút mà chưa có gì của hôm nay thì coi là ngày nghỉ.
+
+**Với `ui`:** luồng chạy nền cạnh vòng quét, mặc định bật, theo rổ VN30 và các mã đang giữ. Muốn tắt thì đặt `TRADINGAGENTS_MARKET_STREAM=false` (trong `.env` hoặc màn Cài đặt) rồi khởi động lại `ui`. Cài đặt này không ảnh hưởng lệnh `stream`. Luồng lỗi thì giao diện và vòng quét vẫn chạy.
+
+**Một kết nối cho mỗi token:** TCBS khuyên như vậy, nên chỉ một tiến trình trên máy giữ kết nối, bằng file khóa `~/.tradingagents/tcbs-stream.lock`. Chạy `stream` lần hai thì nó báo và thoát; `ui` mở khi đã có tiến trình khác giữ thì vẫn mở bình thường và tự nối khi tiến trình kia dừng. Tiến trình chết thì khóa tự nhả, không phải xóa file. Khóa **không chặn được máy khác** (ví dụ Raspberry Pi) dùng cùng token: tự bảo đảm chỉ một máy chạy.
+
+**Đăng nhập lại:** token hết hạn hoặc bị từ chối thì luồng ngừng và báo cần `tradingagents login tcbs`. Đăng nhập ở terminal khác là nó tự nối lại trong khoảng 30 giây, không phải khởi động lại. Nếu đang đặt biến môi trường `TCBS_TOKEN` thì biến này được ưu tiên: bỏ hoặc thay nó rồi khởi động lại.
+
+**Khoảng mất dữ liệu trông thế nào** (không nội suy):
+
+- Phút **yên ắng** (có theo dõi, không khớp lệnh nào): có dòng, `volume` = 0.
+- Phút **mất dữ liệu**: `volume`, `buy_volume`, `sell_volume` để trống (NULL), hoặc không có dòng khi cả hai luồng đều mất. Cột lấy từ luồng nào đang mất thì để trống.
+- Nghỉ trưa và ngoài phiên không có dòng.
+- Một luồng im lặng quá 30 giây được coi là mất và nối lại.
+
+Trong code, đọc bằng `market_stream.latest` / `latest_indices` (dòng quá 60 giây bị bỏ) và `minutes` / `index_minutes` theo mã và ngày.
+
+**Trên terminal** chỉ có một dòng cho mỗi sự kiện (theo dõi mã nào, đã kết nối, mất, nối lại, ngủ đến khi nào, cần đăng nhập). Khi dừng bằng Ctrl+C, nếu đã từng kết nối thì có thêm dòng `Khung tin lạ/hỏng: ...` đếm số tin không đọc được.
+
+Đã kiểm chứng thật ngày 29/12/2026 (13:31 đến 13:35): hai luồng mở cùng lúc được. **Chưa thấy:** phiên ATO/ATC, nghỉ trưa, trước 09:00, ngày lễ, token hết hạn khi đang nối, mã đang giữ ngoài HOSE. Lệnh này cũng chưa được chạy thật trọn một phiên.
 
 ---
 
@@ -447,7 +494,7 @@ Dữ liệu được chia thành 3 lớp:
 
 | Lớp | Ở đâu | Đặc điểm |
 |---|---|---|
-| **Gốc** (sự kiện thật) | `~/.tradingagents/logs/journal/VN30/<ngày>.json`, `logs/paper/VN30.json`, `logs/rankings/`, `research/`, `memory/`, `data/market.db`, log từng lần phân tích | Không dựng lại được, cần sao lưu. Ghi an toàn (file tạm → fsync → đổi tên, có khóa khi ghi), có `schema_version`. Chạy lại `morning`/`evening` trong ngày thì 5 lần chạy trước được giữ ở `morning_runs`/`evening_runs` |
+| **Gốc** (sự kiện thật) | `~/.tradingagents/logs/journal/VN30/<ngày>.json`, `logs/paper/VN30.json`, `logs/rankings/`, `research/`, `memory/`, `data/market.db` (kể cả bốn bảng `stream_latest`, `stream_index_latest`, `stream_1m`, `stream_index_1m`), log từng lần phân tích | Không dựng lại được, cần sao lưu. Ghi an toàn (file tạm → fsync → đổi tên, có khóa khi ghi), có `schema_version`. Chạy lại `morning`/`evening` trong ngày thì 5 lần chạy trước được giữ ở `morning_runs`/`evening_runs` |
 | **Dẫn xuất** | `~/.tradingagents/data/tradingagents.db` (SQLite) | Dựng lại được từ lớp gốc. Tự cập nhật sau mỗi lần `morning`/`scan`/`evening` |
 | **Trình bày và dữ liệu tạm** | `logs/reports/` (trang HTML), `cache/` | Xóa thoải mái. Bản markdown trong `final_reports/` vẫn giữ cho DocGraph |
 
@@ -484,6 +531,8 @@ tradingagents ui --open                                 # http://127.0.0.1:8700
 ```
 
 Mở trang không kèm đường dẫn (hoặc đường dẫn lạ) thì vào **Hôm nay**.
+
+Trong phiên, `ui` còn chạy nền luồng websocket của TCBS và ghi bảng giá, khớp lệnh, cung cầu theo phút vào `market.db` ([mục 3i-2](#3i-2-theo-dõi-trong-phiên-qua-websocket-stream)); tắt bằng `TRADINGAGENTS_MARKET_STREAM=false`.
 
 **Cài đặt qua web** (`GET`, `PUT`, `DELETE /api/settings`): đọc thì masked (khóa bí mật chỉ hiện dạng che, không bao giờ rõ). Ghi (`PUT`/`DELETE /api/settings/<TÊN>`) chỉ được từ chính máy chạy dịch vụ (127.0.0.1 / localhost), kèm header `X-TradingAgents-Settings: 1`; qua tên miền công khai (kể cả đã qua Cloudflare Access) sẽ bị từ chối 403. Muốn cho phép ghi từ xa phải đặt rõ `TRADINGAGENTS_UI_SETTINGS_REMOTE_WRITES` (mặc định tắt). Khóa đang được đặt trong `.env` hoặc biến môi trường thì không sửa được từ web (409): hãy xóa nó khỏi `.env` (hoặc môi trường) trước.
 
@@ -944,6 +993,13 @@ Mỗi ô là một lượt phân tích đầy đủ, tốn token. Kết quả ch
 | StockTwits HTTPError, Reddit refused | Nguồn Mỹ không có mã Việt Nam và bị chặn mạng; mã `.VN` đã tự dùng F319 |
 | `PDF report not written` | Cài Google Chrome hoặc `pip install weasyprint` |
 | `no score: too few factors` trong `screen` | Mã thiếu dữ liệu giá hoặc báo cáo; không phải lỗi |
+| `Một tiến trình khác đang giữ kết nối TCBS` | Đã có `stream` hoặc `ui` chạy trên máy này; dùng tiến trình đó hoặc dừng nó |
+| `Chưa đăng nhập TCBS` / `TCBS không nhận phiên đăng nhập` khi chạy `stream` | Chạy `tradingagents login tcbs`; luồng tự nối lại. Kiểm tra cả biến `TCBS_TOKEN` |
+| `Mất kết nối ... đang nối lại` | Mạng hoặc TCBS ngắt; tự nối lại, đoạn mất để trống |
+| `Không đọc được rổ` / `Không đọc được tài khoản` | TCBS không trả lời; luồng tự thử lại (rổ mỗi phút, tài khoản mỗi 10 phút) |
+| `Hôm nay không có giao dịch (ngày nghỉ)` | Không nhận được gì của hôm nay; nếu thật ra có phiên thì khởi động lại lệnh |
+| `Luồng dữ liệu TCBS không chạy được` / `đã dừng` trong `ui` | Giao diện vẫn chạy; xem lỗi ghi kèm rồi khởi động lại `ui` |
+| `Storing the stream failed` | `market.db` đang bị khóa lâu hoặc đĩa đầy; dòng chưa ghi được giữ trong bộ nhớ và ghi lại sau, đừng tắt lệnh trước khi thấy `Đã ghi lại được` |
 
 ---
 

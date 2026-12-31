@@ -45,8 +45,9 @@ function Alerts({ o, open, toggle }: { o: Overview; open: boolean; toggle: () =>
             ))}
           </div>
           <ul>
-            {shown.map((a, i) => (
-              <li key={i}>
+            {shown.map((a) => (
+              // newest first: keyed by the alert, so a new one does not take over the link that has the focus
+              <li key={`${a.at} ${a.symbol} ${a.kind} ${a.level} ${a.message}`}>
                 <span>{a.at}</span>
                 <span><Chip level={a.level} /></span>
                 <span>
@@ -160,9 +161,10 @@ export function TodayView({ overview: o, status }: { overview: Overview; status:
     order.current = { key: listKey, list: rawList };
   else order.current = { key: listKey, list: keepOrder(order.current.list, rawList) };
   const list = order.current.list;
-  const focused = useRef<string | null>(null);
-  const activeRow = document.activeElement?.closest<HTMLElement>("[data-symbol]");
-  if (activeRow?.dataset.symbol) focused.current = activeRow.dataset.symbol;
+  // The row link (or the row a deep link marked) that has the focus as this update renders. Read afresh each time:
+  // only this update can have moved it, and a focus the person has since put elsewhere is theirs.
+  const had = document.activeElement?.matches("[data-symbol], [data-symbol] a.code")
+    ? (document.activeElement as HTMLElement) : null;
   const { query, revision } = useHashParams();
 
   // a deep link first opens what it points into, then marks it once that is drawn
@@ -187,17 +189,22 @@ export function TodayView({ overview: o, status }: { overview: Overview; status:
     if (el) return highlight(el);
   }, [jump]);
 
+  // a row that moves is taken out of the page, which drops its focus
   useLayoutEffect(() => {
-    const symbol = focused.current;
-    if (!symbol) return;
+    if (!had || document.activeElement === had) return;
+    const symbol = had.closest<HTMLElement>("[data-symbol]")!.dataset.symbol!;
     const group = list.find((g) => g.tiles.some((t) => t.symbol === symbol));
     if (!group) return;
-    const closed = group.id === "hold" && !holdOpen;
-    const target = closed
-      ? document.querySelector<HTMLButtonElement>(`#group-${group.id}`)?.previousElementSibling?.querySelector<HTMLButtonElement>("button")
-      : document.querySelector<HTMLElement>(`[data-symbol="${symbol}"] a.code`);
-    if (target) target.focus({ preventScroll: true });
-  }, [listKey, holdOpen, list]);
+    let target: HTMLElement | null;
+    if (group.id === "hold" && !holdOpen) {
+      target = document.querySelector(`[aria-controls="group-${group.id}"]`);
+    } else {
+      target = document.querySelector(`[data-symbol="${symbol}"]`);
+      if (had.matches("a")) target = target!.querySelector("a.code");
+      else target!.tabIndex = -1;
+    }
+    target?.focus({ preventScroll: true });
+  });
 
   const { title, sub } = headline(o, kill, list.flatMap((g) => g.tiles.map((t) => t.symbol)));
   if (isEmpty(o)) {

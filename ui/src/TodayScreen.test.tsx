@@ -206,6 +206,36 @@ describe("layout", () => {
     expect(toggle).toHaveFocus();
   });
 
+  test("a group's button keeps the focus through later pushes after a link moved into its closed group", () => {
+    const calm = [held("TCB"), held("VCB", { todo: "sell" })];
+    const moved = () => data({ alerts: [], tiles: [held("TCB"), held("VCB")] });
+    const view = show(data({ alerts: [], tiles: calm }));
+    fireEvent.click(button("Thu gọn"));
+    within(row("VCB")).getByRole("link", { name: "VCB" }).focus();
+    view.rerender(<TodayView overview={moved()} status={status} />);
+    fireEvent.click(button("Mở ra"));
+    view.rerender(<TodayView overview={moved()} status={status} />);
+    expect(button("Thu gọn")).toHaveFocus();
+  });
+
+  test("a new alert does not change which alert the focused link in the list belongs to", () => {
+    const view = show(data({ alerts: [ALERTS[1]] }));
+    fireEvent.click(button("Xem 1 cảnh báo hôm nay"));
+    const link = within(section("alerts")).getByRole("link", { name: ALERTS[1].symbol });
+    link.focus();
+    view.rerender(<TodayView overview={data({ alerts: [ALERTS[0], ALERTS[1]] })} status={status} />);
+    expect(link).toHaveFocus();
+    expect(link).toHaveTextContent(ALERTS[1].symbol);
+  });
+
+  test("a row a deep link focused keeps the focus when it changes group", () => {
+    const view = show(data({ alerts: [] }));
+    row("MWG").tabIndex = -1;
+    row("MWG").focus();
+    view.rerender(<TodayView overview={data({ alerts: [{ ...ALERTS[0], symbol: "MWG" }] })} status={status} />);
+    expect(row("MWG")).toHaveFocus();
+  });
+
   test("the focus returns without scrolling", () => {
     const view = show(data({ alerts: [] }));
     within(row("MWG")).getByRole("link", { name: "MWG" }).focus();

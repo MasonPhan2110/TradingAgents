@@ -586,6 +586,20 @@ describe("t425: the chart under the fast beat", () => {
     expect(screen.queryByText(/giá quét mỗi 2 phút|giá cập nhật mỗi 5 giây/)).toBeNull();
   });
 
+  test("AC-53: at lunch a listing not served still says 2 minutes, whatever the candle's source", async () => {
+    const lunch = "2026-11-06T12:00:00+07:00";
+    await open({ ...DATA, now: lunch, tile: { ...TILE, served: false }, today: { ...chartData.today!, source: "bars" } },
+      { ...OVERVIEW, now: lunch, phase: "open" });
+    expect(screen.getByText("giá quét mỗi 2 phút")).toBeInTheDocument();
+  });
+
+  test("UX-28: on a day without a session there is no line about the beats", async () => {
+    const holiday = "2026-11-06T10:00:00+07:00";
+    await open({ ...DATA, now: holiday, tile: { ...TILE, kind: "close", served: false }, today: null },
+      { ...OVERVIEW, now: holiday, phase: "none" });
+    expect(screen.queryByText(/giá quét mỗi 2 phút|giá cập nhật mỗi 5 giây/)).toBeNull();
+  });
+
   test("UX-15: a new alert's chip in the head is followed by \"Mới\"", async () => {
     await mocks({ ...DATA, alerts: [] }, { ...OVERVIEW, now: "2026-11-06T13:14:00+07:00", alerts: [] });
     render(<NewsProvider><Chart symbol="TCB" back={BACK} /></NewsProvider>);

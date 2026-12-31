@@ -44,6 +44,14 @@ test("UX-23: a fallback row says \"lúc HH:MM\", as design 2.5 words it", () => 
   expect(within(row("VCB")).getByText("lúc 13:12")).toBeInTheDocument();
 });
 
+test("UX-23: a fallback row priced from an earlier day's record never shows \"lúc\" without a time", () => {
+  // signed out in the morning: the rows come from yesterday's record, whose as_of is a date only
+  const real = patch("VCB", { served: false, as_of: "2026-11-05" });
+  render(<Distances real={real} assumed={null} overview={{ ...overview, scan: { ...overview.scan,
+    fast: { running: true, at: "09:14", listings: { served: 4, total: 5 }, indices: { served: 0, total: 2 } } } }} />);
+  expect(row("VCB").textContent).not.toMatch(/lúc(?! \d\d:\d\d)/);
+});
+
 test("a row", () => {
   show();
   const vcb = row("VCB");

@@ -49,7 +49,8 @@ def test_analysis_does_not_appear_in_ui_until_collect_adopts_it(config, monkeypa
             return cls.at
 
     monkeypatch.setattr(collect, "datetime", Clock)
-    prior_at = EVENING.replace(hour=15, minute=10).isoformat()
+    # As collect writes it: this machine's time, without an offset.
+    prior_at = EVENING.replace(hour=15, minute=10).astimezone().replace(tzinfo=None).isoformat()
     if prior:
         with closing(collect.connect(config)) as conn, conn:
             conn.execute("INSERT INTO collect_runs VALUES ('FPT', ?, 'ticks', 'ok', 1, 1, NULL, ?)",
@@ -64,7 +65,7 @@ def test_analysis_does_not_appear_in_ui_until_collect_adopts_it(config, monkeypa
         assert next(task for task in tasks["tasks"] if task["id"] == "collect")["at"] == task_at
         assert tasks["activity"] == activity
 
-    check_views({"day": PREVIOUS, "at": prior_at} if prior else None, prior_at if prior else None,
+    check_views({"day": PREVIOUS, "at": prior_at} if prior else None, views._local(prior_at).isoformat() if prior else None,
                 [{"at": "15:10", "kind": "collect", "symbols": 1}] if prior else [])
 
     Clock.at = EVENING.replace(hour=17).astimezone().replace(tzinfo=None)

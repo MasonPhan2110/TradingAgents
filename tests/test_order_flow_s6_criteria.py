@@ -81,7 +81,7 @@ def test_signed_out_with_only_another_listing_stored_is_unavailable(monkeypatch,
 def test_live_list_identical_to_the_stored_floor_list_is_not_used(tmp_path):
     config = _config(tmp_path)
     conn = collect.connect(config)
-    for seq, floor in enumerate(tcbs_market.FLOORS):
+    for floor in tcbs_market.FLOORS:
         conn.execute("INSERT INTO put_through VALUES (?, '2026-11-05', 0, 'FPT', 100, 10, 1000, '10:00:00', 1000)",
                      (floor,))
     conn.commit()

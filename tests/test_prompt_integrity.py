@@ -68,8 +68,12 @@ def test_market_analyst_prompt_uses_order_flow_as_dated_context():
 def test_order_flow_tool_is_only_offered_to_the_market_analyst():
     import inspect
 
-    from tradingagents.agents.analysts import fundamentals_analyst, market_analyst, news_analyst
-    from tradingagents.agents.analysts import sentiment_analyst
+    from tradingagents.agents.analysts import (
+        fundamentals_analyst,
+        market_analyst,
+        news_analyst,
+        sentiment_analyst,
+    )
 
     assert "get_order_flow" in {tool.name for tool in market_analyst.TOOLS}
     assert all("get_order_flow" not in {tool.name for tool in analyst.TOOLS}

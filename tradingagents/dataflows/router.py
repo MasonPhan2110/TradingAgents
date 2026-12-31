@@ -6,6 +6,7 @@ from tradingagents.dataflows.errors import (
     VendorNotConfiguredError,
     VendorUnavailableError,
 )
+from tradingagents.dataflows.order_flow import get_order_flow as get_tcbs_order_flow
 from tradingagents.dataflows.vendors.alpha_vantage import (
     get_balance_sheet as get_alpha_vantage_balance_sheet,
     get_cashflow as get_alpha_vantage_cashflow,
@@ -31,7 +32,6 @@ from tradingagents.dataflows.vendors.tcbs import (
     get_indicators as get_tcbs_indicators,
     get_stock_data as get_tcbs_stock_data,
 )
-from tradingagents.dataflows.order_flow import get_order_flow as get_tcbs_order_flow
 from tradingagents.dataflows.vendors.vnnews import get_news as get_vnnews_news
 from tradingagents.dataflows.vendors.vnstock_source import (
     get_balance_sheet as get_vnstock_balance_sheet,

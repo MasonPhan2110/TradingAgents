@@ -82,8 +82,8 @@ def _everything(conn):
 def _dump(path, tables):
     conn = sqlite3.connect(path)
     try:
-        schema = conn.execute("SELECT name, sql FROM sqlite_master WHERE tbl_name IN (%s) AND sql IS NOT NULL "
-                              "ORDER BY name" % ",".join("?" * len(tables)), tables).fetchall()
+        schema = conn.execute("SELECT name, sql FROM sqlite_master WHERE tbl_name IN ({}) AND sql IS NOT NULL "
+                              "ORDER BY name".format(",".join("?" * len(tables))), tables).fetchall()
         return schema, [conn.execute(f"SELECT * FROM {t}").fetchall() for t in tables]
     finally:
         conn.close()

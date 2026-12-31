@@ -1,7 +1,8 @@
 import re
 from html.parser import HTMLParser
+from pathlib import Path
 
-text = open('docs/office/t420/design/mockup.html').read()
+text = Path('docs/office/t420/design/mockup.html').read_text()
 stack, bad = [], []
 
 

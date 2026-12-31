@@ -3,8 +3,16 @@
 import pytest
 
 from tradingagents import collect
-from tradingagents.dataflows.order_flow import _Data, _average_price, _build, _large_trades, _order_book, _price_levels, _put_through, _stored
-
+from tradingagents.dataflows.order_flow import (
+    _average_price,
+    _build,
+    _Data,
+    _large_trades,
+    _order_book,
+    _price_levels,
+    _put_through,
+    _stored,
+)
 
 TRADES = [
     {"day": "2026-11-06", "price": 10_000, "volume": 20_000, "side": "BU"},

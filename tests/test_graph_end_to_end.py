@@ -256,9 +256,9 @@ def test_full_run_continues_when_real_order_flow_has_no_data(tmp_path, monkeypat
     """The real order-flow implementation cannot prevent either market report."""
     from tradingagents import rank
     from tradingagents.dataflows import order_flow
+    from tradingagents.dataflows.date_window import get_current_date
     from tradingagents.dataflows.errors import VendorNotConfiguredError
     from tradingagents.dataflows.vendors import tcbs
-    from tradingagents.dataflows.date_window import get_current_date
 
     live_day = get_current_date()
     live_datetime = datetime.fromisoformat(live_day).replace(hour=20)

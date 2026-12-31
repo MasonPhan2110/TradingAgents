@@ -177,9 +177,10 @@ def read(config: dict, symbols, day: str, *, before: bool = False, now: datetime
             stream_pairs = [(symbol, session) for symbol, window_days in days_with_windows.items()
                             for session in sessions if session not in window_days]
             if "stream_1m" in tables and stream_pairs:
-                conditions = " OR ".join("(symbol = ? AND day = ?)" for _ in stream_pairs)
+                # Not a chain of ORs: SQLite refuses an expression over 1000 deep, about 48 listings.
+                pairs = ", ".join("(?, ?)" for _ in stream_pairs)
                 pair_params = tuple(value for pair in stream_pairs for value in pair)
-                for row in conn.execute(f"SELECT * FROM stream_1m WHERE {conditions}", pair_params):
+                for row in conn.execute(f"SELECT * FROM stream_1m WHERE (symbol, day) IN (VALUES {pairs})", pair_params):
                     data[row["symbol"]].minutes.append(dict(row, source="stream"))
         results = {}
         for symbol, item in data.items():
@@ -192,8 +193,8 @@ def read(config: dict, symbols, day: str, *, before: bool = False, now: datetime
             foreign = order_flow._foreign(item, latest, closed)
             useful = not _missing(active) or not _missing(foreign)
             close = next((r.get("close") for r in item.summaries if r.get("day") == latest and r.get("close") is not None), None)
-            results[symbol] = dict(symbol=symbol, day=latest, active=active, groups=groups, foreign=foreign,
-                                   close=close, has=useful and _fresh_enough(latest, day))
+            results[symbol] = {"symbol": symbol, "day": latest, "active": active, "groups": groups, "foreign": foreign,
+                                   "close": close, "has": useful and _fresh_enough(latest, day)}
         basket_day = max((r["day"] for r in results.values() if r.get("has")), default=None)
         return Flow(results=results, requested=requested, basket_day=basket_day, day_totals=day_results)
     except Exception as exc:

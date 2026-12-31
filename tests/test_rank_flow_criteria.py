@@ -21,20 +21,20 @@ def _book():
                            cash=500_000_000, currency="VND")
 
 
-def _run(ranked, **kwargs):
+def _run(ranked, **kwargs):  # noqa: F811
     return rank.run("VN30", as_of=AS_OF, top=3, size=4, config=ranked.config, book=_book(), context=False, **kwargs)
 
 
-def _card_prompts(ranked):
+def _card_prompts(ranked):  # noqa: F811
     prompts = ranked.quick.prompts
     return {s: next(p for p in prompts if f"first-look card for {s}.VN" in p) for s in [*BASKET, HELD]}
 
 
-def _cio_prompt(ranked):
+def _cio_prompt(ranked):  # noqa: F811
     return next(p for p in reversed(ranked.deep.prompts) if p.startswith("You are the Chief Investment Officer"))
 
 
-def _strategist_prompt(ranked):
+def _strategist_prompt(ranked):  # noqa: F811
     return next(p for p in ranked.deep.prompts if p.startswith("You are the Market Strategist"))
 
 
@@ -42,11 +42,11 @@ def _report(result):
     return "\n".join(p.read_text() for p in sorted(result.report_path.rglob("*.md")) if p.name != "complete_report.md")
 
 
-def _lines(ranked, symbol):
+def _lines(ranked, symbol):  # noqa: F811
     return money_flow.read(ranked.config, [symbol], AS_OF).lines(symbol)
 
 
-def test_every_card_holds_its_flow_lines_and_the_note(ranked):
+def test_every_card_holds_its_flow_lines_and_the_note(ranked):  # noqa: F811
     make_market_db(ranked.config, symbols=[*BASKET, HELD], days=DAYS)
     _run(ranked)
     for symbol, prompt in _card_prompts(ranked).items():
@@ -56,7 +56,7 @@ def test_every_card_holds_its_flow_lines_and_the_note(ranked):
         assert money_flow.MISSING_ONE not in prompt
 
 
-def test_the_committee_and_cio_read_each_listing_s_flow_next_to_its_figures(ranked):
+def test_the_committee_and_cio_read_each_listing_s_flow_next_to_its_figures(ranked):  # noqa: F811
     make_market_db(ranked.config, symbols=[*BASKET, HELD], days=DAYS)
     result = _run(ranked)
     brief = _cio_prompt(ranked)
@@ -71,7 +71,7 @@ def test_the_committee_and_cio_read_each_listing_s_flow_next_to_its_figures(rank
     assert len(committee) == 4 and all(f"- Money flow: {HEADING}" in p for p in committee)
 
 
-def test_the_strategist_and_the_report_hold_the_basket_summary(ranked):
+def test_the_strategist_and_the_report_hold_the_basket_summary(ranked):  # noqa: F811
     make_market_db(ranked.config, symbols=[*BASKET, HELD], days=DAYS)
     result = _run(ranked)
     summary = money_flow.read(ranked.config, [*BASKET, HELD], AS_OF).summary(BASKET)
@@ -83,7 +83,7 @@ def test_the_strategist_and_the_report_hold_the_basket_summary(ranked):
     assert report.index("**Index trend and breadth**") < report.index(summary)
 
 
-def test_one_listing_without_flow_says_so_in_its_card_and_block_only(ranked):
+def test_one_listing_without_flow_says_so_in_its_card_and_block_only(ranked):  # noqa: F811
     make_market_db(ranked.config, symbols=[s for s in BASKET if s != "HPG"] + [HELD], days=DAYS)
     result = _run(ranked)
     prompts = _card_prompts(ranked)
@@ -120,7 +120,7 @@ def test_the_regime_without_flow_is_today_s_plus_one_line():
 
 
 @pytest.mark.parametrize("stance", [True, False])
-def test_a_basket_without_flow_is_said_once_and_the_ranking_completes(ranked, stance):
+def test_a_basket_without_flow_is_said_once_and_the_ranking_completes(ranked, stance):  # noqa: F811
     result = _run(ranked, stance=stance)
     assert result.decision is not None and result.json_path.is_file()
     assert _cio_prompt(ranked).count(money_flow.MISSING_ALL) == 1
@@ -132,7 +132,7 @@ def test_a_basket_without_flow_is_said_once_and_the_ranking_completes(ranked, st
     assert said == 1
 
 
-def test_flow_changes_no_score_share_order_or_guard_decision(tmp_path, ranked, monkeypatch):
+def test_flow_changes_no_score_share_order_or_guard_decision(tmp_path, ranked, monkeypatch):  # noqa: F811
     written = []
     write_report = rank.write_report
     monkeypatch.setattr(rank, "write_report", lambda result, rows, *rest:
@@ -174,7 +174,7 @@ def _raising_lines(monkeypatch):
 
 
 @pytest.mark.parametrize("failure", ["damaged", "read", "lines"])
-def test_a_failure_reading_flow_ends_as_the_missing_data_case(ranked, monkeypatch, failure):
+def test_a_failure_reading_flow_ends_as_the_missing_data_case(ranked, monkeypatch, failure):  # noqa: F811
     if failure == "damaged":
         _damaged(ranked.config)
     else:
@@ -187,7 +187,7 @@ def test_a_failure_reading_flow_ends_as_the_missing_data_case(ranked, monkeypatc
 
 
 @pytest.mark.parametrize("held", [False, True])
-def test_a_basket_with_flow_is_never_said_to_have_none_in_the_brief(ranked, held):
+def test_a_basket_with_flow_is_never_said_to_have_none_in_the_brief(ranked, held):  # noqa: F811
     # VIC is in the basket, dropped by its card, so never shortlisted; it is the only listing with data.
     make_market_db(ranked.config, symbols=["VIC"], days=DAYS)
     book = _book()

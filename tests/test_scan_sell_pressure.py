@@ -62,7 +62,7 @@ def test_missing_line_combines_selling_and_book_with_three_symbols_each():
     rows = [{"symbol": symbol, "price": 102, "stop": 100} for symbol in ("AAA", "BBB", "CCC", "DDD")]
     incomplete = _morning_minutes()
     incomplete.pop(15)
-    minutes = {symbol: incomplete for symbol in ("AAA", "BBB", "CCC", "DDD")}
+    minutes = dict.fromkeys(("AAA", "BBB", "CCC", "DDD"), incomplete)
     live = {row["symbol"]: {"price": 102, "floor": 100, "bids": None, "asks": None} for row in rows}
 
     _alerts, missing = scan.flow_alerts(rows, live, DAY, OPEN, minutes)

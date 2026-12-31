@@ -882,8 +882,7 @@ def collect(
     """Keep the day's one-minute bars, trade tapes, supply and demand by investor group, foreign trading and
     room, and put-through deals in their own SQLite file. Run it after the close: TCBS serves them for the current
     day only. Paced, and safe to run again: it carries on where it stopped."""
-    from tradingagents import collect as collector
-    from tradingagents import collect_summary
+    from tradingagents import collect as collector, collect_summary
     from tradingagents.dataflows.config import get_config
 
     config = get_config()

@@ -1,12 +1,11 @@
-from datetime import datetime
 import sqlite3
 import time
+from datetime import datetime
 
 import pytest
 
 from tradingagents import collect
 from tradingagents.dataflows import order_flow
-
 
 DAY = "2026-11-06"
 

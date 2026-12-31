@@ -1,10 +1,14 @@
-from datetime import datetime, timedelta
 import threading
+from datetime import datetime, timedelta
 
 import pytest
 
 from tradingagents.dataflows import order_flow
-from tradingagents.dataflows.errors import NoMarketDataError, VendorNotConfiguredError, VendorUnavailableError
+from tradingagents.dataflows.errors import (
+    NoMarketDataError,
+    VendorNotConfiguredError,
+    VendorUnavailableError,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -464,7 +468,7 @@ def test_build_filters_rest_put_through_to_analysed_listing(monkeypatch, tmp_pat
     monkeypatch.setattr(collect, "fetch_flow", lambda *args: collect.Item("FPT", day, "flow_15m", "empty", "", [], 0))
     monkeypatch.setattr(collect, "fetch_month", lambda *args: collect.Item("FPT", day, "flow_ratio_1d", "empty", "", [], 0))
     monkeypatch.setattr(collect, "fetch_ticks", lambda *args: collect.Item("FPT", day, "ticks", "empty", "", [], 0))
-    statuses = {floor: "ok" for floor in tcbs_market.FLOORS}
+    statuses = dict.fromkeys(tcbs_market.FLOORS, "ok")
 
     def floor_rows(floor, session):
         symbols = {"HOSE": [("FPT", 100, 10, 1000, "10:00:00", 1000)],
@@ -645,7 +649,7 @@ def test_clients_share_eight_per_second_pacing_across_threads(monkeypatch):
     for thread in threads:
         thread.join()
     assert len(sent) == 10
-    assert all(later - earlier >= 0.125 for earlier, later in zip(sorted(sent), sorted(sent)[1:]))
+    assert all(later - earlier >= 0.125 for earlier, later in zip(sorted(sent), sorted(sent)[1:], strict=False))
 
 
 def test_live_intraday_day_comes_from_dated_bars_and_board(monkeypatch, tmp_path):
@@ -1067,9 +1071,9 @@ def test_off_hours_latest_proven_session_includes_a_later_board(
         ("XYZ", "2026-11-04 14:59", "2026-11-04", 1, 1, 1, 1, 100),
     ])
     calls = []
-    row = dict(symbol="XYZ", reference=100, open=None, high=None, low=None, price=100, average=None,
-               volume=0, value=0, foreign_buy=0, foreign_sell=0, foreign_room=50,
-               bids=[dict(price=None, volume=None)] * 3, asks=[dict(price=None, volume=None)] * 3)
+    row = {"symbol": "XYZ", "reference": 100, "open": None, "high": None, "low": None, "price": 100, "average": None,
+               "volume": 0, "value": 0, "foreign_buy": 0, "foreign_sell": 0, "foreign_room": 50,
+               "bids": [{"price": None, "volume": None}] * 3, "asks": [{"price": None, "volume": None}] * 3}
 
     def board(**kwargs):
         calls.append(kwargs["tickers"])
@@ -1088,7 +1092,7 @@ def test_off_hours_latest_proven_session_includes_a_later_board(
     if expected == board_day:
         assert flow["foreign"]["day"] == board_day
         assert flow["foreign"]["buy_volume"] == 0
-        assert flow["foreign"]["room"] == dict(day=board_day, source="board", volume=50)
+        assert flow["foreign"]["room"] == {"day": board_day, "source": "board", "volume": 50}
     else:
         assert "missing" in flow["foreign"]
         assert "board dated" in flow["foreign"].get("day_missing", "")
@@ -1116,7 +1120,7 @@ def test_newer_stored_session_wins_over_older_bar_date(monkeypatch, tmp_path):
 def test_put_through_status_from_prior_day_does_not_prove_zero_today():
     from tradingagents.dataflows.vendors.tcbs_market import FLOORS
 
-    statuses = {floor: "ok" for floor in FLOORS}
+    statuses = dict.fromkeys(FLOORS, "ok")
     data = order_flow._Data(sessions=["2026-11-06"], floor_statuses=statuses, floor_status_day="2026-11-05")
     part = order_flow._put_through(data, "2026-11-06")
     assert "missing" in part

@@ -35,7 +35,7 @@ import pytest
 from websockets.client import ClientProtocol
 from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosedError, InvalidStatus, InvalidURI
-from websockets.frames import OP_BINARY, OP_TEXT, Frame
+from websockets.frames import Frame, Opcode
 from websockets.http11 import Response
 from websockets.protocol import OPEN, Protocol, Side
 from websockets.sync import client as sync_client
@@ -615,7 +615,7 @@ def test_the_real_connection_has_no_automatic_ping_takes_large_messages_and_does
     assert kwargs["max_size"] >= 16 * 1024 * 1024
     caplog.set_level("DEBUG")
     wire = Protocol(Side.CLIENT, state=OPEN, logger=kwargs["logger"])
-    wire.send_frame(Frame(OP_TEXT, connection.sent[0].encode()))
+    wire.send_frame(Frame(Opcode.TEXT, connection.sent[0].encode()))
     assert caplog.records == []
     assert kwargs["logger"] not in logging.Logger.manager.loggerDict.values()
     assert kwargs["logger"].parent is None
@@ -1122,7 +1122,7 @@ def test_a_refused_subscription_warns_and_reading_goes_on(signed_in, caplog):
 # --- the library's own connection, over a local socket pair (no network) ----------
 
 
-@pytest.mark.parametrize("opcode", [OP_TEXT, OP_BINARY])
+@pytest.mark.parametrize("opcode", [Opcode.TEXT, Opcode.BINARY])
 def test_bytes_that_are_not_utf8_are_skipped_on_the_same_real_connection(
         signed_in, monkeypatch, opcode):
     ours, server = socket.socketpair()
@@ -1135,8 +1135,8 @@ def test_bytes_that_are_not_utf8_are_skipped_on_the_same_real_connection(
             ours, protocol, ping_interval=kwargs["ping_interval"], close_timeout=0.1))
         # There is no handshake here; without a response the library rejects every frame.
         connections[-1].response = Response(101, "Switching Protocols", Headers())
-        for frame in (Frame(OP_TEXT, ACCEPTED.encode()), Frame(opcode, b"s|1|\xff"),
-                      Frame(OP_TEXT, BID.encode())):
+        for frame in (Frame(Opcode.TEXT, ACCEPTED.encode()), Frame(opcode, b"s|1|\xff"),
+                      Frame(Opcode.TEXT, BID.encode())):
             server.sendall(frame.serialize(mask=False))
         return connections[-1]
 
@@ -1423,7 +1423,7 @@ def _library_over_socketpair(monkeypatch, answer=None, *, gone=False):
             ours, protocol, ping_interval=kwargs["ping_interval"], close_timeout=0.1)
         connection.response = Response(101, "Switching Protocols", Headers())
         if answer:
-            server.sendall(Frame(OP_TEXT, answer.encode()).serialize(mask=False))
+            server.sendall(Frame(Opcode.TEXT, answer.encode()).serialize(mask=False))
         if gone:
             server.close()
         send = connection.send

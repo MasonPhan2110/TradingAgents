@@ -66,13 +66,12 @@ def _columns(db, table):
 def test_the_tables_have_the_contract_s_keys_and_columns(store, db):
     store.write()
     book = [f"{side}{i}_{what}" for side in ("bid", "ask") for i in (1, 2, 3) for what in ("price", "volume")]
-    index = "value change volume_total value_total advances declines unchanged ceilings floors".split()
+    index = ["value", "change", "volume_total", "value_total", "advances", "declines", "unchanged", "ceilings", "floors"]
     expected = {
-        "stream_latest": (["symbol"], "day price change volume_total value_total ceiling floor reference".split()
-                          + book + "foreign_buy foreign_sell foreign_room buy_total sell_total record_at board_at history_at".split()),
+        "stream_latest": (["symbol"], ["day", "price", "change", "volume_total", "value_total", "ceiling", "floor", "reference"]
+                          + book + ["foreign_buy", "foreign_sell", "foreign_room", "buy_total", "sell_total", "record_at", "board_at", "history_at"]),
         "stream_index_latest": (["code"], ["day", "change_percent", *index, "record_at", "board_at"]),
-        "stream_1m": (["symbol", "day", "time"], "price volume volume_total buy_volume sell_volume buy_total sell_total "
-                                                 "imbalance foreign_buy foreign_sell".split()),
+        "stream_1m": (["symbol", "day", "time"], ["price", "volume", "volume_total", "buy_volume", "sell_volume", "buy_total", "sell_total", "imbalance", "foreign_buy", "foreign_sell"]),
         "stream_index_1m": (["code", "day", "time"], index),
     }
     for table, (key, others) in expected.items():

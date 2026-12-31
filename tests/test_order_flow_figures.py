@@ -45,8 +45,8 @@ def test_active_uses_window_volumes_and_marks_only_the_current_window(store):
     window(conn, "2026-11-06", 7_000, 1, group="shark")
     window(conn, "2026-11-05", 2_000, 100, "09:30:00")
     day = build(config)["active"]["day"]
-    assert day == dict(day="2026-11-06", source="bsa-ext", buy_volume=400, sell_volume=600,
-                       net_volume=-200, buy_ratio=0.4)
+    assert day == {"day": "2026-11-06", "source": "bsa-ext", "buy_volume": 400, "sell_volume": 600,
+                       "net_volume": -200, "buy_ratio": 0.4}
     result = build(config)
     assert result["provisional"] is True
     assert [(row["time"], row["unfinished"]) for row in result["intraday"]["windows"]] == [
@@ -139,11 +139,11 @@ def test_foreign_lookbacks_keep_a_known_zero_and_room_older_than_twenty_sessions
     insert(conn, "day_summary", days[22], foreign_room=-25)
 
     foreign = build(config)["foreign"]
-    assert foreign["net_5"] == dict(net_volume=-20, sessions=2, wanted=5, missing=3,
-                                    first_day=days[5], last_day=days[1], source="day_summary")
-    assert foreign["net_20"] == dict(net_volume=30, sessions=3, wanted=20, missing=17,
-                                     first_day=days[20], last_day=days[1], source="day_summary")
-    assert foreign["room"] == dict(day=days[22], volume=-25, source="day_summary")
+    assert foreign["net_5"] == {"net_volume": -20, "sessions": 2, "wanted": 5, "missing": 3,
+                                    "first_day": days[5], "last_day": days[1], "source": "day_summary"}
+    assert foreign["net_20"] == {"net_volume": 30, "sessions": 3, "wanted": 20, "missing": 17,
+                                     "first_day": days[20], "last_day": days[1], "source": "day_summary"}
+    assert foreign["room"] == {"day": days[22], "volume": -25, "source": "day_summary"}
 
 
 def test_foreign_reports_missing_nets_when_no_closed_session_has_both_sides(store):
@@ -155,7 +155,7 @@ def test_foreign_reports_missing_nets_when_no_closed_session_has_both_sides(stor
     foreign = build(config)["foreign"]
     assert foreign["net_volume"] == 50
     assert foreign["sessions"] == []
-    assert foreign["room"] == dict(day="2026-11-05", volume=0, source="day_summary")
+    assert foreign["room"] == {"day": "2026-11-05", "volume": 0, "source": "day_summary"}
     for wanted in (5, 20):
         assert foreign[f"net_{wanted}"]["missing"]
 
@@ -202,10 +202,10 @@ def test_each_group_counts_only_real_volumes_within_both_lookbacks(store):
     groups = build(config)["groups"]
     for group, multiplier in [("sheep", 1), ("wolf", 2), ("shark", -1)]:
         assert groups[group]["net_volume"] == multiplier
-        assert groups[group]["net_5"] == dict(net_volume=12 * multiplier, sessions=3, wanted=5, missing=2,
-                                              first_day=days[5], last_day=days[1], source="bsa-ext")
-        assert groups[group]["net_20"] == dict(net_volume=19 * multiplier, sessions=4, wanted=20, missing=2,
-                                               first_day=days[6], last_day=days[1], source="bsa-ext")
+        assert groups[group]["net_5"] == {"net_volume": 12 * multiplier, "sessions": 3, "wanted": 5, "missing": 2,
+                                              "first_day": days[5], "last_day": days[1], "source": "bsa-ext"}
+        assert groups[group]["net_20"] == {"net_volume": 19 * multiplier, "sessions": 4, "wanted": 20, "missing": 2,
+                                               "first_day": days[6], "last_day": days[1], "source": "bsa-ext"}
 
 
 def test_groups_are_missing_when_the_store_has_only_monthly_ratios(store):
@@ -229,8 +229,8 @@ def test_closed_stream_volumes_take_precedence_over_monthly_ratio(store):
     for wanted in (5, 20):
         average = active[f"avg_{wanted}"]
         assert average.pop("buy_ratio") == pytest.approx(0.6)
-        assert average == dict(sessions=2, wanted=wanted, missing=0,
-                               first_day="2026-11-04", last_day="2026-11-05", source="stream")
+        assert average == {"sessions": 2, "wanted": wanted, "missing": 0,
+                               "first_day": "2026-11-04", "last_day": "2026-11-05", "source": "stream"}
 
 
 def test_closed_ratio_uses_stream_when_only_investor_group_windows_are_stored(store):
@@ -242,8 +242,8 @@ def test_closed_ratio_uses_stream_when_only_investor_group_windows_are_stored(st
 
     active = build(config)["active"]
     for wanted in (5, 20):
-        assert active[f"avg_{wanted}"] == dict(buy_ratio=0.8, sessions=1, wanted=wanted, missing=0,
-                                               first_day="2026-11-05", last_day="2026-11-05", source="stream")
+        assert active[f"avg_{wanted}"] == {"buy_ratio": 0.8, "sessions": 1, "wanted": wanted, "missing": 0,
+                                               "first_day": "2026-11-05", "last_day": "2026-11-05", "source": "stream"}
 
 
 def test_stream_fallback_skips_lost_minutes_and_preserves_unknown_sides(store):

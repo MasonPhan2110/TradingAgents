@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import sqlite3
-import logging
 import threading
 import time as _time
 from collections import defaultdict
@@ -16,8 +16,12 @@ from statistics import mean
 
 from tradingagents.dataflows.config import get_config
 from tradingagents.dataflows.date_window import as_of as limit_date
-from tradingagents.dataflows.errors import (NoMarketDataError, VendorError, VendorNotConfiguredError,
-                                            VendorUnavailableError)
+from tradingagents.dataflows.errors import (
+    NoMarketDataError,
+    VendorError,
+    VendorNotConfiguredError,
+    VendorUnavailableError,
+)
 
 _GROUPS = ("sheep", "wolf", "shark")
 _RANGES = (5, 20)
@@ -280,8 +284,8 @@ def _active_and_groups(data: _Data, day: str, closed: list[str], now: datetime, 
     for row in data.windows:
         grouped[row["investor_group"], row["day"]].append(row)
     daily = defaultdict(dict)
-    for (group, date), rows in grouped.items():
-        daily[group][date] = dict(day=date, source=rows[0]["source"], **_sum_volumes(rows))
+    for (group, session), rows in grouped.items():
+        daily[group][session] = dict(day=session, source=rows[0]["source"], **_sum_volumes(rows))
 
     windows, metadata = _window_rows(data, day)
     missing = _missing("No active buying or selling windows for the session")
@@ -295,17 +299,17 @@ def _active_and_groups(data: _Data, day: str, closed: list[str], now: datetime, 
         ])
         daily["all"][day] = today
 
-    for date in closed:
-        if date == day or date in daily["all"]:
+    for session in closed:
+        if session == day or session in daily["all"]:
             continue
-        stream_windows, stream_metadata = _window_rows(data, date)
+        stream_windows, stream_metadata = _window_rows(data, session)
         if stream_windows:
-            daily["all"][date] = dict(**stream_metadata, **_sum_volumes(stream_windows))
+            daily["all"][session] = dict(**stream_metadata, **_sum_volumes(stream_windows))
 
     ratios = {row["day"]: row for row in data.ratios if row["investor_group"] == "all"}
-    for date, row in daily["all"].items():
-        if row["net_volume"] is not None or date not in ratios:
-            ratios[date] = row
+    for session, row in daily["all"].items():
+        if row["net_volume"] is not None or session not in ratios:
+            ratios[session] = row
     active = {"day": today}
     if windows:
         active.update((key, value) for key, value in metadata.items() if key != "day")
@@ -337,17 +341,17 @@ def _foreign(data: _Data, day: str, closed: list[str]) -> dict:
     for row in data.summaries:
         buy, sell = row.get("foreign_buy"), row.get("foreign_sell")
         if buy is not None or sell is not None:
-            daily[row["day"]] = dict(day=row["day"], source=row["source"], buy_volume=buy,
-                                     sell_volume=sell, net_volume=_net(buy, sell))
+            daily[row["day"]] = {"day": row["day"], "source": row["source"], "buy_volume": buy,
+                                     "sell_volume": sell, "net_volume": _net(buy, sell)}
 
     room = max((row for row in data.summaries if row.get("foreign_room") is not None),
                key=lambda row: row["day"], default=None)
     if not daily and room is None:
         return _missing("No foreign trading or foreign room stored")
-    result = daily.get(day, dict(day=day, source="day_summary", buy_volume=None, sell_volume=None, net_volume=None)).copy()
-    result["room"] = (dict(day=room["day"], source=room["source"], volume=room["foreign_room"]) if room is not None
+    result = daily.get(day, {"day": day, "source": "day_summary", "buy_volume": None, "sell_volume": None, "net_volume": None}).copy()
+    result["room"] = ({"day": room["day"], "source": room["source"], "volume": room["foreign_room"]} if room is not None
                       else _missing("No foreign room stored"))
-    result["sessions"] = [dict(day=date, source=daily[date]["source"], net_volume=daily[date]["net_volume"])
+    result["sessions"] = [{"day": date, "source": daily[date]["source"], "net_volume": daily[date]["net_volume"]}
                           for date in reversed(closed[:5]) if date in daily and daily[date]["net_volume"] is not None]
     for wanted in _RANGES:
         result[f"net_{wanted}"] = _over_sessions(closed, wanted, daily, "net_volume", sum,
@@ -369,17 +373,17 @@ def _large_trades(data: _Data, day: str, threshold: float) -> dict:
         all_value += value
         if value > threshold:
             side = {"BU": "buy", "SD": "sell", "buy": "buy", "sell": "sell"}.get(row.get("side"), "unsided")
-            large.append(dict(day=day, time=row.get("time"), price=row["price"], volume=row["volume"],
-                              value=value, side=side, source=row.get("source", "ticks")))
+            large.append({"day": day, "time": row.get("time"), "price": row["price"], "volume": row["volume"],
+                              "value": value, "side": side, "source": row.get("source", "ticks")})
     large.sort(key=lambda row: (-row["value"], row.get("time") or ""))
     buy_value = sum(row["value"] for row in large if row["side"] == "buy")
     sell_value = sum(row["value"] for row in large if row["side"] == "sell")
     unsided_value = sum(row["value"] for row in large if row["side"] == "unsided")
     value = sum(row["value"] for row in large)
     source = trades[0].get("source", "ticks") if trades else "ticks"
-    return dict(day=day, source=source, threshold=threshold, count=len(large), value=value,
-                buy_value=buy_value, sell_value=sell_value, unsided_value=unsided_value,
-                share_of_value=value / all_value if all_value else None, largest=large[:5])
+    return {"day": day, "source": source, "threshold": threshold, "count": len(large), "value": value,
+                "buy_value": buy_value, "sell_value": sell_value, "unsided_value": unsided_value,
+                "share_of_value": value / all_value if all_value else None, "largest": large[:5]}
 
 
 def _price_levels(data: _Data, day: str) -> list[dict]:
@@ -389,8 +393,8 @@ def _price_levels(data: _Data, day: str) -> list[dict]:
         totals[row["price"]] += row["volume"]
     overall = sum(totals.values())
     source = trades[0].get("source", "ticks") if trades else "ticks"
-    return [dict(day=day, source=source, price=price, volume=volume,
-                 share_of_volume=volume / overall if overall else None)
+    return [{"day": day, "source": source, "price": price, "volume": volume,
+                 "share_of_volume": volume / overall if overall else None}
             for price, volume in sorted(totals.items(), key=lambda item: (-item[1], item[0]))[:3]]
 
 
@@ -398,11 +402,11 @@ def _average_price(data: _Data, day: str) -> dict:
     trades = _day_trades(data, day)
     volume = sum(row["volume"] for row in trades)
     if volume:
-        return dict(day=day, price=sum(row["price"] * row["volume"] for row in trades) / volume,
-                    source=trades[0].get("source", "ticks"))
+        return {"day": day, "price": sum(row["price"] * row["volume"] for row in trades) / volume,
+                    "source": trades[0].get("source", "ticks")}
     summary = next((row for row in data.summaries if row.get("day") == day and row.get("average") is not None), None)
     if summary:
-        return dict(day=day, price=summary["average"], source=summary.get("source", "day_summary"))
+        return {"day": day, "price": summary["average"], "source": summary.get("source", "day_summary")}
     return _missing("No matched trades or stored average price for the session")
 
 
@@ -413,16 +417,16 @@ def _order_book(data: _Data, day: str, provisional: bool, today: bool) -> dict:
                 and row.get("source") not in (None, "day_summary")), None)
     if row is None:
         return _missing("No current-session order book was served")
-    bids = [dict(price=row.get(f"bid{i}_price"), volume=row.get(f"bid{i}_volume")) for i in range(1, 4)]
-    asks = [dict(price=row.get(f"ask{i}_price"), volume=row.get(f"ask{i}_volume")) for i in range(1, 4)]
+    bids = [{"price": row.get(f"bid{i}_price"), "volume": row.get(f"bid{i}_volume")} for i in range(1, 4)]
+    asks = [{"price": row.get(f"ask{i}_price"), "volume": row.get(f"ask{i}_volume")} for i in range(1, 4)]
     # Empty levels add nothing. A quoted level with no quantity leaves its side unknown.
     unknown_volume = any(level["volume"] is None and level["price"] not in (None, 0)
                          for level in bids + asks)
     bid = sum(level["volume"] or 0 for level in bids)
     ask = sum(level["volume"] or 0 for level in asks)
     imbalance = (bid - ask) / (bid + ask) if not unknown_volume and bid + ask else None
-    return dict(day=day, source=row.get("source"), bids=bids, asks=asks,
-                imbalance=imbalance)
+    return {"day": day, "source": row.get("source"), "bids": bids, "asks": asks,
+                "imbalance": imbalance}
 
 
 def _fetch_session_bars(collect, client: _Client, code: str, now: datetime, today: str) -> list[tuple]:
@@ -462,10 +466,10 @@ def _put_through(data: _Data, day: str) -> dict:
             return _missing("No put-through deals; missing floor responses: " + ", ".join(missing))
     values = [row.get("value") for row in deals]
     source = deals[0].get("source", "put_through") if deals else "put_through"
-    return dict(day=day, source=source, count=len(deals), volume=(sum(row["volume"] for row in deals)
+    return {"day": day, "source": source, "count": len(deals), "volume": (sum(row["volume"] for row in deals)
                 if all(row.get("volume") is not None for row in deals) else None),
-                value=(sum(values) if all(value is not None for value in values) else None),
-                largest=sorted((dict(row) for row in deals), key=lambda row: -(row.get("value") or 0))[:5])
+                "value": (sum(values) if all(value is not None for value in values) else None),
+                "largest": sorted((dict(row) for row in deals), key=lambda row: -(row.get("value") or 0))[:5]}
 
 
 def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: datetime, today: str,
@@ -658,10 +662,8 @@ def _populate_rest(data: _Data, code: str, client: _Client, config: dict, now: d
                 data.items.append(item)
                 if item.status == "ok" and item.rows:
                     values = item.rows[0]
-                    keys = ("symbol day reference open high low close average volume value foreign_buy foreign_sell foreign_room"
-                            " bid1_price bid1_volume bid2_price bid2_volume bid3_price bid3_volume"
-                            " ask1_price ask1_volume ask2_price ask2_volume ask3_price ask3_volume").split()
-                    data.summaries.append(dict(zip(keys, values), source="board"))
+                    keys = ["symbol", "day", "reference", "open", "high", "low", "close", "average", "volume", "value", "foreign_buy", "foreign_sell", "foreign_room", "bid1_price", "bid1_volume", "bid2_price", "bid2_volume", "bid3_price", "bid3_volume", "ask1_price", "ask1_volume", "ask2_price", "ask2_volume", "ask3_price", "ask3_volume"]
+                    data.summaries.append(dict(zip(keys, values, strict=False), source="board"))
                 else:
                     data.missing["day_summary"] = item.detail or item.status
             except VendorError:
@@ -678,15 +680,15 @@ def _fetch_missing(data: _Data, code: str, day: str, client: _Client, config: di
                    bars: list[tuple] = ()) -> None:
     """Fetch today's unstored parts through collect's shared checks, without writing them."""
     from contextlib import closing
+
     from tradingagents import collect, rank
     from tradingagents.dataflows.vendors import tcbs_market
 
     store_readable = "store" not in data.missing and not data.store_locked
     if day > now.date().isoformat():
         return
-    if store_readable and day != now.date().isoformat():
-        if _collection_complete(config, code, day, data):
-            return
+    if store_readable and day != now.date().isoformat() and _collection_complete(config, code, day, data):
+        return
     if day == now.date().isoformat() and (now.hour < 9 or now.weekday() >= 5):
         return
     snapshot_matches_day = data.snapshot_day == day
@@ -729,7 +731,7 @@ def _fetch_missing(data: _Data, code: str, day: str, client: _Client, config: di
                 data.windows = [row for row in data.windows
                                 if not (row.get("symbol") == code and row.get("day") == day)]
                 data.windows.extend([dict(zip(("symbol", "day", "investor_group", "time", "buy_volume", "sell_volume",
-                                               "buy_total", "sell_total", "buy_ratio", "sell_ratio", "buy_sell_ratio"), row),
+                                               "buy_total", "sell_total", "buy_ratio", "sell_ratio", "buy_sell_ratio"), row, strict=False),
                                        source="bsa-ext") for row in item.rows])
             else:
                 data.missing["flow_15m"] = item.detail or item.status
@@ -756,7 +758,7 @@ def _fetch_missing(data: _Data, code: str, day: str, client: _Client, config: di
             data.items.append(item)
             if item.rows:
                 fetched_ratios = [dict(zip(("symbol", "day", "investor_group", "buy_ratio", "sell_ratio",
-                                            "buy_sell_ratio", "source"), row)) for row in item.rows]
+                                            "buy_sell_ratio", "source"), row, strict=False)) for row in item.rows]
                 data.ratios.extend(fetched_ratios)
                 data.sessions = sorted(set(data.sessions + [row["day"] for row in fetched_ratios
                                                             if row.get("day") <= day]), reverse=True)
@@ -786,7 +788,7 @@ def _fetch_missing(data: _Data, code: str, day: str, client: _Client, config: di
                                     if not (row.get("floor") == floor and row.get("day") == day
                                             and row.get("symbol") == code)]
                 data.put_through.extend([dict(zip(("floor", "day", "seq", "symbol", "price", "volume", "value",
-                                                   "time", "accumulated_value"), row), source="put_through")
+                                                   "time", "accumulated_value"), row, strict=False), source="put_through")
                                          for row in item.rows if len(row) > 3 and row[3] == code])
             elif item.status not in ("empty", "ok"):
                 data.missing["put_through"] = item.detail or item.status
@@ -807,7 +809,7 @@ def _fetch_missing(data: _Data, code: str, day: str, client: _Client, config: di
                 data.trades = [row for row in data.trades
                                if not (row.get("symbol") == code and row.get("day") == day)]
                 data.trades.extend([dict(zip(("symbol", "day", "seq", "time", "price", "volume", "side", "buy_total",
-                                              "sell_total"), row), source="ticks") for row in item.rows])
+                                              "sell_total"), row, strict=False), source="ticks") for row in item.rows])
             elif item.status != "empty":
                 data.missing["ticks"] = item.detail or item.status
         except VendorError:
@@ -853,6 +855,7 @@ def _fetch_live_deals(client: _Client, floor: str, day: str, now: datetime, befo
 def _collection_complete(config: dict, code: str, day: str, data: _Data | None = None) -> bool:
     """Whether collect already answered every day-scoped part for this listing and its floors."""
     from contextlib import closing
+
     from tradingagents import collect
     from tradingagents.dataflows.vendors.tcbs_market import FLOORS
 
@@ -880,6 +883,7 @@ def _collection_complete(config: dict, code: str, day: str, data: _Data | None =
 def _collection_day_parts_complete(config: dict, code: str, day: str, data: _Data | None = None) -> bool:
     """Whether collection answered the day's tape, flow, summary and all floors."""
     from contextlib import closing
+
     from tradingagents import collect
     from tradingagents.dataflows.vendors.tcbs_market import FLOORS
 
@@ -910,6 +914,7 @@ def _ratio_window_complete(ratio_days: set[str], day: str) -> bool:
 
 def _part_held(config: dict, symbol: str, day: str, kind: str, data: _Data | None = None) -> bool:
     from contextlib import closing
+
     from tradingagents import collect
 
     try:
@@ -932,6 +937,7 @@ def _mark_store_read_failure(data: _Data | None, error: Exception, path: Path) -
 
 def _stored_bar_stats(config: dict, symbol: str, day: str, data: _Data | None = None) -> tuple[int, float, str | None]:
     from contextlib import closing
+
     from tradingagents import collect
 
     try:
@@ -1022,8 +1028,8 @@ def _build(symbol, as_of, *, config=None, now=None, get=None, fetch=True, large_
         elif now.hour < 9:
             data.session_status = "not_yet"
     provisional = live and day is not None and rank.session_open(day, now)
-    result = dict(symbol=code, as_of=as_of, session_day=day, provisional=provisional,
-                  taken_at=now.isoformat() if live else None, session_status=data.session_status)
+    result = {"symbol": code, "as_of": as_of, "session_day": day, "provisional": provisional,
+                  "taken_at": now.isoformat() if live else None, "session_status": data.session_status}
     if day is None:
         reason = data.missing.get("store", _NO_STORED_FIGURES)
         result.update((part, _missing(reason)) for part in ("active", "intraday", "groups", "foreign", *_UNIMPLEMENTED))
@@ -1033,7 +1039,7 @@ def _build(symbol, as_of, *, config=None, now=None, get=None, fetch=True, large_
         result.update(active=active, intraday=intraday, groups=groups, foreign=_foreign(data, day, closed))
         result["large_trades"] = _large_trades(data, day, large_trade_value) if _day_trades(data, day) else _missing("No matched trades stored for the session")
         levels = _price_levels(data, day)
-        result["price_levels"] = dict(day=day, source=levels[0]["source"], levels=levels) if levels else _missing("No matched trades stored for the session")
+        result["price_levels"] = {"day": day, "source": levels[0]["source"], "levels": levels} if levels else _missing("No matched trades stored for the session")
         result["average_price"] = _average_price(data, day)
         result["order_book"] = _order_book(data, day, provisional, live and day == today)
         result["put_through"] = _put_through(data, day)

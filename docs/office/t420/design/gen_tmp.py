@@ -1,6 +1,7 @@
 import re
+from pathlib import Path
 
-S = open('ui/src/styles.css').read()
+S = Path('ui/src/styles.css').read_text()
 
 
 def block(a, b):
@@ -236,7 +237,7 @@ html = f'''<!doctype html>
 </body>
 </html>
 '''
-open('docs/office/t420/design/mockup.html', 'w').write(html)
+Path('docs/office/t420/design/mockup.html').write_text(html)
 
 
 def lum(h):

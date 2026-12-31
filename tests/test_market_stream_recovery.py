@@ -16,8 +16,7 @@ from tests.test_market_stream_loop import _CLOSE, DAY, World, _when
 from tests.test_market_stream_state import _snapshot
 from tradingagents import market_stream
 from tradingagents.dataflows.errors import VendorNotConfiguredError, VendorUnavailableError
-from tradingagents.dataflows.vendors import tcbs
-from tradingagents.dataflows.vendors import tcbs_stream as ts
+from tradingagents.dataflows.vendors import tcbs, tcbs_stream as ts
 
 pytestmark = pytest.mark.unit
 

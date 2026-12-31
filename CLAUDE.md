@@ -44,6 +44,7 @@ vnstock and vnstock_quant are installed from vnstocks.com's own index (`--extra-
    - `evening`: the screen on closes, breadth, the plan's triggers, the account against the plan, the day's executions, re-rank signals.
    - Both write the journal (`logs/journal/<BASKET>/<day>.json`) and `DAILY-<BASKET>-*` reports.
    - `scan.py`, in the session: live quotes against the plan's and the holdings' levels, alerts and re-rank hints; it never changes the plan.
+   - `rank.py` reads the shared read-only `money_flow.py` summaries for cards, the committee/CIO brief and basket regime; `daily.py` reads the same closed-session figures for holding reviews and the evening report; `scan.py` reads fresh websocket state with REST fallback and adds only watch-level flow alerts. Money flow is supporting evidence only: it never changes scores, order sizes or the plan.
    - `telegram_bot.py`: the routines over a Telegram chat (`tradingagents telegram`): fixed commands for allowed users only, costly ones confirmed, no order endpoint, free text never reaches a model.
 3. **Orders:**
    - `rank.watch`: the plan's triggers.

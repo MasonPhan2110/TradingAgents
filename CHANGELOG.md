@@ -10,6 +10,7 @@ Changes that need action when upgrading are listed under "Upgrading from" in the
 
 ### Added
 
+- Ranking and daily reports now show stored money-flow figures; in-session scans use fresh websocket prices with REST fallback and add estimated flow alerts without changing plans.
 - `tradingagents settings list`, `set NAME` and `unset NAME` manage the encrypted settings store from the terminal. `set` prompts for the value with hidden input.
 - `tradingagents settings migrate` moves the settings in `.env` into the encrypted store, after a confirmation and a backup to `.env.bak`.
 - The prompt for a missing API key offers to save it in the encrypted store instead of `.env`.

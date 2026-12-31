@@ -121,13 +121,16 @@ function MarketBlock({ o }: { o: Overview }) {
   );
   const fallback = w?.foreign_net == null && foreign != null;
   const day = commonDay(o.world.map((r) => r.date));
+  const fast = o.scan.fast;
+  const someServed = (fast?.listings?.served ?? 0) + (fast?.indices?.served ?? 0) > 0;
   return (
     <section data-section="market">
       <h2>Thị trường</h2>
       {Object.entries(o.indices).map(([code, i]) => {
         const as = i.as_of?.slice(0, 10);
+        const fallbackTime = someServed && i.served === false ? i.as_of?.slice(11, 16) : null;
         return (
-          <Line key={code} name={as && as !== o.day ? `${code} (${stamp(as)})` : code}>
+          <Line key={code} name={as && as !== o.day ? `${code} (${stamp(as)})` : fallbackTime ? `${code} (lúc ${fallbackTime})` : code}>
             {idx(i.last)} <span className={pctTone(i.change)}>{pct(i.change)}</span>
           </Line>
         );

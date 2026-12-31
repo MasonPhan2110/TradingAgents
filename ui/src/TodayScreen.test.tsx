@@ -1,16 +1,19 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Alert, Overview, Status, Tile } from "./api";
 import { overview, status, tile } from "./fixtures";
 import CopyCommand from "./CopyCommand";
 import Today, { TodayView } from "./TodayScreen";
+import { NewsProvider, useNews } from "./news";
+import { NewMark } from "./TodayScreen";
 
 let lost = false;
 const refresh = vi.fn();
 vi.mock("./status", () => ({ useStatus: () => ({ status, lost, lastOk: null, refresh }) }));
 
 let mockState: { data: Overview | null; error: string | null } = { data: null, error: null };
-vi.mock("./api", async (orig) => ({ ...(await orig<typeof import("./api")>()), useOverview: () => mockState }));
+vi.mock("./api", async () => ({ ...(await vi.importActual<typeof import("./api")>("./api")), useOverview: () => mockState }));
 
 const scroll = vi.fn();
 const fetched = vi.fn();
@@ -60,6 +63,11 @@ const show = (o: Overview = data(), s: Status | null = status) => render(<TodayV
 const section = (name: string) => document.querySelector<HTMLElement>(`[data-section="${name}"]`)!;
 const row = (symbol: string) => document.querySelector<HTMLElement>(`[data-symbol="${symbol}"]`)!;
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
+const NewsMarkHarness = ({ values }: { values: Overview[] }) => {
+  const news = useNews();
+  const [i, setI] = useState(0);
+  return <><button onClick={() => { news.take(values[i]); setI(Math.min(i + 1, values.length - 1)); }}>nhận dữ liệu</button><NewMark symbol="VCB" alert={values[i].alerts[0] ?? null} /></>;
+};
 
 /** The exact string: it is also the start of the re-rank signals' link name. */
 const RANK = "Mở Chạy lệnh để xếp hạng";
@@ -107,6 +115,202 @@ describe("layout", () => {
     expect(row("VCB")).toHaveTextContent("Hành động 13:14");
     expect(row("VCB")).toHaveTextContent("Cần bán. Kế hoạch ghi giữ.");
     expect(row("MWG")).toHaveTextContent("Chưa nắm giữ");
+  });
+
+  test("fallback prices show their read time only while another listing or index is served", () => {
+    const fallback = tile({ symbol: "OLD", as_of: "2026-11-06 12:41", served: false });
+    const served = tile({ symbol: "NEW", served: true });
+    show(data({ tiles: [fallback, served], scan: { ...data().scan, fast: {
+      running: true, at: "13:14", listings: { served: 1, total: 2 }, indices: { served: 0, total: 2 },
+    } } }));
+    expect(row("OLD")).toHaveTextContent("giá lúc 12:41");
+    expect(row("NEW")).not.toHaveTextContent("giá lúc");
+  });
+
+  test("a new row has the accessible new mark", () => {
+    const before = data({ alerts: [] });
+    const after = data({ alerts: [{ ...ALERTS[0], symbol: "VCB", kind: "stop", level: "action" }] });
+    render(<NewsProvider><NewsMarkHarness values={[before, after]} /></NewsProvider>);
+    fireEvent.click(screen.getByRole("button", { name: "nhận dữ liệu" }));
+    fireEvent.click(screen.getByRole("button", { name: "nhận dữ liệu" }));
+    expect(screen.getByText("Mới")).toBeInTheDocument();
+  });
+
+  const fast = (served: number) => ({
+    running: true, at: "13:14", listings: { served, total: 2 }, indices: { served: 0, total: 2 },
+  });
+
+  test("with nothing served, no row and no index shows a read time", () => {
+    const indices = { VN30: { ...overview.indices.VN30, served: false } };
+    show(data({ tiles: [tile({ symbol: "OLD", as_of: "2026-11-06 12:41", served: false })], indices,
+      scan: { ...data().scan, fast: fast(0) } }));
+    expect(document.body).not.toHaveTextContent("giá lúc");
+    expect(section("market")).not.toHaveTextContent("(lúc");
+  });
+
+  test("a fallback index shows its time after its name while something is served", () => {
+    const indices = { VN30: { ...overview.indices.VN30, served: false, as_of: "2026-11-06 12:41" } };
+    show(data({ indices, scan: { ...data().scan, fast: fast(1) } }));
+    expect(section("market")).toHaveTextContent("VN30 (lúc 12:41)");
+  });
+
+  test("a push keeps the alert list open and its filter", () => {
+    const view = show();
+    fireEvent.click(button("Xem 4 cảnh báo hôm nay"));
+    fireEvent.click(button(/^Hành động \(/));
+    view.rerender(<TodayView overview={data({ tiles: TILES.map((t) => ({ ...t, price: 61000 })) })} status={status} />);
+    expect(button("Ẩn cảnh báo")).toHaveAttribute("aria-expanded", "true");
+    expect(button(/^Hành động \(/)).toHaveAttribute("aria-pressed", "true");
+  });
+
+  const order = () => Array.from(document.querySelectorAll<HTMLElement>("[data-symbol]"), (r) => r.dataset.symbol);
+  const pair = (a: number, b: number) => data({ alerts: [], tiles: [held("AAA", { weight: a }), held("BBB", { weight: b })] });
+
+  test("a price tick that changes the weights does not reorder the rows", () => {
+    const view = show(pair(0.6, 0.4));
+    view.rerender(<TodayView overview={pair(0.4, 0.6)} status={status} />);
+    expect(order()).toEqual(["AAA", "BBB"]);
+  });
+
+  test("a price tick does not reorder the names in the headline", () => {
+    const alerted = (a: number, b: number) => ({ ...pair(a, b), alerts: ["AAA", "BBB"].map((symbol) => ({ ...ALERTS[0], symbol })) });
+    const view = show(alerted(0.6, 0.4));
+    view.rerender(<TodayView overview={alerted(0.4, 0.6)} status={status} />);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("AAA, BBB dưới cắt lỗ");
+  });
+
+  test("the focused listing link keeps the focus when its row changes group", () => {
+    const view = show(data({ alerts: [] }));
+    within(row("MWG")).getByRole("link", { name: "MWG" }).focus();
+    view.rerender(<TodayView overview={data({ alerts: [{ ...ALERTS[0], symbol: "MWG" }] })} status={status} />);
+    expect(within(row("MWG")).getByRole("link", { name: "MWG" })).toHaveFocus();
+  });
+
+  test("a push does not take the focus back to a row link the person has left", () => {
+    const view = show();
+    within(row("MWG")).getByRole("link", { name: "MWG" }).focus();
+    view.rerender(<TodayView overview={data()} status={status} />);
+    const toggle = button("Xem 4 cảnh báo hôm nay");
+    toggle.focus();
+    view.rerender(<TodayView overview={data({ tiles: TILES.map((t) => ({ ...t, price: 61000 })) })} status={status} />);
+    expect(toggle).toHaveFocus();
+  });
+
+  test("pressing a control after a row link had the focus leaves the focus on the control", () => {
+    const view = show();
+    within(row("MWG")).getByRole("link", { name: "MWG" }).focus();
+    view.rerender(<TodayView overview={data()} status={status} />);
+    const toggle = button("Xem 4 cảnh báo hôm nay");
+    toggle.focus();
+    fireEvent.click(toggle);
+    expect(toggle).toHaveFocus();
+  });
+
+  test("a group's button keeps the focus through later pushes after a link moved into its closed group", () => {
+    const calm = [held("TCB"), held("VCB", { todo: "sell" })];
+    const moved = () => data({ alerts: [], tiles: [held("TCB"), held("VCB")] });
+    const view = show(data({ alerts: [], tiles: calm }));
+    fireEvent.click(button("Thu gọn"));
+    within(row("VCB")).getByRole("link", { name: "VCB" }).focus();
+    view.rerender(<TodayView overview={moved()} status={status} />);
+    fireEvent.click(button("Mở ra"));
+    view.rerender(<TodayView overview={moved()} status={status} />);
+    expect(button("Thu gọn")).toHaveFocus();
+  });
+
+  test("a new alert does not change which alert the focused link in the list belongs to", () => {
+    const view = show(data({ alerts: [ALERTS[1]] }));
+    fireEvent.click(button("Xem 1 cảnh báo hôm nay"));
+    const link = within(section("alerts")).getByRole("link", { name: ALERTS[1].symbol });
+    link.focus();
+    view.rerender(<TodayView overview={data({ alerts: [ALERTS[0], ALERTS[1]] })} status={status} />);
+    expect(link).toHaveFocus();
+    expect(link).toHaveTextContent(ALERTS[1].symbol);
+  });
+
+  test("a row a deep link focused keeps the focus when it changes group", () => {
+    const view = show(data({ alerts: [] }));
+    row("MWG").tabIndex = -1;
+    row("MWG").focus();
+    view.rerender(<TodayView overview={data({ alerts: [{ ...ALERTS[0], symbol: "MWG" }] })} status={status} />);
+    expect(row("MWG")).toHaveFocus();
+  });
+
+  test("the focus returns without scrolling", () => {
+    const view = show(data({ alerts: [] }));
+    within(row("MWG")).getByRole("link", { name: "MWG" }).focus();
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
+    view.rerender(<TodayView overview={data({ alerts: [{ ...ALERTS[0], symbol: "MWG" }] })} status={status} />);
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+    focus.mockRestore();
+  });
+
+  test("a focused link moving into a closed group gives the focus to that group's button", () => {
+    const calm = [held("TCB"), held("VCB", { todo: "sell" })];
+    const view = show(data({ alerts: [], tiles: calm }));
+    fireEvent.click(button("Thu gọn"));
+    within(row("VCB")).getByRole("link", { name: "VCB" }).focus();
+    view.rerender(<TodayView overview={data({ alerts: [], tiles: [held("TCB"), held("VCB")] })} status={status} />);
+    expect(button("Mở ra")).toHaveFocus();
+  });
+
+  test("a row whose alert is new has the new style and the chip after the level; the old one does not", () => {
+    mockState = { data: data({ alerts: [] }), error: null };
+    const view = render(<NewsProvider><Today /></NewsProvider>);
+    expect(screen.queryByText("Mới")).toBeNull();
+    mockState = { data: data({ now: "2026-11-06T13:15:00+07:00", alerts: [ALERTS[0]] }), error: null };
+    view.rerender(<NewsProvider><Today /></NewsProvider>);
+    expect(row("VCB")).toHaveClass("new", "alerted");
+    expect(within(row("VCB")).getByText("Mới")).toHaveClass("today-new");
+    expect(row("TCB")).not.toHaveClass("new");
+  });
+
+  const later = (minute: number, alerts: Alert[]) =>
+    data({ now: `2026-11-06T13:${minute}:00+07:00`, alerts });
+  const page = () => <NewsProvider><Today /></NewsProvider>;
+  const push = (view: ReturnType<typeof render>, o: Overview) => {
+    mockState = { data: o, error: null };
+    view.rerender(page());
+  };
+
+  test("the mark goes after 60 seconds without a push, and an alert that returns brings no mark", () => {
+    vi.useFakeTimers();
+    mockState = { data: data({ alerts: [] }), error: null };
+    const view = render(page());
+    push(view, later(14, [ALERTS[0]]));
+    expect(row("VCB")).toHaveClass("new");
+    act(() => { vi.advanceTimersByTime(61_000); });
+    expect(row("VCB")).not.toHaveClass("new");
+    expect(row("VCB")).toHaveClass("alerted");
+    expect(screen.queryByText("Mới")).toBeNull();
+
+    push(view, later(16, [{ ...ALERTS[0], active: false }]));
+    push(view, later(17, [{ ...ALERTS[0], at: "13:17" }]));
+    expect(row("VCB")).toHaveClass("alerted");
+    expect(row("VCB")).not.toHaveClass("new");
+  });
+
+  test("a new alert hidden behind a more serious one does not mark the row", () => {
+    mockState = { data: data({ alerts: [ALERTS[0]] }), error: null };
+    const view = render(page());
+    push(view, later(15, [{ ...ALERTS[0], at: "13:15", kind: "move", level: "watch" }, ALERTS[0]]));
+    expect(row("VCB")).not.toHaveClass("new");
+    expect(screen.queryByText("Mới")).toBeNull();
+  });
+
+  test("a slow scan computes the order of the rows again", () => {
+    const scanned = (last_ok: string, a: number, b: number) =>
+      ({ ...pair(a, b), scan: { ...data().scan, last_ok } });
+    const view = show(scanned("2026-11-06T13:12:00+07:00", 0.6, 0.4));
+    view.rerender(<TodayView overview={scanned("2026-11-06T13:14:00+07:00", 0.4, 0.6)} status={status} />);
+    expect(order()).toEqual(["BBB", "AAA"]);
+  });
+
+  test("a pick back above the plan's stop waits in its group and says it needs 2 minutes", () => {
+    show(data({ alerts: [], tiles: [tile({ symbol: "ACB", todo: "wait", waiting_for: { kind: "stop" },
+      plan_stop: 55000, price: 56000 })] }));
+    expect(screen.getByRole("heading", { level: 2, name: "Chờ điều kiện" })).toBeInTheDocument();
+    expect(row("ACB")).toHaveTextContent("chờ đủ 2 phút");
   });
 
   test("KILL is said on a buy row", () => {

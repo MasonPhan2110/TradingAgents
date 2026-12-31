@@ -215,6 +215,16 @@ def test_a_scan_that_finds_an_alert_does_not_restart_the_calm_of_other_listings(
     assert set(state) == {("FPT", "stop")}
 
 
+def test_a_scan_for_one_listing_leaves_the_calm_and_last_read_of_others_unchanged():
+    both = ("HDB", "FPT")
+    state = beat({}, [alert(symbol="FPT")], NOW, read=both)
+    state = beat(state, [], at(5), read=both)
+    state = beat(state, [], at(10), read=both)
+    after = held_alerts.settle(state, [alert(symbol="HDB")], set(both), set(both), at(12), SLOW)
+    assert after[("FPT", "stop")] == state[("FPT", "stop")]
+    assert ("HDB", "stop") in after
+
+
 def test_an_older_scan_finding_alerts_does_not_replace_newer_reads():
     both = ("HDB", "FPT")
     state = beat({}, [alert(level="action", symbol=s) for s in both], at(30), read=both)

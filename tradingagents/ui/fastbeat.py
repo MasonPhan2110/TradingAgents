@@ -292,14 +292,16 @@ def merge_scan(state: FastState, result, now: datetime, book, recorded, points) 
     # the price alerts of such a symbol as they are and still takes the slow-only ones.
     newer = {symbol for symbol, reading in (merged.readings | merged.indices).items()
              if _later(reading.read_at, read_time(symbol))}
-    kept = newer | served_indices | (earlier_bars & set(merged.indices))
+    # Nor do they decide for a holding when the scan had no account: it read the listing, if at all, as a pick.
+    unpriced = set(state.basis.held) if book is None and state.basis is not None else set()
+    kept = newer | served_indices | (earlier_bars & set(merged.indices)) | unpriced
     scan_alerts = [alert for alert in (getattr(result, "alerts", ()) or ())
                    if alert.kind in scan.SLOW_ONLY or alert.symbol not in kept]
-    preserved_held = set(state.basis.held) if book is None and state.basis is not None else set()
-    covered = (set(basis.symbols) | set(basis.held) | set(INDEXES)) - preserved_held
+    followed_now = set(basis.symbols) | set(basis.held) | set(INDEXES)
+    # A holding such a scan did not read at all keeps its slow-only alerts too.
+    covered = followed_now - (unpriced - set(result.basis.symbols))
     alerts = held_alerts.settle(merged.alerts, scan_alerts, covered, served | kept, now, scan.SLOW_ONLY)
-    alerts = {key: item for key, item in alerts.items()
-              if item.symbol in covered | preserved_held}
+    alerts = {key: item for key, item in alerts.items() if item.symbol in followed_now}
     stops = _plan_stops(basis.watch)
     buys = {key: item for key, item in state.buys_held.items() if stops.get(key[0]) is not None}
     return _finish(state, replace(merged, alerts=alerts, buys_held=buys,

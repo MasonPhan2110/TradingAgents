@@ -61,3 +61,32 @@ def test_fastbeat_ignores_rows_outside_latest_followed_symbols():
 
     assert after.readings == {}
     assert after.serving(NOW)[0] == set()
+
+
+def test_slow_rest_merge_keeps_price_alert_from_listing_served_before_merge():
+    basis = scan.Basis(None, {"HDB": {"shares": 1, "cost": 100}}, 0, {"HDB": {"stop": 100}},
+                       ["HDB"], {}, {"HDB": NOW.isoformat()})
+    state = fastbeat.FastState.empty(DAY, basis)
+    state = fastbeat.beat(state, {"HDB": {**quote(99), "board_at": NOW.isoformat()}}, {}, NOW)
+    state = fastbeat.beat(state, {"HDB": {**quote(103), "board_at": (NOW.replace(second=5)).isoformat()}}, {},
+                          NOW.replace(second=5))
+
+    scan_basis = scan.Basis(None, basis.held, basis.cash, basis.levels, basis.symbols, basis.index_prev,
+                            {"HDB": (NOW.replace(second=8)).isoformat()})
+    result = scan.Scan("VN30", DAY, "10:00", {}, {}, [], [], [], basis=scan_basis)
+    result.quotes = {"HDB": {"price": 103, "ref": 100, "ceil": 110, "floor": 90, "source": "rest"}}
+
+    merged = fastbeat.merge_scan(state, result, NOW.replace(second=8), object(), set(), [])
+
+    assert ("HDB", "stop") in merged.alerts
+
+
+def test_slow_scan_merge_does_not_set_or_move_last_good():
+    basis = scan.Basis(None, {}, 0, {}, ["HDB"], {}, {})
+    state = fastbeat.FastState.empty(DAY, basis)
+    state = fastbeat.beat(state, {"HDB": {**quote(), "board_at": NOW.isoformat()}}, {}, NOW)
+    result = scan.Scan("VN30", DAY, "10:00", {}, {}, [], [], [], basis=basis)
+
+    merged = fastbeat.merge_scan(state, result, NOW.replace(minute=10), object(), set(), [])
+
+    assert merged.last_good == NOW

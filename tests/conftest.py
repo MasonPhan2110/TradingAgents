@@ -82,6 +82,17 @@ def _no_network(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_anthropic_cli(monkeypatch):
+    """On a machine with the Anthropic CLI, ``login claude`` would open a real sign-in in the browser
+    and wait for it; the suite sees no ``ant``, as on CI, unless a test fakes one."""
+    import shutil
+
+    which = shutil.which
+    monkeypatch.setattr(shutil, "which",
+                        lambda cmd, *a, **k: None if cmd == "ant" else which(cmd, *a, **k))
+
+
+@pytest.fixture(autouse=True)
 def _no_vnstock_quant(monkeypatch):
     """vnstock_quant counts its computations against the user's daily trial and
     checks its rights online; the suite computes without it unless a test fakes it."""

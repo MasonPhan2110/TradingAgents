@@ -4,7 +4,6 @@ from pathlib import Path
 
 import pytest
 
-
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -65,4 +64,10 @@ def test_live_check_records_the_whole_of_one_card_s_flow_lines():
     for start in ("Latest session ", "Large institutions (shark) net:", "Foreign net:", "Foreign room:"):
         assert start in text, start
     assert "buy ratio ..." not in text
+
+
+@pytest.mark.unit
+def test_live_check_evening_entry_is_the_one_the_evening_report_writes():
+    """AC-48: the evening reads with ``day_totals=True``, so its entry always names a day, never "không rõ"."""
+    assert "của ngày không rõ" not in _read("docs/office/t420/live-check.md")
 

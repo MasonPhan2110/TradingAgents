@@ -5,7 +5,6 @@ import pytest
 
 from tradingagents import market_stream, rank
 
-
 pytestmark = pytest.mark.unit
 
 
@@ -31,9 +30,9 @@ def test_scan_state_reads_latest_and_minutes_in_one_read_shape(tmp_path):
 
 
 def test_terminal_uses_one_dash_when_websocket_has_no_day_range(monkeypatch):
-    from cli import main
-
     from rich.console import Console
+
+    from cli import main
 
     output = StringIO()
     monkeypatch.setattr(main, "console", Console(file=output, force_terminal=False, color_system=None))

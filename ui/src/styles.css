@@ -246,6 +246,7 @@ a.alert-row:hover { background: var(--line); border-radius: 4px; }
 .today-level { display: inline-block; padding: 0 7px; border: 1px solid var(--line-strong); border-radius: var(--r-1);
   color: var(--text-2); font-size: var(--fs-2); font-weight: 600; white-space: nowrap; }
 .today-level.watch { border-color: var(--warn); color: var(--warn); }
+.today-new { display: inline-block; margin-left: 6px; padding: 0 7px; border-radius: var(--r-1); background: var(--bg); color: var(--text); font-weight: 600; }
 .today-level.action { border-color: var(--warn); background: var(--warn); color: var(--on-warn); }
 
 .today-group { margin-top: var(--sp-5); }
@@ -256,6 +257,7 @@ a.alert-row:hover { background: var(--line); border-radius: 4px; }
 .group-head > .row-result { grid-column: 5; }
 .today-row { align-items: center; padding: var(--sp-3); background: var(--panel); border-top: 1px solid var(--line); }
 .today-row.alerted { background: var(--warn-bg); }
+.today-row.new { background: var(--new-bg); box-shadow: inset 4px 0 var(--warn); }
 .group-head { padding-left: var(--sp-3); padding-right: var(--sp-3); }
 .today-row .code { font-size: var(--fs-4); font-weight: 600; }
 .row-why { min-width: 0; }

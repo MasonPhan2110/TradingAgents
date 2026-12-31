@@ -1,11 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import AfterSession from "./AfterSession";
 import { CONNECTION_LOST, useOverview, type Alert, type Overview, type Status, type Tile } from "./api";
 import { pct, pctTone, share, signed, stamp, tone, vnd } from "./format";
 import { DASHBOARD_SECTIONS, hashParams, highlight, useHashParams } from "./hashParams";
 import Ruler from "./Ruler";
 import { useStatus } from "./status";
-import { dayLabel, groups, headline, isEmpty, reason, rowAlert, type Group } from "./today";
+import { dayLabel, groups, headline, isEmpty, keepOrder, reason, rowAlert, type Group } from "./today";
 import TodaySide from "./TodaySide";
 import { useNews } from "./news";
 
@@ -15,6 +15,11 @@ const LEVEL_NAME = Object.fromEntries(LEVELS) as Record<Alert["level"], string>;
 export const Chip = ({ level, at }: { level: Alert["level"]; at?: string }) => (
   <span className={`today-level ${level}`}>{LEVEL_NAME[level]}{at && ` ${at}`}</span>
 );
+
+export function NewMark({ symbol, alert }: { symbol: string; alert: Alert | null }) {
+  const { isNew } = useNews();
+  return alert && isNew(symbol, alert.kind, alert.level) ? <span className="today-new">Mới</span> : null;
+}
 
 function Alerts({ o, open, toggle }: { o: Overview; open: boolean; toggle: () => void }) {
   const [level, setLevel] = useState<Alert["level"] | null>(null);
@@ -61,19 +66,24 @@ function Alerts({ o, open, toggle }: { o: Overview; open: boolean; toggle: () =>
 
 function Row({ t, o, kill }: { t: Tile; o: Overview; kill: boolean }) {
   const alert = rowAlert(t, o.alerts, kill);
+  const { isNew } = useNews();
   const why = reason(t, alert, kill, o.now.slice(11, 16), o.alerts);
   // a price that is neither today's nor the day the screen's prices are from is dated
   const priced = t.price != null ? t.as_of?.slice(0, 10) : undefined;
   const old = priced && priced !== o.day && priced !== o.price?.at ? priced : null;
   const change = t.price != null && t.ref ? t.price / t.ref - 1 : null;
+  const fast = o.scan.fast;
+  const someServed = (fast?.listings?.served ?? 0) + (fast?.indices?.served ?? 0) > 0;
+  const fallbackTime = !old && someServed && t.served === false && t.as_of?.slice(11, 16);
+  const newRow = !!alert && isNew(t.symbol, alert.kind, alert.level);
   return (
-    <li className={alert ? "today-row alerted" : "today-row"} data-symbol={t.symbol}>
+    <li className={`today-row${alert ? " alerted" : ""}${newRow ? " new" : ""}`} data-symbol={t.symbol}>
       <div>
-        <div><a className="code" href={`#/chart/${t.symbol}`}>{t.symbol}</a> {vnd(t.price)}{old && <span className="muted"> {t.kind === "close" ? "giá" : "giá quét"} {stamp(old)}</span>}</div>
+        <div><a className="code" href={`#/chart/${t.symbol}`}>{t.symbol}</a> {vnd(t.price)}{old && <span className="muted"> {t.kind === "close" ? "giá" : "giá quét"} {stamp(old)}</span>}{fallbackTime && <span className="muted"> giá lúc {fallbackTime}</span>}</div>
         <div className="muted">{t.held ? `${vnd(t.shares)} cp · ${share(t.weight)}` : "Chưa nắm giữ"}</div>
       </div>
       <div className="row-why">
-        {alert && <div><Chip level={alert.level} at={alert.at} /></div>}
+        {alert && <div><Chip level={alert.level} at={alert.at} /> <NewMark symbol={t.symbol} alert={alert} /></div>}
         {why && <p>{why}</p>}
       </div>
       <Ruler tile={t} />
@@ -143,7 +153,13 @@ export function TodayView({ overview: o, status }: { overview: Overview; status:
   const [holdOpen, setHoldOpen] = useState(true);
   const [jump, setJump] = useState(0);
   const kill = !!status?.kill;
-  const list = groups(o, kill);
+  const rawList = groups(o, kill);
+  const order = useRef<{ key: string; list: Group[] } | null>(null);
+  const listKey = `${o.scan.last_ok ?? ""}|${rawList.map((g) => `${g.id}:${g.tiles.map((t) => `${t.symbol}:${rowAlert(t, o.alerts, kill)?.kind ?? ""}:${rowAlert(t, o.alerts, kill)?.level ?? ""}`).join(",")}`).join("|")}`;
+  if (!order.current || order.current.key !== listKey)
+    order.current = { key: listKey, list: rawList };
+  else order.current = { key: listKey, list: keepOrder(order.current.list, rawList) };
+  const list = order.current.list;
   const { query, revision } = useHashParams();
 
   // a deep link first opens what it points into, then marks it once that is drawn

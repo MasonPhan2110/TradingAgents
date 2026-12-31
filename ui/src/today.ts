@@ -5,6 +5,18 @@ import { pct, share, stamp, vnd } from "./format";
 export type GroupId = "urgent" | "open" | "wait" | "hold" | "watch" | "all";
 export type Group = { id: GroupId; title: string; note: string; tiles: Tile[] };
 
+/** Keep the last row order inside each group while prices alone are changing. */
+export function keepOrder(previous: Group[], next: Group[]): Group[] {
+  return next.map((group) => {
+    const old = previous.find((candidate) => candidate.id === group.id);
+    if (!old) return group;
+    const bySymbol = new Map(group.tiles.map((tile) => [tile.symbol, tile]));
+    const ordered = old.tiles.map((tile) => bySymbol.get(tile.symbol)).filter((tile): tile is Tile => !!tile);
+    const seen = new Set(ordered.map((tile) => tile.symbol));
+    return { ...group, tiles: [...ordered, ...group.tiles.filter((tile) => !seen.has(tile.symbol))] };
+  });
+}
+
 export const actionVi: Record<string, string> = { buy: "mua", add: "mua thêm", hold: "giữ", trim: "giảm bớt", sell: "bán" };
 
 const RANK = { action: 0, watch: 1, info: 2 };
@@ -203,10 +215,14 @@ function alertText(t: TileData, a: Alert, time: string): string {
       if (!gap.startsWith("Cách") || t.at_stop == null) return gap;
       return `${gap} Nếu đóng cửa ở mức đó, ${t.at_stop < 0 ? "lỗ" : "lãi"} ${vnd(Math.abs(t.at_stop))}.`;
     }
-    case "take_profit":
-      return t.take_profit == null ? "Đã tới mức chốt lời." : `Đã tới mức chốt lời ${vnd(t.take_profit)}.`;
-    case "floor": return "Giá sát sàn, có thể không bán được.";
-    case "ceiling": return "Giá sát trần.";
+    case "take_profit": {
+      if (a.holds !== false || t.price == null || t.take_profit == null || !t.price)
+        return t.take_profit == null ? "Đã tới mức chốt lời." : `Đã tới mức chốt lời ${vnd(t.take_profit)}.`;
+      const gap = Math.abs(t.take_profit - t.price);
+      return `Cách mức chốt lời ${vnd(gap)} đồng (${share(gap / t.price)}).`;
+    }
+    case "floor": return a.holds === false ? "Giá vừa rời vùng sát sàn." : "Giá sát sàn, có thể không bán được.";
+    case "ceiling": return a.holds === false ? "Giá vừa rời vùng sát trần." : "Giá sát trần.";
     case "move": {
       const change = t.price != null && t.ref ? pct(t.price / t.ref - 1, 1) : "mạnh";
       return `Biến động ${change} trong ngày.${late ? " Cần tìm nguyên nhân." : ""}`;
@@ -286,7 +302,12 @@ function planText(t: TileData, alert: Alert | null, kill: boolean, stopDistanceS
     }
     case "wait": {
       // the sentence is said once: by the alert, by the reason for waiting, or added after it
-      if (t.waiting_for?.kind === "stop") return warned ? "" : UNDER_PLAN;
+      if (t.waiting_for?.kind === "stop") {
+        const planStop = t.plan_stop === undefined ? t.stop : t.plan_stop;
+        if (!warned && t.price != null && planStop != null && t.price > planStop)
+          return "Giá vừa lên lại trên mức cắt lỗ của kế hoạch, chờ đủ 2 phút mới tính là cần mua.";
+        return warned ? "" : UNDER_PLAN;
+      }
       return waitingText(t.waiting_for) + (under && !warned ? ` ${UNDER_PLAN}` : "");
     }
   }

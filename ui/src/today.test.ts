@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { Alert, Overview, Tile, WaitingFor } from "./api";
 import { overview, tile } from "./fixtures";
-import { actionVi, dayLabel, groups, headline, isEmpty, reason, rowAlert } from "./today";
+import { actionVi, dayLabel, groups, headline, isEmpty, keepOrder, reason, rowAlert } from "./today";
 
 const alert = (kind: string, level: Alert["level"] = "watch", symbol = "TCB", more: Partial<Alert> = {}): Alert =>
   ({ at: "10:00", level, symbol, kind, message: "cũ", active: true, ...more });
@@ -10,6 +10,13 @@ const held = (more: Partial<Tile> = {}) => tile({ symbol: "TCB", held: true, pri
 
 test("action words", () => {
   expect(actionVi).toEqual({ buy: "mua", add: "mua thêm", hold: "giữ", trim: "giảm bớt", sell: "bán" });
+});
+
+test("keepOrder preserves rows within their group while allowing new rows", () => {
+  const previous = groups(at({ tiles: [tile({ symbol: "A", weight: 0.1 }), tile({ symbol: "B", weight: 0.2 })] }));
+  const next = groups(at({ tiles: [tile({ symbol: "B", weight: 0.9 }), tile({ symbol: "A", weight: 0.8 }), tile({ symbol: "C", weight: 0.7 })] }));
+  previous[0].tiles = [previous[0].tiles[1], previous[0].tiles[0]];
+  expect(keepOrder(previous, next)[0].tiles.map((t) => t.symbol)).toEqual(["A", "B", "C"]);
 });
 
 describe("rowAlert", () => {
@@ -75,6 +82,23 @@ describe("groups", () => {
     const { todo: _t, ...old } = tile({ symbol: "TCB" });
     expect(groups({ ...overview, tiles: [old as Tile] }).map((g) => [g.id, g.title, g.note]))
       .toEqual([["all", "Danh mục và kế hoạch", ""]]);
+  });
+});
+
+describe("held alert wording", () => {
+  test("take profit says the current distance after the condition is over", () => {
+    expect(reason(held({ price: 59000, take_profit: 60000 }), alert("take_profit", "watch", "TCB", { holds: false }), false))
+      .toContain("Cách mức chốt lời");
+  });
+
+  test.each(["floor", "ceiling"] as const)("%s says the price left the zone", (kind) => {
+    expect(reason(held(), alert(kind, "watch", "TCB", { holds: false }), false))
+      .toContain(kind === "floor" ? "Giá vừa rời vùng sát sàn." : "Giá vừa rời vùng sát trần.");
+  });
+
+  test("a buy waiting on its stop says it must stay calm for two minutes after recovery", () => {
+    expect(reason(held({ todo: "wait", waiting_for: { kind: "stop" }, plan_stop: 55000, price: 56000 }), null, false))
+      .toContain("chờ đủ 2 phút");
   });
 });
 

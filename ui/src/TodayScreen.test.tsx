@@ -1,16 +1,19 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Alert, Overview, Status, Tile } from "./api";
 import { overview, status, tile } from "./fixtures";
 import CopyCommand from "./CopyCommand";
 import Today, { TodayView } from "./TodayScreen";
+import { NewsProvider, useNews } from "./news";
+import { NewMark } from "./TodayScreen";
 
 let lost = false;
 const refresh = vi.fn();
 vi.mock("./status", () => ({ useStatus: () => ({ status, lost, lastOk: null, refresh }) }));
 
 let mockState: { data: Overview | null; error: string | null } = { data: null, error: null };
-vi.mock("./api", async (orig) => ({ ...(await orig<typeof import("./api")>()), useOverview: () => mockState }));
+vi.mock("./api", async () => ({ ...(await vi.importActual<typeof import("./api")>("./api")), useOverview: () => mockState }));
 
 const scroll = vi.fn();
 const fetched = vi.fn();
@@ -60,6 +63,11 @@ const show = (o: Overview = data(), s: Status | null = status) => render(<TodayV
 const section = (name: string) => document.querySelector<HTMLElement>(`[data-section="${name}"]`)!;
 const row = (symbol: string) => document.querySelector<HTMLElement>(`[data-symbol="${symbol}"]`)!;
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
+const NewsMarkHarness = ({ values }: { values: Overview[] }) => {
+  const news = useNews();
+  const [i, setI] = useState(0);
+  return <><button onClick={() => { news.take(values[i]); setI(Math.min(i + 1, values.length - 1)); }}>nhận dữ liệu</button><NewMark symbol="VCB" alert={values[i].alerts[0] ?? null} /></>;
+};
 
 /** The exact string: it is also the start of the re-rank signals' link name. */
 const RANK = "Mở Chạy lệnh để xếp hạng";
@@ -107,6 +115,25 @@ describe("layout", () => {
     expect(row("VCB")).toHaveTextContent("Hành động 13:14");
     expect(row("VCB")).toHaveTextContent("Cần bán. Kế hoạch ghi giữ.");
     expect(row("MWG")).toHaveTextContent("Chưa nắm giữ");
+  });
+
+  test("fallback prices show their read time only while another listing or index is served", () => {
+    const fallback = tile({ symbol: "OLD", as_of: "2026-11-06 12:41", served: false });
+    const served = tile({ symbol: "NEW", served: true });
+    show(data({ tiles: [fallback, served], scan: { ...data().scan, fast: {
+      running: true, at: "13:14", listings: { served: 1, total: 2 }, indices: { served: 0, total: 2 },
+    } } }));
+    expect(row("OLD")).toHaveTextContent("giá lúc 12:41");
+    expect(row("NEW")).not.toHaveTextContent("giá lúc");
+  });
+
+  test("a new row has the accessible new mark", () => {
+    const before = data({ alerts: [] });
+    const after = data({ alerts: [{ ...ALERTS[0], symbol: "VCB", kind: "stop", level: "action" }] });
+    render(<NewsProvider><NewsMarkHarness values={[before, after]} /></NewsProvider>);
+    fireEvent.click(screen.getByRole("button", { name: "nhận dữ liệu" }));
+    fireEvent.click(screen.getByRole("button", { name: "nhận dữ liệu" }));
+    expect(screen.getByText("Mới")).toBeInTheDocument();
   });
 
   test("KILL is said on a buy row", () => {

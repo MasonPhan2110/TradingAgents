@@ -1,6 +1,6 @@
 /** What the tasks screen says: the server decides the states, these only put them into words. */
 import type { Activity, Analyses, RunStatus, Status, Task, Tasks } from "./api";
-import { minutesText } from "./statusText";
+import { fastServing, minutesText } from "./statusText";
 
 export type CommandId = "research" | "morning" | "evening" | "collect" | "rank";
 
@@ -23,7 +23,7 @@ export function when(at: string, day: string | undefined): string {
 
 export function heading(status: Status, lost: boolean): { title: string; sub: string } {
   const { tcbs, run } = status;
-  const listingsServed = Boolean(status.scan.fast?.running !== false && (status.scan.fast?.listings?.served ?? 0) > 0);
+  const listingsServed = fastServing(status.scan.fast);
   const scanFailing = Boolean(status.scan.red && status.scan.in_session);
   const running = isRunning(run);
   const title = lost ? "Mất kết nối tới TradingAgents"

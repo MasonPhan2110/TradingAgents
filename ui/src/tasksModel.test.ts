@@ -187,6 +187,14 @@ describe("taskRow", () => {
       sub: "Đọc tài khoản, báo cáo sáng, báo cáo chiều và xếp hạng lại bị chặn tới khi đăng nhập.",
     });
   });
+
+  test("an expired TCBS with only indices served keeps fast-price wording", () => {
+    const status = { ...tcbs({ expired: true, signed_in: false }), scan: { ...base.scan, fast: { running: true, listings: { served: 0, total: 30 }, indices: { served: 2, total: 2 } } } };
+    expect(heading(status, false)).toEqual({
+      title: "TCBS đã hết hạn, tài khoản đang giữ số cũ",
+      sub: "Đọc tài khoản, báo cáo sáng, báo cáo chiều và xếp hạng lại bị chặn tới khi đăng nhập.",
+    });
+  });
 });
 
 test.each<[Partial<Activity>, string]>([

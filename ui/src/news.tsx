@@ -45,7 +45,9 @@ function missedAlerts(o: Overview, kill: boolean, known: ReadonlySet<string>): A
   if ((o.phase ?? "open") !== "open") return [];
   const today = (a: Alert) => a.at.length < 10 || a.at.slice(0, 10) === o.day;
   const dayAlerts = o.alerts.filter((a) => today(a) && !known.has(keyOf(a)));
-  const history = dayAlerts.map((a) => a.active === false ? { ...a, active: true } : a);
+  // the row is chosen among what was missed and what is known and still holds: a known alert that is over hides nothing
+  const history = o.alerts.filter((a) => today(a) && (!known.has(keyOf(a)) || a.active !== false))
+    .map((a) => ({ ...a, active: true }));
   const selected = o.tiles.flatMap((t) => {
     const picked = rowAlert(t, history, kill);
     const a = picked && dayAlerts.find((candidate) => candidate.active === false && keyOf(candidate) === keyOf(picked));

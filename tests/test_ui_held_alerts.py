@@ -224,6 +224,15 @@ def test_hold_buys_requires_two_minutes_above_stop():
     assert ("HDB", "buy_under_stop") not in state
 
 
+def test_a_scan_for_one_listing_leaves_uncovered_served_alerts_unchanged():
+    held = {
+        ("FPT", "sell_pressure"): held_alerts.Held("watch", "FPT", "sell_pressure", "old flow", NOW),
+        ("FPT", "stop"): held_alerts.Held("watch", "FPT", "stop", "old price", NOW),
+    }
+    result = held_alerts.settle(held, [], {"HDB"}, {"HDB", "FPT"}, NOW + timedelta(minutes=2), SLOW)
+    assert result == held
+
+
 def test_alert_first_seen_time_stays_while_the_same_condition_is_seen_again():
     first, second = NOW, NOW + timedelta(minutes=1)
     state = beat({}, [alert()], first)

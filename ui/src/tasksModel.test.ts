@@ -162,6 +162,14 @@ describe("taskRow", () => {
   test("an expired TCBS with nothing served keeps today's heading (UX-26, UX-27)", () => {
     expect(heading(tcbs({ expired: true, signed_in: false }), false).title).toBe("TCBS đã hết hạn, đang dừng quét giá");
   });
+  test("an expired TCBS with only indices served keeps fast-beat wording", () => {
+    const status = { ...tcbs({ expired: true, signed_in: false }), scan: { ...base.scan,
+      fast: { running: true, listings: { served: 0, total: 0 }, indices: { served: 2, total: 2 } } } };
+    expect(heading(status, false)).toEqual({
+      title: "TCBS đã hết hạn, tài khoản đang giữ số cũ",
+      sub: "Đọc tài khoản, báo cáo sáng, báo cáo chiều và xếp hạng lại bị chặn tới khi đăng nhập.",
+    });
+  });
   test("a failing scan says when it last tried", () => {
     const status = { ...base, scan: { running: true, last_try: "13:16" } };
     expect(taskRow(t("scan", { state: "blocked", failures: 3 }), status).note).toBe("Lỗi 3 lần liên tiếp, lần cuối 13:16");

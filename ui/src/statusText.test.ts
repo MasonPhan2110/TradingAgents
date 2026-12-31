@@ -125,7 +125,8 @@ test("a stale slow scan with fallback prices names the fallback count", () => {
 });
 
 test("when both beats are old, the stale banner says both intervals", () => {
-  const s = state({ ...fast([0, 2], [0, 2]), scan: { ...S.scan, ...fast([0, 2], [0, 2]).scan, stale: true, last_ok: "10:31" }, price: { kind: "live", at: "10:31" } });
+  const extra = fast([0, 0], [0, 0]);
+  const s = state({ ...extra, scan: { ...S.scan, ...extra.scan, stale: true, last_ok: "10:31" }, price: { kind: "live", at: "10:31" } });
   expect(texts(s)).toEqual(["Số liệu đã cũ. Lần quét gần nhất lúc 10:31, bình thường giá cập nhật mỗi 5 giây, tài khoản mỗi 2 phút."]);
 });
 
@@ -139,7 +140,8 @@ test("a lost connection does not also raise the stale banner", () => {
 });
 
 test("when both beats are old, the stale banner gives the price's time, not a scan time of another day", () => {
-  const s = state({ ...fast([0, 2], [0, 2]), scan: { ...S.scan, ...fast([0, 2], [0, 2]).scan, stale: true, last_ok: "14:59" }, price: { kind: "live", at: "10:31" } });
+  const extra = fast([0, 0], [0, 0]);
+  const s = state({ ...extra, scan: { ...S.scan, ...extra.scan, stale: true, last_ok: "14:59" }, price: { kind: "live", at: "10:31" } });
   expect(texts(s)[0]).toContain("Lần quét gần nhất lúc 10:31,");
 });
 

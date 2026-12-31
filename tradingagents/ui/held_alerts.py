@@ -35,9 +35,11 @@ def _new(alert: scan.Alert, now: datetime) -> Held:
     return Held(alert.level, alert.symbol, alert.kind, alert.message, now, 0, True, now)
 
 
-def _seen(previous: Held | None, alert: scan.Alert, now: datetime) -> Held:
-    at = previous.at if previous is not None and previous.level == alert.level else now
-    return Held(alert.level, alert.symbol, alert.kind, alert.message, at, 0, True, now)
+def _refresh(current: Held | None, alert: scan.Alert, now: datetime) -> Held:
+    """Refresh an alert without changing when this listing/kind/level was first seen."""
+    if current is not None and current.level == alert.level:
+        return replace(current, message=alert.message, calm=0, holds=True, last_read=now)
+    return _new(alert, now)
 
 
 def _rank(level: str) -> int:
@@ -75,8 +77,11 @@ def observe(held: dict[Key, Held], found: Iterable[scan.Alert], read: Iterable[s
             result[key] = _new(alert, now)
             continue
         current = before[key]
-        if _rank(alert.level) <= _rank(current.level):
-            result[key] = _seen(current, alert, now)
+        if alert.level == current.level:
+            result[key] = _refresh(current, alert, now)
+            continue
+        if _rank(alert.level) < _rank(current.level):
+            result[key] = _new(alert, now)
             continue
         # A less serious level is not allowed to replace an active higher level yet.
         quiet = _false(current, now)
@@ -112,18 +117,23 @@ def settle(held: dict[Key, Held], found: Iterable[scan.Alert], covered: Iterable
         found_by_symbol.setdefault(alert.symbol, []).append(alert)
     served_symbols = set(served)
     for symbol in set(covered) - served_symbols:
+        existing = {key: item for key, item in result.items() if item.symbol == symbol}
         for key in [key for key, item in result.items() if item.symbol == symbol]:
             result.pop(key)
         for alert in _best(found_by_symbol.get(symbol, ())).values():
-            result[_key(alert)] = _seen(held.get(_key(alert)), alert, now)
+            key = _key(alert)
+            result[key] = _refresh(existing.get(key), alert, now)
     for symbol in served_symbols:
         newer_fast_read = any(item.symbol == symbol and item.last_read is not None and item.last_read > now
                               for item in result.values())
+        existing_slow = {key: item for key, item in result.items()
+                         if item.symbol == symbol and item.kind in slow_only}
         for key in [key for key, item in result.items() if item.symbol == symbol and item.kind in slow_only]:
             result.pop(key)
         for alert in found_by_symbol.get(symbol, ()):
             if alert.kind in slow_only and alert.kind != "no_quote":
-                result[_key(alert)] = _seen(held.get(_key(alert)), alert, now)
+                key = _key(alert)
+                result[key] = _refresh(existing_slow.get(key), alert, now)
         price_alerts = [] if newer_fast_read else [
             alert for alert in found_by_symbol.get(symbol, ())
             if alert.kind not in slow_only and alert.kind != "no_quote"
@@ -147,8 +157,7 @@ def hold_buys(held: dict[Key, Held], prices: dict[str, float | None], stops: dic
         current = result.get(key)
         if under:
             message = f"giá {price:,.0f} dưới mức cắt lỗ {stop:,.0f} của kế hoạch: đừng mua theo."
-            result[key] = Held("watch", symbol, "buy_under_stop", message,
-                               current.at if current is not None else now, 0, True, now)
+            result[key] = _refresh(current, scan.Alert("watch", symbol, "buy_under_stop", message), now)
         elif current is not None:
             if price is None or stop is None:
                 result[key] = replace(current, calm=0, last_read=None)

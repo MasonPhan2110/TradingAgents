@@ -1454,7 +1454,7 @@ def ui(
 ):
     """The web UI on this machine: the overview, the real account's profit and loss, and the
     system's state. During the session, prices and alerts update about every 5 seconds when the websocket has them,
-    otherwise every 2 minutes; the account and fills are read every 2 minutes, and no model is called.
+    otherwise every 2 minutes; the account and fills are read every 2 minutes. No model is called.
     Read only: it places
     no order."""
     import socket

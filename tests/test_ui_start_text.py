@@ -12,8 +12,8 @@ def test_ui_help_names_both_beats():
     output = " ".join(CliRunner().invoke(main.app, ["ui", "--help"]).output.split())
     assert "During the session, prices and alerts update about every 5 seconds when the websocket has them" in output
     assert "otherwise every 2 minutes" in output
-    assert "account and fills are read every 2 minutes" in output
-    assert "no model is called" in output
+    assert "the account and fills are read every 2 minutes" in output
+    assert "No model is called" in output
 
 
 def test_ui_start_line_names_both_beats(monkeypatch, tmp_path):

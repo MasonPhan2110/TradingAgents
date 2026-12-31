@@ -334,6 +334,34 @@ def test_a_valid_row_just_older_than_the_rest_read_is_served_at_the_next_beat():
     assert state.serving(later(42))[0] == {"HDB"}
 
 
+@pytest.mark.parametrize("kind", ["sell_pressure", "bid_dry", "foreign_sell", "no_quote"])
+def test_the_slow_only_alerts_of_a_scan_are_taken(kind):
+    found = scan.Alert("watch", "HDB", kind, "slow")
+    state = fastbeat.merge_scan(started(), slow(basis(), {"HDB": rest(105)}, alerts=[found]), NOW, object(), set(), [])
+    assert ("HDB", kind) in state.alerts
+
+
+@pytest.mark.parametrize("read, merged", [
+    (datetime(2026, 12, 31, 12, 0, 30), datetime(2026, 12, 31, 12, 0, 31)),  # lunch: the slow scan decides
+    (NOW + timedelta(seconds=20), NOW + timedelta(seconds=120)),             # the websocket was lost meanwhile
+])
+def test_a_scan_keeps_the_alert_of_its_own_websocket_price_on_the_fallback(read, merged):
+    b = basis()
+    b.read_at = {"HDB": read.isoformat()}
+    result = slow(b, {"HDB": {**rest(99), "source": "websocket"}}, alerts=[scan.Alert("watch", "HDB", "stop", "under")])
+    result.at = read.strftime("%H:%M")
+    state = fastbeat.merge_scan(started(b), result, merged, object(), set(), [])
+    assert ("HDB", "stop") in state.alerts
+
+
+def test_an_index_with_no_row_falls_back_when_the_other_row_is_really_stale():
+    state = fastbeat.beat(started(), {}, {"VNINDEX": index(), "VN30": index(value=1_280)}, NOW)
+    # As the store gives it: the age follows board_at.
+    stale = {**index(at=later(-56), value=1_280), "age": 61}
+    state = fastbeat.beat(state, {}, {"VN30": stale}, later(5))
+    assert state.serving(later(5))[1] == set()
+
+
 def test_a_scan_without_the_account_keeps_the_stop_alert_of_a_holding():
     b = basis()
     state = fastbeat.merge_scan(started(b), slow(b, {"HDB": rest(99)},

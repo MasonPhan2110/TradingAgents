@@ -557,6 +557,11 @@ describe("t425: the chart under the fast beat", () => {
     expect(screen.queryByText("giá cập nhật mỗi 5 giây")).toBeNull();
   });
 
+  test("AC-53: a server that sends no \"served\" keeps the old words for a scanned candle, in session", async () => {
+    await open({ ...DATA, today: { ...chartData.today!, source: "scan" } });
+    expect(screen.getByText("giá quét mỗi 2 phút")).toBeInTheDocument();
+  });
+
   test("UX-28: outside the session a record's candle gets no line about the beats", async () => {
     await open({ ...DATA, now: "2026-11-07T09:00:00+07:00", tile: { ...TILE, kind: "close", served: false },
       today: { ...chartData.today!, source: "bars" } });

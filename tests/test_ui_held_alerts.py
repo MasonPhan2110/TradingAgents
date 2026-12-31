@@ -159,6 +159,41 @@ def test_buy_crossing_the_stop_back_and_forth_stays_blocked():
         assert ("HDB", "buy_under_stop") in state
 
 
+def test_a_scan_does_not_restart_the_calm_of_other_served_listings():
+    both = ("HDB", "FPT")
+    state = beat({}, [alert(symbol="HDB"), alert(symbol="FPT")], NOW, read=both)
+    for seconds in range(5, 125, 5):
+        state = beat(state, [], at(seconds), read=both)
+        if seconds == 60:
+            state = held_alerts.settle(state, [], set(both), set(both), at(seconds), SLOW)
+    state = beat(state, [], at(125), read=both)
+    assert state == {}
+
+
+def test_an_older_scan_does_not_replace_newer_reads_of_any_served_listing():
+    both = ("HDB", "FPT")
+    found = [alert(level="action", symbol=s) for s in both]
+    state = beat({}, found, at(30), read=both)
+    older = [alert("near_stop", symbol=s) for s in both]
+    state = held_alerts.settle(state, older, set(both), set(both), NOW, SLOW)
+    assert set(state) == {("HDB", "stop"), ("FPT", "stop")}
+
+
+def test_an_older_scan_does_not_mark_a_newer_true_condition_as_no_longer_holding():
+    state = beat({}, [alert()], at(30))
+    state = held_alerts.settle(state, [], {"HDB"}, {"HDB"}, NOW, SLOW)
+    assert state[("HDB", "stop")].holds is True
+
+
+def test_a_beat_without_a_price_is_not_counted_toward_unblocking_a_buy():
+    state = held_alerts.hold_buys({}, {"HDB": 99}, {"HDB": 100}, NOW)
+    for seconds in range(5, 120, 5):
+        state = held_alerts.hold_buys(state, {"HDB": 101}, {"HDB": 100}, at(seconds))
+    state = held_alerts.hold_buys(state, {}, {"HDB": 100}, at(120))
+    state = held_alerts.hold_buys(state, {"HDB": 101}, {"HDB": 100}, at(125))
+    assert ("HDB", "buy_under_stop") in state
+
+
 def test_hold_buys_requires_two_minutes_above_stop():
     state = held_alerts.hold_buys({}, {"HDB": 99}, {"HDB": 100}, NOW)
     assert ("HDB", "buy_under_stop") in state

@@ -213,9 +213,11 @@ def beat(state: FastState, rows: dict[str, dict] | None, index_rows: dict[str, d
                  for symbol, row in index_rows.items()):
             blocked_indices.update(set(state.indices) - set(index_rows))
         else:
-            recent_row = any(_age(_at(row, now), now) <= MAX_AGE for row in index_rows.values())
-            if recent_row:
-                blocked_indices.update(set(state.indices) - set(index_rows))
+            missing = set(state.indices) - set(index_rows)
+            stale_snapshot = (missing == {"VN30"} and set(index_rows) == {"VNINDEX"} and
+                              all(_age(_at(row, now), now) > MAX_AGE for row in index_rows.values()))
+            if not stale_snapshot:
+                blocked_indices.update(missing)
     candidate = replace(state, readings=readings, indices=indices,
                         blocked=frozenset(blocked), blocked_indices=frozenset(blocked_indices),
                         last_good=now if rows is not None and index_rows is not None else state.last_good)
@@ -282,8 +284,10 @@ def merge_scan(state: FastState, result, now: datetime, book, recorded, points) 
                      recorded=frozenset(recorded or ()))
     served, served_indices = merged.serving(now)
     scan_alerts = [alert for alert in (getattr(result, "alerts", ()) or ())
-                   if not (alert.kind in scan.SLOW_ONLY or
-                           _newer_fast_alert(merged, alert.symbol, scan_at))]
+                   if alert.kind in scan.SLOW_ONLY or not _newer_fast_alert(
+                       merged, alert.symbol,
+                       _parse_at(basis.read_at.get(alert.symbol), scan_at)
+                       if alert.symbol in basis.read_at else scan_at)]
     preserved_held = set(state.basis.held) if book is None and state.basis is not None else set()
     covered = (set(basis.symbols) | set(basis.held) | set(INDEXES)) - preserved_held
     alerts = held_alerts.settle(merged.alerts, scan_alerts, covered, served, now, scan.SLOW_ONLY)

@@ -91,6 +91,8 @@ class ScanLoop:
         self._fast_started: datetime | None = None
         self._fast_gate = threading.Lock()
         self._fast_error: str | None = None
+        self._fastlog_error: str | None = None
+        self.journal_mark = (None, None)
 
     def in_session(self, now: datetime, st: LoopState | None = None) -> bool:
         """``st`` is a snapshot the caller already read; default the current state."""
@@ -244,6 +246,8 @@ class ScanLoop:
                 self.state = dataclasses.replace(current, fast=updated)
                 if updated.rev != old_rev:
                     self.version += 1
+            if updated.unwritten:
+                self._record_fast_alerts(updated, now)
             self._fast_error = None
             return True
         except Exception as exc:  # noqa: BLE001 — fast failures do not affect slow health
@@ -268,6 +272,33 @@ class ScanLoop:
                 logger.warning("The UI's fast beat failed: %s", error)
                 self._fast_error = error
             return True
+
+    def _record_fast_alerts(self, state, now: datetime) -> None:
+        from tradingagents.ui import fastlog
+
+        before = self.journal_mark[0] or self._journal_mtime()
+        self.journal_mark = (before, None)
+        try:
+            recorded = fastlog.record(self.config, self.basket, state, now)
+        except Exception as exc:  # noqa: BLE001 — keep the alert live and retry next beat
+            error = redact_ids(str(exc))
+            if error != self._fastlog_error:
+                logger.warning("The UI's fast alert log failed: %s", error)
+                self._fastlog_error = error
+            return
+        with self._state_lock:
+            current = self.state
+            if current.fast is state:
+                self.state = dataclasses.replace(current, fast=recorded)
+        self.journal_mark = (before, self._journal_mtime())
+        self._fastlog_error = None
+
+    def _journal_mtime(self):
+        path = daily._path(self.config, self.basket, self._now().date().isoformat())
+        try:
+            return path.stat().st_mtime_ns
+        except OSError:
+            return None
 
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():

@@ -66,6 +66,24 @@ test("UX-7: an alert raised 10 minutes ago, while nothing was received, joins th
   expect(bar()).toHaveTextContent("lúc 13:04");
 });
 
+test("UX-7: a missed inactive listing alert joins without a new mark", () => {
+  function Mark() {
+    return <output>{String(useNews().isNew("TCB", "stop", "watch"))}</output>;
+  }
+  const page = (o: Overview) => <NewsProvider><Feed value={o} /><AlertBar /><Mark /></NewsProvider>;
+  const view = render(page(data([], "13:00")));
+  fireEvent.click(screen.getByRole("button", { name: "take" }));
+  view.rerender(page(data([alert({ at: "13:04", active: false })], "13:14")));
+  fireEvent.click(screen.getByRole("button", { name: "take" }));
+  expect(bar()).toHaveTextContent("lúc 13:04");
+  expect(view.container.querySelector("output")).toHaveTextContent("false");
+});
+
+test("UX-7: a missed inactive index alert joins after the page was asleep", () => {
+  run(data([]), data([alert({ symbol: "VNINDEX", kind: "fall", level: "action", at: "09:20", active: false })], "10:00"));
+  expect(bar()).toHaveTextContent("VNINDEX vừa giảm mạnh lúc 09:20");
+});
+
 test("UX-5: pressing a listing again, with the address already there, is heard again", async () => {
   run(data([]), data([alert()]));
   window.location.hash = "#/?symbol=TCB";

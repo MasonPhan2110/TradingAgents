@@ -40,6 +40,28 @@ function currentAlerts(o: Overview, kill: boolean): Alert[] {
   return [...selected, ...indices];
 }
 
+/** Alerts that happened while the page was away, but are still worth telling once. */
+function missedAlerts(o: Overview, kill: boolean): Alert[] {
+  if ((o.phase ?? "open") !== "open") return [];
+  const today = (a: Alert) => a.at.length < 10 || a.at.slice(0, 10) === o.day;
+  const dayAlerts = o.alerts.filter(today);
+  const history = dayAlerts.map((a) => a.active === false ? { ...a, active: true } : a);
+  const selected = o.tiles.flatMap((t) => {
+    const picked = rowAlert(t, history, kill);
+    const a = picked && dayAlerts.find((candidate) => candidate.active === false && keyOf(candidate) === keyOf(picked));
+    return a ? [a] : [];
+  });
+  const activeIndices = new Set(dayAlerts
+    .filter((a) => indexKinds.has(a.kind) && a.level === "action" && a.active !== false)
+    .map((a) => a.symbol));
+  const indices = dayAlerts
+    .filter((a) => indexKinds.has(a.kind) && a.level === "action" && a.active === false
+      && !activeIndices.has(a.symbol))
+    .sort((a, b) => b.at.localeCompare(a.at))
+    .filter((a, index, all) => index === all.findIndex((other) => other.symbol === a.symbol));
+  return [...selected, ...indices];
+}
+
 export function NewsProvider({ children }: { children: ReactNode }) {
   const [bar, setBar] = useState<NewsItem[]>([]);
   const [announcement, setAnnouncement] = useState("");
@@ -62,6 +84,8 @@ export function NewsProvider({ children }: { children: ReactNode }) {
   const show = useCallback((items: NewsItem[]) => { barRef.current = items; setBar(items); }, []);
   const take = useCallback((o: Overview) => {
     const found = currentAlerts(o, killRef.current);
+    const missed = missedAlerts(o, killRef.current);
+    const candidates = [...found, ...missed];
     setSymbols(new Set(o.tiles.map((t) => t.symbol)));
     setCurrent(new Set(found.map(keyOf)));
     // a new day forgets the old one; only the first data after a page load is a base
@@ -73,13 +97,13 @@ export function NewsProvider({ children }: { children: ReactNode }) {
       setAnnouncement("");
     }
     const known = knownRef.current;
-    const fresh = loaded.current ? found.filter((a) => !known.has(keyOf(a))) : [];
+    const fresh = loaded.current ? candidates.filter((a) => !known.has(keyOf(a))) : [];
     loaded.current = true;
     for (const a of o.alerts) known.add(keyOf(a));
     if (!fresh.length) return;
     const received = Date.now();
     const items = fresh.map((alert) => ({ alert, received,
-      newUntil: (alertAge(alert, o) ?? Infinity) <= 2 ? received + 60_000 : 0 }));
+      newUntil: alert.active === false ? 0 : (alertAge(alert, o) ?? Infinity) <= 2 ? received + 60_000 : 0 }));
     const merged = [...barRef.current];
     for (const item of items) {
       const at = merged.findIndex((old) => old.alert.symbol === item.alert.symbol);

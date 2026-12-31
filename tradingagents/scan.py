@@ -588,7 +588,7 @@ def _scan(config: dict, basket: str = "VN30", book=None, day: str | None = None,
                 rest = {}
                 rest_error = exc
             live.update({code: quote for code, quote in rest.items() if code not in live or code in missing})
-            read_at.update(dict.fromkeys(rest, rest_at))
+            read_at.update(dict.fromkeys((code for code in rest if code in missing), rest_at))
             rest_basket = [code for code, quote in rest.items() if quote.get("in_basket")]
             if rest_answered:
                 members = set(rest_basket)

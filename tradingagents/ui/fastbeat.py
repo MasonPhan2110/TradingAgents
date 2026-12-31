@@ -253,9 +253,10 @@ def merge_scan(state: FastState, result, now: datetime, book, recorded, points) 
     basis = getattr(result, "basis", None)
     if basis is None or getattr(result, "day", None) != state.day:
         return state
-    if book is None and state.basis is not None and state.last_good is not None:
+    if book is None and state.basis is not None:
         basis = replace(basis, held=state.basis.held, cash=state.basis.cash,
                         symbols=list(dict.fromkeys(set(state.basis.held) | set(basis.symbols))))
+    served_before, served_indices_before = state.serving(now)
     followed = set(basis.symbols) | set(basis.held) | {symbol for pick in (basis.watch.picks if basis.watch else [])
                                                        for symbol in [pick.get("symbol")] if symbol}
     readings = {symbol: item for symbol, item in state.readings.items() if symbol in followed}
@@ -276,10 +277,10 @@ def merge_scan(state: FastState, result, now: datetime, book, recorded, points) 
                 (current is not None and current.source == "rest" and current.read_at == item.read_at)):
             readings[symbol] = item
     scan_indices = getattr(result, "indices", {}) or {}
-    served_before = state.serving(now)[1]
+    served_indices_at_scan = state.serving(now)[1]
     earlier_bars = {symbol for symbol, item in scan_indices.items() if item.get("date", state.day) < state.day}
     for symbol, item in scan_indices.items():
-        if item.get("last") is None or symbol in served_before or symbol in earlier_bars:
+        if item.get("last") is None or symbol in served_indices_at_scan or symbol in earlier_bars:
             continue
         reading = IndexReading(item["last"], item.get("prev"), item.get("change"), item.get("date", state.day),
                                read_time(symbol), "rest")
@@ -293,7 +294,7 @@ def merge_scan(state: FastState, result, now: datetime, book, recorded, points) 
             if isinstance(value, (int, float)) and not isinstance(value, bool):
                 old = ranges.get(symbol)
                 ranges[symbol] = (value, value) if old is None else (min(old[0], value), max(old[1], value))
-    merged = replace(state, basis=basis, readings=readings, indices=indices, range=ranges, last_good=now,
+    merged = replace(state, basis=basis, readings=readings, indices=indices, range=ranges,
                      recorded=frozenset(recorded or ()))
     served, served_indices = merged.serving(now)
     # The scan's price alerts do not decide for a symbol whose stored reading is newer than the one it was computed
@@ -303,9 +304,10 @@ def merge_scan(state: FastState, result, now: datetime, book, recorded, points) 
              if _later(reading.read_at, read_time(symbol))}
     # Nor do they decide for a holding when the scan had no account: it read the listing, if at all, as a pick.
     unpriced = set(state.basis.held) if book is None and state.basis is not None else set()
-    kept = newer | served_indices | (earlier_bars & set(merged.indices)) | unpriced
+    kept = newer | served_indices | served_before | served_indices_before | (earlier_bars & set(merged.indices)) | unpriced
     scan_alerts = [alert for alert in (getattr(result, "alerts", ()) or ())
-                   if alert.kind in scan.SLOW_ONLY or alert.symbol not in kept]
+                   if alert.kind in scan.SLOW_ONLY or alert.symbol not in
+                   (newer | served_indices | served_indices_before | (earlier_bars & set(merged.indices)) | unpriced)]
     followed_now = set(basis.symbols) | set(basis.held) | set(INDEXES)
     # A holding such a scan did not read at all keeps its slow-only alerts too.
     covered = followed_now - (unpriced - set(result.basis.symbols))

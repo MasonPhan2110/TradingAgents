@@ -107,8 +107,10 @@ export function banners(s: StatusState): Banner[] {
       const suffix = countText(status.scan.fast).replace(/^, /, ", trừ ").replace(/ cập nhật mỗi 2 phút$/, ".");
       found.push({ id: "stale", action: "tasks",
         text: `Tài khoản và lệnh khớp là số lúc ${since}, giá vẫn cập nhật${suffix || "."} Bình thường đọc mỗi 2 phút.` });
-    } else found.push({ id: "stale", action: "tasks",
-      text: `Số liệu đã cũ. Lần quét gần nhất lúc ${status?.price?.at}, bình thường giá cập nhật mỗi 5 giây, tài khoản mỗi 2 phút.` });
+    } else if (status?.scan.fast) found.push({ id: "stale", action: "tasks",
+      text: `Số liệu đã cũ. Lần quét gần nhất lúc ${status.price?.at}, bình thường giá cập nhật mỗi 5 giây, tài khoản mỗi 2 phút.` });
+    else found.push({ id: "stale", action: "tasks",
+      text: `Số liệu đã cũ. Lần quét gần nhất lúc ${status?.price?.at}, bình thường quét mỗi 2 phút.` });
   }
   return found;
 }

@@ -62,6 +62,19 @@ def test_slow_result_older_than_fast_read_does_not_replace_served_alert():
     assert state[("HDB", "stop")].level == "action"
 
 
+def test_alert_keeps_first_seen_time_across_fast_slow_and_buy_reads():
+    state = beat({}, [alert()], NOW)
+    state = beat(state, [alert()], at(1))
+    assert state[("HDB", "stop")].at == NOW
+
+    state = held_alerts.settle(state, [alert()], {"HDB"}, set(), at(2), SLOW)
+    assert state[("HDB", "stop")].at == NOW
+
+    buys = held_alerts.hold_buys({}, {"HDB": 99}, {"HDB": 100}, NOW)
+    buys = held_alerts.hold_buys(buys, {"HDB": 99}, {"HDB": 100}, at(3))
+    assert buys[("HDB", "buy_under_stop")].at == NOW
+
+
 SLOW = {"no_quote", "sell_pressure", "bid_dry", "foreign_sell"}
 
 

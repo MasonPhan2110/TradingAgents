@@ -101,7 +101,7 @@ test("banners: each one's words and action", () => {
   expect(banners(state(scan(failing)))).toEqual([{ id: "failing", action: "tasks",
     text: "Quét giá lỗi 3 lần liên tiếp, lần cuối lúc 10:48: timeout" }]);
   expect(banners(state(scan({ stale: true })))).toEqual([{ id: "stale", action: "tasks",
-    text: "Số liệu đã cũ. Lần quét gần nhất lúc 10:42, bình thường giá cập nhật mỗi 5 giây, tài khoản mỗi 2 phút." }]);
+    text: "Số liệu đã cũ. Lần quét gần nhất lúc 10:42, bình thường quét mỗi 2 phút." }]);
 });
 
 test.each([null, "", undefined])("banners: a scan error of %j leaves a full sentence", (error) =>
@@ -125,7 +125,8 @@ test("a stale slow scan with fallback prices names the fallback count", () => {
 });
 
 test("when both beats are old, the stale banner says both intervals", () => {
-  const s = state({ scan: { ...S.scan, stale: true, last_ok: "10:31" }, price: { kind: "live", at: "10:31" } });
+  const extra = fast([0, 0], [0, 0]);
+  const s = state({ ...extra, scan: { ...S.scan, ...extra.scan, stale: true, last_ok: "10:31" }, price: { kind: "live", at: "10:31" } });
   expect(texts(s)).toEqual(["Số liệu đã cũ. Lần quét gần nhất lúc 10:31, bình thường giá cập nhật mỗi 5 giây, tài khoản mỗi 2 phút."]);
 });
 
@@ -139,7 +140,8 @@ test("a lost connection does not also raise the stale banner", () => {
 });
 
 test("when both beats are old, the stale banner gives the price's time, not a scan time of another day", () => {
-  const s = state({ scan: { ...S.scan, stale: true, last_ok: "14:59" }, price: { kind: "live", at: "10:31" } });
+  const extra = fast([0, 0], [0, 0]);
+  const s = state({ ...extra, scan: { ...S.scan, ...extra.scan, stale: true, last_ok: "14:59" }, price: { kind: "live", at: "10:31" } });
   expect(texts(s)[0]).toContain("Lần quét gần nhất lúc 10:31,");
 });
 

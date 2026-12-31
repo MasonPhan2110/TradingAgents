@@ -247,7 +247,7 @@ Mức cắt lỗ lấy theo **lần xem lại mới nhất** (trong cùng một 
 
 **Kế hoạch không tự đổi trong phiên.** Mức cắt lỗ và điều kiện các đợt tính theo giá đóng cửa, nên trong phiên chúng chỉ là cảnh báo. Từ 14:15, cảnh báo cắt lỗ chuyển thành "cần xử lý" để kịp quyết định trước ATC. Với `--portfolio tcbs`, mỗi lần quét cũng tự lưu lệnh khớp thật. Có cảnh báo mới ở mức "cần xử lý" thì terminal kêu một tiếng.
 
-Giá trong phiên lấy từ trạng thái websocket còn mới trong `market.db`; nếu thiếu, cũ quá 60 giây hoặc ngoài phiên thì dùng REST. Quét không gọi model và không đổi kế hoạch. Ba cảnh báo dòng tiền là các ước lượng ban đầu, chưa hiệu chỉnh bằng dữ liệu lịch sử: **bán chủ động áp đảo gần cắt lỗ** khi giá không quá 3% trên cắt lỗ, bán chiếm ít nhất 65% trong 30 phút giao dịch và giá trị khớp ít nhất 2 tỷ; **bên mua cạn gần sàn** khi giá trong 2% trên sàn, ba mức mua nhiều nhất không quá 20% ba mức bán và bên bán trị giá ít nhất 1 tỷ; **khối ngoại bán ròng** khi bán trừ mua đạt ít nhất 15% khối lượng khớp và 10 tỷ đồng từ đầu phiên. Hai cảnh báo đầu hiện ở mức theo dõi trong "Cần xem bây giờ"; khối ngoại chỉ ở danh sách cảnh báo. Dòng "Thiếu số liệu: …" nghĩa là lần quét chưa đủ lực bán 30 phút hoặc sổ lệnh của các mã được nêu; đó không phải cảnh báo và không dừng các cảnh báo khác.
+Giá trong phiên lấy từ trạng thái websocket còn mới trong `market.db`; nếu thiếu, cũ quá 60 giây hoặc ngoài phiên thì dùng REST. Quét không gọi model và không đổi kế hoạch. Ba cảnh báo dòng tiền là các ước lượng ban đầu, chưa hiệu chỉnh bằng dữ liệu lịch sử: **bán chủ động áp đảo gần cắt lỗ** khi giá không quá 3% trên cắt lỗ, bán chiếm ít nhất 65% trong 30 phút giao dịch và giá trị khớp ít nhất 2 tỷ; **bên mua cạn gần sàn** khi giá trong 2% trên sàn, khối lượng ở ba giá mua tốt nhất không quá 20% ba giá bán tốt nhất và bên bán trị giá ít nhất 1 tỷ; **khối ngoại bán ròng** khi bán trừ mua đạt ít nhất 15% khối lượng khớp và 10 tỷ đồng từ đầu phiên. Hai cảnh báo đầu hiện ở mức theo dõi trong "Cần xem bây giờ"; khối ngoại chỉ ở danh sách cảnh báo. Dòng "Thiếu số liệu: …" nghĩa là lần quét chưa đủ lực bán 30 phút hoặc sổ lệnh của các mã được nêu; đó không phải cảnh báo và không dừng các cảnh báo khác.
 
 ---
 
@@ -649,7 +649,7 @@ Tiêu đề nêu nhiều nhất 3 mã, sau đó "và 4 mã khác". Nếu số t�
 
 | Nhóm | Gồm những gì |
 |---|---|
-| Cần xem bây giờ (chỉ trong phiên) | Chỉ các **diễn biến giá** còn đúng: dưới hoặc gần cắt lỗ, tới mức chốt lời, sát sàn hoặc trần, biến động mạnh, vào vùng mua, không đọc được giá. Việc bán còn tồn từ trước không lên đây mà nằm ở "Kế hoạch còn mở", để cảnh báo gần cắt lỗ không bị lẫn |
+| Cần xem bây giờ (chỉ trong phiên) | Các **diễn biến giá** còn đúng và hai cảnh báo dòng tiền: dưới hoặc gần cắt lỗ, tới mức chốt lời, sát sàn hoặc trần, biến động mạnh, vào vùng mua, không đọc được giá, bị bán mạnh gần cắt lỗ hoặc bên mua cạn gần sàn. Việc bán còn tồn từ trước không lên đây mà nằm ở "Kế hoạch còn mở", để cảnh báo gần cắt lỗ không bị lẫn |
 | Kế hoạch còn mở (trước phiên và ngày nghỉ tên là "Việc theo kế hoạch") | Mã cần bán, bán bớt, hoặc mua |
 | Chờ điều kiện | Mã kế hoạch muốn mua nhưng chưa tới đợt, chưa đủ tiền, giá đã xuống dưới cắt lỗ của kế hoạch, hoặc KILL đang bật |
 | Chỉ giữ | Đang giữ, không có việc. Bấm "Thu gọn" để gọn lại. Chưa có kế hoạch thì tên là "Đang giữ" |
@@ -669,7 +669,7 @@ Vài câu hay gặp:
 
 **Thước giá**: mọi hàng cùng tỷ lệ, từ 1,5% dưới cắt lỗ tới 13% trên cắt lỗ, gồm cắt lỗ, vùng mua, giá vốn và giá hiện tại. Điểm nằm ngoài khoảng đứng ở mép kèm mũi tên. Không có mức cắt lỗ thì ghi "Chưa có mức cắt lỗ".
 
-**Cảnh báo**: nút "Xem N cảnh báo hôm nay" mở danh sách cả ngày, lọc theo Hành động, Theo dõi, Thông tin. Cảnh báo không còn đúng ghi "đã qua". Trong phiên, bên dưới nút có thể có dòng mờ "Thiếu số liệu: …"; dòng này nói lần quét gần nhất chưa xét được phần dữ liệu nào và không tính vào N.
+**Cảnh báo**: nút "Xem N cảnh báo hôm nay" mở danh sách cả ngày, lọc theo Hành động, Theo dõi, Thông tin. Cảnh báo không còn đúng ghi "đã qua". Trong phiên, bên dưới nút có thể có dòng mờ "Thiếu số liệu: …"; dòng này nói lần quét gần nhất chưa xét được phần dữ liệu nào và không tính vào N. Cảnh báo **bị bán mạnh gần cắt lỗ** và **bên mua cạn gần sàn** hiện trong nhóm "Cần xem bây giờ"; **khối ngoại bán ròng lớn** chỉ hiện trong danh sách "Cảnh báo" và bộ lọc "Theo dõi".
 
 **Sau phiên** có thêm mục **Tổng kết**: kết quả ngày của từng mã đang giữ; "Có nên xếp hạng lại không?"; và báo cáo chiều. Nút "Chạy báo cáo chiều" hỏi lại một lần: "Báo cáo gọi model AI nên tốn tiền. Đã chạy thì không hủy được." Bấm "Xác nhận chạy" hoặc "Để sau". Chưa đăng nhập TCBS, đang chạy lệnh khác hoặc mất kết nối thì không có nút, chỗ đó ghi lý do. Đã có giá đóng cửa của hôm nay thì nút là "Đọc báo cáo".
 

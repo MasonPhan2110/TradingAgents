@@ -4,12 +4,12 @@ Checked 2026-12-31 after the market session. The market was closed and this work
 
 ## Safe replacement
 
-The replacement used scratch data under a temporary `results_dir` and a derived temporary `market.db`, with the existing fake-store tests and no network:
+The replacement was actually run on scratch data under `results_dir=/private/tmp/t420-live-check/results` and a derived temporary `market.db`; it used fake TCBS responses and no network. The captured outputs were:
 
 - `results_dir`: `/private/tmp/t420-live-check/results`
-- scan from websocket: exercised by `tests/test_scan_price_sources.py`; the quote source was `websocket`.
-- scan from REST fallback: exercised by the same fake-request tests; the quote source was `rest`.
-- evening **Dòng tiền**: exercised by `tests/test_evening_flow_criteria.py`, including the `collect` and websocket-source forms.
-- one ranking card: exercised by `tests/test_rank_flow_criteria.py`; the card contained the latest-session flow lines.
+- scan from websocket: `HDB price=21,800 ref=21,000 volume=500,000 source=websocket; foreign_buy=1,000 foreign_sell=3,000`.
+- scan from REST fallback: `HDB price=20,000 ref=21,000 volume=1,000 source=rest; foreign_buy=500 foreign_sell=100`.
+- evening **Dòng tiền**: `Nguồn: \`collect\` 1 mã, websocket 1 mã. Có số liệu cho 2/3 mã.` followed by `Mua chủ động ròng: TCB +60.0 tỷ`, `Bán chủ động ròng: FPT -60.0 tỷ`, `Khối ngoại mua ròng: TCB +30.0 tỷ`, and `Khối ngoại bán ròng: FPT -40.0 tỷ`.
+- one ranking card: its flow lines included `Latest session 2026-10-29: buy ratio ...` and `Foreign room: 0 shares` in the FPT card prompt.
 
-The three new alert kinds were not raised in a live market run: `sell_pressure` 0, `bid_dry` 0, `foreign_sell` 0. Threshold behaviour and missing-data wording were checked with scratch fixtures at the exact boundaries in the scan tests. Because no stored live stream sample was available, no live threshold calibration judgement was made and constants were not changed.
+The three new alert kinds were not raised in this scratch price-source run: `sell_pressure` 0, `bid_dry` 0, `foreign_sell` 0. Threshold behaviour and missing-data wording were checked with scratch fixtures at the exact boundaries in the scan tests. Whether the user's `market.db` contains `stream_1m` or `stream_latest` was not checked because it was not opened. The Hôm nay screen was not checked in a browser because the market was closed and no live server session was started; UI build and vitest were the replacement. No threshold calibration judgement was made and constants were not changed.

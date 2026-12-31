@@ -65,7 +65,9 @@ def test_a_damaged_listing_falls_back_without_replacing_its_last_price():
 def test_one_stale_index_does_not_remove_the_other_from_fast_service():
     state = fastbeat.FastState.empty(DAY, basis())
     state = fastbeat.beat(state, {}, {"VNINDEX": index(), "VN30": index(at=NOW + timedelta(seconds=10), value=1_280)}, NOW)
-    state = fastbeat.beat(state, {}, {"VNINDEX": {**index(), "age": 61}}, NOW + timedelta(seconds=61))
+    state = fastbeat.beat(state, {}, {"VNINDEX": {**index(), "age": 61},
+                                      "VN30": index(at=NOW + timedelta(seconds=10), value=1_280)},
+                          NOW + timedelta(seconds=61))
 
     assert state.serving(NOW + timedelta(seconds=61))[1] == {"VN30"}
 
@@ -360,6 +362,57 @@ def test_an_index_with_no_row_falls_back_when_the_other_row_is_really_stale():
     stale = {**index(at=later(-56), value=1_280), "age": 61}
     state = fastbeat.beat(state, {}, {"VN30": stale}, later(5))
     assert state.serving(later(5))[1] == set()
+
+
+def test_an_index_with_no_row_falls_back_while_the_only_other_row_is_stale():
+    state = fastbeat.beat(started(), {}, {"VNINDEX": index(), "VN30": index(value=1_280)}, NOW)
+    state = fastbeat.beat(state, {}, {"VNINDEX": {**index(at=later(-56)), "age": 61}}, later(5))
+    assert state.serving(later(5))[1] == set()
+
+
+def test_rows_from_another_day_cause_no_push():
+    holiday = datetime(2027, 1, 1, 9, 10)
+    state = fastbeat.FastState.empty("2027-01-01", basis())
+    after = fastbeat.beat(state, {"HDB": quote()}, {"VNINDEX": index()}, holiday)
+    assert (after.rev, after.readings, after.indices, after.alerts) == (state.rev, {}, {}, {})
+
+
+@pytest.mark.parametrize("read, merged", [
+    (datetime(2026, 12, 31, 12, 0, 20), datetime(2026, 12, 31, 12, 0, 45)),  # lunch
+    (NOW + timedelta(seconds=20), NOW + timedelta(seconds=120)),             # the websocket was lost meanwhile
+])
+def test_a_scan_keeps_the_index_alert_on_the_fallback_after_a_websocket_row_of_the_same_minute(read, merged):
+    state = fastbeat.beat(started(), {}, {"VNINDEX": index(at=read, value=1_150)}, read)
+    bar = {"VNINDEX": {"last": 1_150, "prev": 1_200, "change": -1 / 24, "date": DAY}}
+    result = slow(basis(), indices=bar, alerts=[scan.Alert("action", "VNINDEX", "fall", "fall")])
+    result.at = read.strftime("%H:%M")  # the scan reads the index after the row, in the same minute
+    state = fastbeat.merge_scan(state, result, merged, object(), set(), [])
+    assert ("VNINDEX", "fall") in state.alerts
+
+
+def test_a_late_slow_scan_does_not_remove_the_alert_of_a_newer_price_of_a_lost_listing():
+    state = fastbeat.beat(started(), {"HDB": quote(at=later(30), price=99)}, {}, later(30))
+    assert ("HDB", "stop") in state.alerts
+    state = fastbeat.beat(state, {}, {}, later(100))
+    b = basis()
+    b.read_at = {"HDB": NOW.isoformat()}
+    state = fastbeat.merge_scan(state, slow(b, {"HDB": rest(105)}), later(110), object(), set(), [])
+    assert state.readings["HDB"].price == 99
+    assert ("HDB", "stop") in state.alerts
+
+
+def test_a_plan_that_drops_a_listing_drops_its_buy_block():
+    b = basis()
+    b.held = {}
+    b.watch = SimpleNamespace(picks=[{"symbol": "HDB", "stop": "100000"}], holdings={"HDB": 5},
+                              triggers=[], stance=None)
+    row = {**quote(price=90_000), "reference": 92_000, "ceiling": 98_000, "floor": 86_000}
+    state = fastbeat.beat(started(b), {"HDB": row}, {}, NOW)
+    assert ("HDB", "buy_under_stop") in state.buys_held
+    dropped = scan.Basis(None, {}, 1_000, {}, [], {}, {})
+    state = fastbeat.merge_scan(state, slow(dropped), later(5), object(), set(), [])
+    state = fastbeat.beat(state, {}, {}, later(10))
+    assert state.buys_held == {}
 
 
 def test_a_scan_without_the_account_keeps_the_stop_alert_of_a_holding():

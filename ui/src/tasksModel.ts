@@ -1,6 +1,6 @@
 /** What the tasks screen says: the server decides the states, these only put them into words. */
 import type { Activity, Analyses, RunStatus, Status, Task, Tasks } from "./api";
-import { minutesText, trouble } from "./statusText";
+import { minutesText } from "./statusText";
 
 export type CommandId = "research" | "morning" | "evening" | "collect" | "rank";
 
@@ -23,17 +23,19 @@ export function when(at: string, day: string | undefined): string {
 
 export function heading(status: Status, lost: boolean): { title: string; sub: string } {
   const { tcbs, run } = status;
-  const fault = trouble({ status, lost, lastOk: null, refresh: () => {} });
+  const listingsServed = Boolean(status.scan.fast?.running !== false && (status.scan.fast?.listings?.served ?? 0) > 0);
+  const scanFailing = Boolean(status.scan.red && status.scan.in_session);
   const running = isRunning(run);
-  const title = fault === "lost" ? "Mất kết nối tới TradingAgents"
-    : fault === "failing" ? `Quét giá lỗi ${status.scan.failures} lần liên tiếp`
-    : tcbs.expired ? "TCBS đã hết hạn, đang dừng quét giá"
+  const title = lost ? "Mất kết nối tới TradingAgents"
+    : scanFailing ? `Quét giá lỗi ${status.scan.failures} lần liên tiếp`
+    : tcbs.expired ? (listingsServed ? "TCBS đã hết hạn, tài khoản đang giữ số cũ" : "TCBS đã hết hạn, đang dừng quét giá")
     : !tcbs.signed_in ? "Chưa đăng nhập TCBS"
     : running ? `Đang chạy ${what(run!.command, run!.ticker?.split(".")[0])}`
     : tcbs.seconds_left !== null && tcbs.seconds_left < 3600
       ? `TCBS sắp hết hạn, còn ${minutesText(Math.floor(tcbs.seconds_left / 60))}`
     : "Hệ thống sẵn sàng, không có lệnh đang chạy";
-  const sub = signedOut(status) ? "Quét giá, báo cáo sáng, báo cáo chiều và xếp hạng lại bị chặn tới khi đăng nhập."
+  const sub = signedOut(status) && listingsServed ? "Đọc tài khoản, báo cáo sáng, báo cáo chiều và xếp hạng lại bị chặn tới khi đăng nhập."
+    : signedOut(status) ? "Quét giá, báo cáo sáng, báo cáo chiều và xếp hạng lại bị chặn tới khi đăng nhập."
     : running ? "Các lệnh khác chờ tới khi lệnh này xong."
     : "Mỗi lúc chỉ chạy một lệnh. Lệnh đã chạy thì không hủy được.";
   return { title, sub };
@@ -84,7 +86,9 @@ function scanNote(task: Task, status: Status, at: string | null): string {
   if (task.phase === "none") return "Không có phiên";
   if (task.phase === "after") return "Hết phiên";
   if (task.phase === "before") return "Bắt đầu lúc 09:00";
-  return `Mỗi 2 phút${at ? `, gần nhất ${at}` : ""}`;
+  const fast = status.scan.fast;
+  const served = fast && fast.running !== false && (fast.listings?.served ?? 0) > 0;
+  return `${served ? "Giá mỗi 5 giây, tài khoản mỗi 2 phút" : "Mỗi 2 phút"}${at ? `, gần nhất ${at}` : ""}`;
 }
 
 export function taskRow(task: Task, status: Status, hasKey = true): { state: string; note: string } {

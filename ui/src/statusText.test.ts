@@ -53,6 +53,23 @@ const state = (over: Partial<Status> = {}, lost = false): StatusState =>
   ({ status: { ...S, ...over }, lost, lastOk: "10:44", refresh: () => {} });
 const scan = (o: object) => ({ scan: { ...S.scan, ...o } });
 
+const fast = (listings: [number, number], indices: [number, number] = [0, 0]) => ({
+  scan: { ...S.scan, fast: { running: true, at: "10:42", listings: { served: listings[0], total: listings[1] }, indices: { served: indices[0], total: indices[1] } } },
+});
+
+test.each([
+  [fast([2, 2], [2, 2]), "Giá đang khớp, cập nhật lúc 10:42"],
+  [fast([1, 2], [2, 2]), "Giá đang khớp, cập nhật lúc 10:42, 1 mã cập nhật mỗi 2 phút"],
+  [fast([2, 2], [1, 2]), "Giá đang khớp, cập nhật lúc 10:42, 1 chỉ số cập nhật mỗi 2 phút"],
+  [fast([1, 2], [1, 2]), "Giá đang khớp, cập nhật lúc 10:42, 1 mã và 1 chỉ số cập nhật mỗi 2 phút"],
+])("fast status line: %j", (extra, text) => expect(priceText({ ...S, ...extra } as Status, null)?.text).toBe(text));
+
+test("fast prices suppress a stale slow scan", () => {
+  const s = { ...S, ...fast([2, 2]), scan: { ...S.scan, ...fast([2, 2]).scan, stale: true } } as Status;
+  expect(trouble(state(s))).toBeNull();
+  expect(priceText(s, trouble(state(s)))?.warn).toBe(false);
+});
+
 test("trouble: lost beats failing beats stale", () => {
   const all = scan({ red: true, in_session: true, stale: true });
   expect(trouble(state(all, true))).toBe("lost");
@@ -84,7 +101,7 @@ test("banners: each one's words and action", () => {
   expect(banners(state(scan(failing)))).toEqual([{ id: "failing", action: "tasks",
     text: "Quét giá lỗi 3 lần liên tiếp, lần cuối lúc 10:48: timeout" }]);
   expect(banners(state(scan({ stale: true })))).toEqual([{ id: "stale", action: "tasks",
-    text: "Số liệu đã cũ. Lần quét gần nhất lúc 10:42, bình thường quét mỗi 2 phút." }]);
+    text: "Số liệu đã cũ. Lần quét gần nhất lúc 10:42, bình thường giá cập nhật mỗi 5 giây, tài khoản mỗi 2 phút." }]);
 });
 
 test.each([null, "", undefined])("banners: a scan error of %j leaves a full sentence", (error) =>
@@ -95,6 +112,40 @@ test("banners: what stays quiet, and the order of what does not", () => {
   expect(banners(state({ ...scan({ stale: true }), price: { kind: "close", at: "2026-12-21" } }))).toEqual([]);
   expect(ids(state({ kill: true, ...scan({ ...failing, stale: true }) }))).toEqual(["kill", "failing"]);
   expect(ids(state(scan(failing), true))).toEqual(["lost", "failing"]);
+});
+
+test("a failed slow scan says the account is old while fast prices continue", () => {
+  const s = state({ ...fast([2, 2]), scan: { ...S.scan, ...fast([2, 2]).scan, red: true, in_session: true, failures: 4, last_try: "10:41", last_ok: "10:31", error: "timeout" } });
+  expect(texts(s)).toEqual(["Tài khoản và lệnh khớp là số lúc 10:31, giá vẫn cập nhật. Quét lỗi 4 lần liên tiếp, lần cuối lúc 10:41: timeout"]);
+});
+
+test("a stale slow scan with fallback prices names the fallback count", () => {
+  const s = state({ ...fast([1, 2], [2, 2]), scan: { ...S.scan, ...fast([1, 2], [2, 2]).scan, stale: true, last_ok: "10:31" } });
+  expect(texts(s)).toEqual(["Tài khoản và lệnh khớp là số lúc 10:31, giá vẫn cập nhật, trừ 1 mã. Bình thường đọc mỗi 2 phút."]);
+});
+
+test("when both beats are old, the stale banner says both intervals", () => {
+  const s = state({ scan: { ...S.scan, stale: true, last_ok: "10:31" }, price: { kind: "live", at: "10:31" } });
+  expect(texts(s)).toEqual(["Số liệu đã cũ. Lần quét gần nhất lúc 10:31, bình thường giá cập nhật mỗi 5 giây, tài khoản mỗi 2 phút."]);
+});
+
+test("a lost connection still says the numbers are old, whatever the last fast status said", () => {
+  const s = state(fast([2, 2], [2, 2]), true);
+  expect(priceText(s.status!, trouble(s))).toEqual({ text: "Số cũ, quét lúc 10:42", warn: true });
+});
+
+test("a lost connection does not also raise the stale banner", () => {
+  expect(ids(state(scan({ stale: true }), true))).toEqual(["lost"]);
+});
+
+test("when both beats are old, the stale banner gives the price's time, not a scan time of another day", () => {
+  const s = state({ scan: { ...S.scan, stale: true, last_ok: "14:59" }, price: { kind: "live", at: "10:31" } });
+  expect(texts(s)[0]).toContain("Lần quét gần nhất lúc 10:31,");
+});
+
+test("no listing or index served: the status line is as today", () => {
+  const s = state(fast([0, 2], [0, 2]));
+  expect(priceText(s.status!, trouble(s))).toEqual({ text: "Giá đang khớp, quét lúc 10:42", warn: false });
 });
 
 const run = (over: Partial<RunStatus>): RunStatus =>

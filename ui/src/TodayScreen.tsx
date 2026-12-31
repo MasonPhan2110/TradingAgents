@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import AfterSession from "./AfterSession";
 import { CONNECTION_LOST, useOverview, type Alert, type Overview, type Status, type Tile } from "./api";
 import { pct, pctTone, share, signed, stamp, tone, vnd } from "./format";
@@ -79,7 +79,7 @@ function Row({ t, o, kill }: { t: Tile; o: Overview; kill: boolean }) {
   return (
     <li className={`today-row${alert ? " alerted" : ""}${newRow ? " new" : ""}`} data-symbol={t.symbol}>
       <div>
-        <div><a className="code" href={`#/chart/${t.symbol}`}>{t.symbol}</a> {vnd(t.price)}{old && <span className="muted"> {t.kind === "close" ? "giá" : "giá quét"} {stamp(old)}</span>}{fallbackTime && <span className="muted"> giá lúc {fallbackTime}</span>}</div>
+        <div><a className="code" href={`#/chart/${t.symbol}`}>{t.symbol}</a> {vnd(t.price)}{old && <span className="muted"> {t.kind === "close" ? "giá" : "giá quét"} {stamp(old)}</span>}{fallbackTime && <span className="muted today-price-time"> giá lúc {fallbackTime}</span>}</div>
         <div className="muted">{t.held ? `${vnd(t.shares)} cp · ${share(t.weight)}` : "Chưa nắm giữ"}</div>
       </div>
       <div className="row-why">
@@ -155,11 +155,14 @@ export function TodayView({ overview: o, status }: { overview: Overview; status:
   const kill = !!status?.kill;
   const rawList = groups(o, kill);
   const order = useRef<{ key: string; list: Group[] } | null>(null);
-  const listKey = `${o.scan.last_ok ?? ""}|${rawList.map((g) => `${g.id}:${g.tiles.map((t) => `${t.symbol}:${rowAlert(t, o.alerts, kill)?.kind ?? ""}:${rowAlert(t, o.alerts, kill)?.level ?? ""}`).join(",")}`).join("|")}`;
+  const listKey = `${o.scan.last_ok ?? ""}|${rawList.map((g) => `${g.id}:${[...g.tiles].map((t) => `${t.symbol}:${rowAlert(t, o.alerts, kill)?.kind ?? ""}:${rowAlert(t, o.alerts, kill)?.level ?? ""}`).sort().join(",")}`).join("|")}`;
   if (!order.current || order.current.key !== listKey)
     order.current = { key: listKey, list: rawList };
   else order.current = { key: listKey, list: keepOrder(order.current.list, rawList) };
   const list = order.current.list;
+  const focused = useRef<string | null>(null);
+  const activeRow = document.activeElement?.closest<HTMLElement>("[data-symbol]");
+  if (activeRow?.dataset.symbol) focused.current = activeRow.dataset.symbol;
   const { query, revision } = useHashParams();
 
   // a deep link first opens what it points into, then marks it once that is drawn
@@ -184,7 +187,19 @@ export function TodayView({ overview: o, status }: { overview: Overview; status:
     if (el) return highlight(el);
   }, [jump]);
 
-  const { title, sub } = headline(o, kill);
+  useLayoutEffect(() => {
+    const symbol = focused.current;
+    if (!symbol) return;
+    const group = list.find((g) => g.tiles.some((t) => t.symbol === symbol));
+    if (!group) return;
+    const closed = group.id === "hold" && !holdOpen;
+    const target = closed
+      ? document.querySelector<HTMLButtonElement>(`#group-${group.id}`)?.previousElementSibling?.querySelector<HTMLButtonElement>("button")
+      : document.querySelector<HTMLElement>(`[data-symbol="${symbol}"] a.code`);
+    if (target) target.focus({ preventScroll: true });
+  }, [listKey, holdOpen, list]);
+
+  const { title, sub } = headline(o, kill, list.flatMap((g) => g.tiles.map((t) => t.symbol)));
   if (isEmpty(o)) {
     return (
       <div className="today today-empty">

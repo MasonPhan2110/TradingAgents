@@ -52,16 +52,29 @@ export function rowAlert(t: TileData, alerts: Alert[], kill = false): Alert | nu
 }
 
 const heaviest = (a: Tile, b: Tile) => (b.weight ?? 0) - (a.weight ?? 0) || a.symbol.localeCompare(b.symbol);
+const orderOf = (symbols: readonly string[]) => new Map(symbols.map((symbol, i) => [symbol, i]));
+const ordered = <T extends { symbol: string }>(items: T[], symbols: readonly string[], fallback: (a: T, b: T) => number): T[] => {
+  const rank = orderOf(symbols);
+  return [...items].sort((a, b) => (rank.get(a.symbol) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b.symbol) ?? Number.MAX_SAFE_INTEGER)
+    || fallback(a, b));
+};
 // a server older than the page sends no phase: its alerts count as in the session
 const inSession = (o: Overview) => (o.phase ?? "open") === "open";
-const work = (o: Overview, kill: boolean) => o.tiles.filter((t) => isWork(t, kill)).sort(heaviest);
+const work = (o: Overview, kill: boolean, symbols: readonly string[] = []) => {
+  const tiles = o.tiles.filter((t) => isWork(t, kill));
+  return symbols.length ? ordered(tiles, symbols, heaviest) : tiles.sort(heaviest);
+};
 
-function urgent(o: Overview, kill: boolean): { t: Tile; a: Alert }[] {
+function urgent(o: Overview, kill: boolean, symbols: readonly string[] = []): { t: Tile; a: Alert }[] {
   if (!inSession(o)) return [];
-  return o.tiles.flatMap((t) => {
+  const found = o.tiles.flatMap((t) => {
     const a = rowAlert(t, o.alerts, kill);
     return a ? [{ t, a }] : [];
-  }).sort((x, y) => RANK[x.a.level] - RANK[y.a.level] || heaviest(x.t, y.t));
+  });
+  const rank = orderOf(symbols);
+  return found.sort((x, y) => RANK[x.a.level] - RANK[y.a.level]
+    || (rank.get(x.t.symbol) ?? Number.MAX_SAFE_INTEGER) - (rank.get(y.t.symbol) ?? Number.MAX_SAFE_INTEGER)
+    || heaviest(x.t, y.t));
 }
 
 export function groups(o: Overview, kill = false): Group[] {
@@ -137,19 +150,20 @@ function afterClose(o: Overview): { title: string; sub: string } {
   return { title: result ? `${result}, ${verdict}` : verdict[0].toUpperCase() + verdict.slice(1), sub: "" };
 }
 
-export function headline(o: Overview, kill = false): { title: string; sub: string } {
+export function headline(o: Overview, kill = false, symbols: readonly string[] = []): { title: string; sub: string } {
   if (isEmpty(o)) return { title: "Chưa có dữ liệu", sub: "" };
   if (o.phase === "none") return { title: "Hôm nay không có phiên", sub: "Số dưới đây là của phiên gần nhất." };
   if (o.phase === "after") return afterClose(o);
-  const due = work(o, kill);
+  const due = work(o, kill, symbols);
   if (o.phase === "before") {
     const names = due.map((t) => `${t.symbol} ${actionVi[t.todo!]}`);
     const title = due.length ? `Kế hoạch hôm nay có ${due.length} việc: ${few(names)}` : "Kế hoạch hôm nay không có việc mới";
     return { title, sub: "Phiên mở lúc 9:00." };
   }
-  const top = urgent(o, kill);
+  const top = urgent(o, kill, symbols);
   // every alert, not only the row's: a later action alert must not hide the stop to decide on before ATC
-  const stops = [...o.tiles].sort(heaviest).map((t) => t.symbol).filter((s) => o.alerts.some(
+  const stopped = symbols.length ? ordered(o.tiles, symbols, heaviest) : [...o.tiles].sort(heaviest);
+  const stops = stopped.map((t) => t.symbol).filter((s) => o.alerts.some(
     (a) => a.symbol === s && a.kind === "stop" && a.level === "action" && a.active !== false));
   // `now` is Hanoi time as written
   const time = o.now.slice(11, 16);

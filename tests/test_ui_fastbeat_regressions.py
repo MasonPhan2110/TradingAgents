@@ -41,6 +41,18 @@ def test_plan_stop_ignores_unrelated_large_number_before_price_near_stop():
     assert fastbeat._plan_stops(plan, {"HDB": 24_000}) == {"HDB": 24_500}
 
 
+def test_a_buy_is_held_back_at_the_real_stop_after_another_number_in_the_text():
+    plan = buy_plan("VN-Index 1.700, cắt lỗ 24.500")
+    basis = scan.Basis(plan, {}, 1_000_000, {}, ["HDB"], {}, {})
+    state = fastbeat.beat(fastbeat.FastState.empty(DAY, basis), {"HDB": quote(24_000)}, {}, NOW)
+    assert ("HDB", "buy_under_stop") in state.alerts
+    assert ("HDB", "buy_under_stop") in state.buys_held
+
+    result = scan.Scan("VN30", DAY, "10:00", {}, {}, [], [], [], basis=basis)
+    merged = fastbeat.merge_scan(state, result, NOW, object(), set(), [])
+    assert ("HDB", "buy_under_stop") in merged.buys_held
+
+
 def test_fastbeat_ignores_rows_outside_latest_followed_symbols():
     basis = scan.Basis(None, {}, 0, {}, ["HDB"], {}, {})
     state = fastbeat.FastState.empty(DAY, basis)

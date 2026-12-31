@@ -1,6 +1,6 @@
 /** What the tasks screen says: the server decides the states, these only put them into words. */
 import type { Activity, Analyses, RunStatus, Status, Task, Tasks } from "./api";
-import { minutesText, trouble } from "./statusText";
+import { minutesText } from "./statusText";
 
 export type CommandId = "research" | "morning" | "evening" | "collect" | "rank";
 
@@ -23,11 +23,11 @@ export function when(at: string, day: string | undefined): string {
 
 export function heading(status: Status, lost: boolean): { title: string; sub: string } {
   const { tcbs, run } = status;
-  const fault = trouble({ status, lost, lastOk: null, refresh: () => {} });
   const listingsServed = Boolean(status.scan.fast?.running !== false && (status.scan.fast?.listings?.served ?? 0) > 0);
+  const scanFailing = Boolean(status.scan.red && status.scan.in_session);
   const running = isRunning(run);
-  const title = fault === "lost" ? "Mất kết nối tới TradingAgents"
-    : fault === "failing" ? `Quét giá lỗi ${status.scan.failures} lần liên tiếp`
+  const title = lost ? "Mất kết nối tới TradingAgents"
+    : scanFailing ? `Quét giá lỗi ${status.scan.failures} lần liên tiếp`
     : tcbs.expired ? (listingsServed ? "TCBS đã hết hạn, tài khoản đang giữ số cũ" : "TCBS đã hết hạn, đang dừng quét giá")
     : !tcbs.signed_in ? "Chưa đăng nhập TCBS"
     : running ? `Đang chạy ${what(run!.command, run!.ticker?.split(".")[0])}`

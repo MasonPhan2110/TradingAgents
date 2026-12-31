@@ -1,14 +1,16 @@
 """End-to-end criteria for the UI fast beat, using only scratch data."""
 
 import json
+import socket
 import sqlite3
+import time
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
-from tradingagents import collect, market_stream, rank, scan
+from tradingagents import collect, daily, market_stream, rank, scan
 from tradingagents.market_stream import Store
 from tradingagents.ui import app as ui_app
 from tradingagents.ui.scanloop import ScanLoop
@@ -159,6 +161,87 @@ def test_missing_tables_and_locked_store_are_quiet_and_retryable(tmp_path):
     loop._read_live = lambda *_a, **_k: (rows, {})
     clock.now += timedelta(seconds=5)
     assert loop.fast_tick() is True
+
+
+def _stream_loop(tmp_path, clock, **kwargs):
+    def read_live(db, symbols, now, timeout):
+        return market_stream.live_state(db, symbols, now=now, timeout=timeout)
+
+    return make_loop(tmp_path, clock, read_live=read_live, **kwargs)
+
+
+def test_two_minutes_of_beats_open_no_connection_and_build_no_model(tmp_path, monkeypatch):
+    """AC-4: attempts are counted, since a beat would swallow the suite's refusal to connect."""
+    from tradingagents.llm_clients import factory
+
+    attempts = []
+    monkeypatch.setattr(socket.socket, "connect", lambda *a: attempts.append(a))
+    monkeypatch.setattr(socket.socket, "connect_ex", lambda *a: attempts.append(a))
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: attempts.append(a))
+    monkeypatch.setattr(factory, "create_llm_client", lambda *a, **k: attempts.append(a))
+    clock = Clock()
+    books, fills = [], []
+    store = Store({"market_db_path": str(tmp_path / "market.db")})
+    store.write(latest=[quote("TCB", 94, NOW)])
+    loop = _stream_loop(tmp_path, clock, book_calls=books, match_calls=fills)
+    loop.tick()
+    for _ in range(24):
+        store.write(latest=[quote("TCB", 94, clock.now)])
+        assert loop.fast_tick() is True
+        clock.now += timedelta(seconds=5)
+    store.close()
+    assert loop.state.fast.readings["TCB"].price == 94 and loop.state.fast.recorded
+    assert attempts == [] and len(books) == len(fills) == 1
+
+
+def test_a_really_locked_store_ends_quickly_and_is_read_again(tmp_path):
+    clock = Clock()
+    db = tmp_path / "market.db"
+    store = Store({"market_db_path": str(db)})
+    store.write(latest=[quote("TCB", 100, NOW)])
+    store.close()
+    loop = _stream_loop(tmp_path, clock)
+    loop.tick()
+    lock = sqlite3.connect(db)
+    lock.execute("PRAGMA journal_mode=DELETE")
+    lock.execute("BEGIN EXCLUSIVE")
+    started = time.monotonic()
+    assert loop.fast_tick() is True
+    assert time.monotonic() - started < 2 and loop.state.failures == 0
+    assert "locked" in loop._fast_error
+    lock.rollback()
+    lock.close()
+    clock.now += timedelta(seconds=5)
+    assert loop.fast_tick() is True
+    assert loop._fast_error is None and loop.state.fast.readings["TCB"].price == 100
+
+
+def test_beats_leave_the_journal_points_and_runs_and_record_one_stop(tmp_path):
+    clock = Clock()
+    config = {"results_dir": str(tmp_path), "market_db_path": str(tmp_path / "market.db")}
+    points = [{"at": "09:00", "prices": {"TCB": 100}}]
+    daily.update_top(config, "VN30", DAY, "scans", lambda _old: {"runs": 1, "points": points, "alerts": []})
+    rows = {"TCB": quote("TCB", 94, NOW)}
+    loop = make_loop(tmp_path, clock, read_live=lambda *_a, **_k: (rows, {}))
+    loop.tick()
+    for step in range(24):
+        clock.now += timedelta(seconds=5)
+        rows["TCB"] = quote("TCB", 96 if step % 2 else 94, clock.now)
+        loop.fast_tick()
+    scans = daily.read_day(config, "VN30", DAY)["scans"]
+    assert scans["points"] == points and scans["runs"] == 1
+    assert [a["kind"] for a in scans["alerts"]].count("stop") == 1
+
+
+def test_no_beat_after_a_scan_finds_a_holiday(tmp_path):
+    clock = Clock(NOW.replace(minute=20))
+    opened = []
+    loop = make_loop(tmp_path, clock, read_live=lambda *_a, **_k: opened.append(True) or ({}, {}))
+    loop._run = lambda *_a, **_k: SimpleNamespace(
+        day=DAY, indices={"VNINDEX": {"date": "2026-11-06"}}, quotes={}, basis=None, alerts=[])
+    loop.tick()
+    assert loop.state.no_session == DAY
+    assert loop.fast_tick() is False and opened == []
 
 
 def test_fast_beat_does_not_add_journal_points_or_duplicate_stop_alerts(tmp_path):

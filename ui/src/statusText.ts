@@ -108,7 +108,9 @@ export function banners(s: StatusState): Banner[] {
       found.push({ id: "stale", action: "tasks",
         text: `Tài khoản và lệnh khớp là số lúc ${since}, giá vẫn cập nhật${suffix || "."} Bình thường đọc mỗi 2 phút.` });
     } else found.push({ id: "stale", action: "tasks",
-      text: `Số liệu đã cũ. Lần quét gần nhất lúc ${status?.price?.at}, bình thường giá cập nhật mỗi 5 giây, tài khoản mỗi 2 phút.` });
+      text: status.scan.fast
+        ? `Số liệu đã cũ. Lần quét gần nhất lúc ${status?.price?.at}, bình thường giá cập nhật mỗi 5 giây, tài khoản mỗi 2 phút.`
+        : `Số liệu đã cũ. Lần quét gần nhất lúc ${status?.price?.at}, bình thường quét mỗi 2 phút.` });
   }
   return found;
 }

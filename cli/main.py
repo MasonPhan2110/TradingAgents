@@ -1,4 +1,5 @@
 import os
+import re
 import sys
 from enum import StrEnum
 from typing import Annotated, NoReturn
@@ -878,9 +879,10 @@ def collect(
     rate: Annotated[float, typer.Option("--rate", help="Requests a second; TCBS asks for under ten")] = 3.0,
     show: Annotated[bool, typer.Option("--status", help="Only show what is collected")] = False,
 ):
-    """Keep the day's one-minute bars and trade tapes in their own SQLite file. Run it after the close:
-    TCBS serves a tape for the current day only. Paced, and safe to run again: it carries on where it stopped."""
-    from tradingagents import collect as collector
+    """Keep the day's one-minute bars, trade tapes, supply and demand by investor group, foreign trading and
+    room, and put-through deals in their own SQLite file. Run it after the close: TCBS serves them for the current
+    day only. Paced, and safe to run again: it carries on where it stopped."""
+    from tradingagents import collect as collector, collect_summary
     from tradingagents.dataflows.config import get_config
 
     config = get_config()
@@ -912,10 +914,21 @@ def collect(
         for key, listed in result.statuses.items():
             console.print(f"  Từng lệnh khớp, {words.get(key, key)}: {len(listed)} mã"
                           + (f" ({', '.join(listed)})" if key in ("mismatch", "empty", "no_bars") else ""))
+        for line in collect_summary.new_data(result, names=True):
+            console.print(f"  {escape(line)}")
+        if result.new_statuses or result.new_requests:
+            console.print(f"  Dữ liệu mới: thêm {result.new_requests:,} request.")
         if result.stopped:
             console.print(f"[red]Đã dừng vì TCBS từ chối: {escape(result.stopped)}. Chạy lại sau để làm tiếp.[/red]")
     _print_rows(["Ngày", "Mã có nến", "Số nến", "Mã có từng lệnh khớp", "Số lệnh khớp", "Lệch khối lượng"],
                 collector.status(config), title="Dữ liệu đã thu thập")
+    coverage = collector.flow_coverage(collector.db_path(config))
+    if coverage:
+        keys = ["day", "flow_symbols", "summary_symbols", "put_through_floors", "put_through_deals", "ratio_symbols"]
+        _print_rows(["Ngày", "Mã có cung cầu", "Mã có khối ngoại và room", "Số sàn", "Số thỏa thuận", "Mã có tỷ lệ từ tháng"],
+                    [[row[k] for k in keys] for row in coverage], title="Cung cầu, khối ngoại và thỏa thuận")
+    else:
+        console.print("Chưa có dữ liệu cung cầu, khối ngoại hay thỏa thuận.")
     if collector.db_path(config).exists():
         console.print(f"[dim]{collector.db_path(config)} ({collector.db_path(config).stat().st_size / 1e6:.1f} MB)[/dim]")
 
@@ -1032,7 +1045,8 @@ def _print_scan(result) -> None:
         if r["price"] is None:
             table.add_row(r["symbol"], r["role"], "?", *["-"] * 6)
             continue
-        table.add_row(r["symbol"], r["role"], money(r["price"]), pct(r["change"]), f"{money(r['low'])}-{money(r['high'])}",
+        day_range = "-" if r["low"] is None and r["high"] is None else f"{money(r['low'])}-{money(r['high'])}"
+        table.add_row(r["symbol"], r["role"], money(r["price"]), pct(r["change"]), day_range,
                       money(r["stop"]), money(r["take_profit"]),
                       f"{min(r['zone']):,.0f}-{max(r['zone']):,.0f}" if len(r["zone"]) == 2 else "-", pct(r["profit"]))
     console.print(table)
@@ -1042,6 +1056,8 @@ def _print_scan(result) -> None:
         console.print(f"  [{color[a.level]}]{LEVEL_VI[a.level]}[/{color[a.level]}] {mark}{a.symbol}: {escape(a.message)}")
     if not result.alerts:
         console.print("  [green]Không có gì cần chú ý.[/green]")
+    if getattr(result, "missing", None):
+        console.print(f"[dim]  {escape(result.missing)}[/dim]")
     if result.replan:
         console.print(f"[bold yellow]Có thể cần xếp hạng lại:[/bold yellow] {escape('; '.join(result.replan))}. Xem lại sau "
                       f"phiên, hoặc chạy `tradingagents rank {result.basket} --portfolio tcbs` nếu không thể chờ.")
@@ -1088,6 +1104,67 @@ def scan(
             time.sleep(every * 60)
     except KeyboardInterrupt:
         console.print("Scan stopped.")
+
+
+def _say_stream(text: str) -> None:
+    """One line of the market stream, as it is."""
+    console.print(escape(text), soft_wrap=True)
+
+
+def _stream_failed(exc: Exception) -> None:
+    """One masked line for a stream that could not be imported, started or stopped beside the web UI."""
+    from tradingagents.settings_store import redact_ids
+
+    text = re.sub(r"eyJ[\w-]*(?:\.[\w-]*){1,2}", "***", f"{type(exc).__name__}: {exc}")
+    _say_stream(f"Luồng dữ liệu TCBS không chạy được, giao diện vẫn hoạt động: {' '.join(redact_ids(text).split())}")
+
+
+@app.command()
+def stream(
+    basket: Annotated[str, typer.Argument(help="VN30")] = "VN30",
+    portfolio: Annotated[str | None, typer.Option("--portfolio", help="Also follow the stocks held: 'tcbs' or a JSON file")] = None,
+):
+    """Follow the session over TCBS's websockets and keep the board, the matches and the supply and
+    demand by minute in market.db, until Ctrl+C. It reads only; one process at a time."""
+    import signal
+    import time
+    from functools import partial
+
+    from tradingagents.dataflows.vendors import tcbs
+
+    key = basket.strip().upper().replace("-", "").replace("_", "")
+    if key not in tcbs.BASKETS:
+        _say_stream(f"Không có rổ {basket}; chọn một trong: {', '.join(tcbs.BASKETS)}.")
+        raise typer.Exit(code=1)
+    from tradingagents import market_stream
+    from tradingagents.dataflows.config import get_config
+
+    read_book = None
+    if portfolio:
+        read_book = tcbs.portfolio if portfolio.strip().lower() == "tcbs" else partial(load_portfolio, portfolio)
+    # Ctrl+C only raises a flag: an exception thrown into a pass could lose what it was storing.
+    interrupted: list = []
+    previous = signal.signal(signal.SIGINT, lambda *_: interrupted.append(True))
+    try:
+        with market_stream.connection_lock() as held:
+            if not held:
+                _say_stream(market_stream.LOCK_HELD)
+                raise typer.Exit(code=1)
+
+            def wait(seconds: float) -> None:
+                deadline = time.monotonic() + seconds
+                while not interrupted and (left := deadline - time.monotonic()) > 0:
+                    time.sleep(min(0.2, left))
+                if interrupted:
+                    loop.stop()
+
+            loop = market_stream.MarketStream(get_config(), key, read_book, wait=wait, say=_say_stream)
+            try:
+                loop.run()
+            finally:
+                loop.close()
+    finally:
+        signal.signal(signal.SIGINT, previous)
 
 
 def _print_review(review, holdings) -> None:
@@ -1413,6 +1490,15 @@ def ui(
     loop = ScanLoop(config, basket.upper())
     runner = CommandRunner(portfolio="tcbs")
     loop.start()
+    background = None
+    if config.get("market_stream"):
+        try:
+            from tradingagents import market_stream
+            from tradingagents.dataflows.vendors import tcbs
+
+            background = market_stream.start_background(config, basket.upper(), tcbs.portfolio, _say_stream)
+        except Exception as exc:  # noqa: BLE001 — the page works without the stream
+            _stream_failed(exc)
     url = f"http://{HOST}:{port}"
     console.print(f"Giao diện TradingAgents: {url} (Ctrl+C để dừng). Trong phiên, quét mỗi 2 phút, không gọi model.")
     if open_page:
@@ -1426,7 +1512,13 @@ def ui(
                                settings_remote_writes=bool(config.get("ui_settings_remote_writes"))),
                     host=HOST, port=port, log_level="warning", timeout_graceful_shutdown=2)
     finally:
-        loop.stop()
+        try:
+            if background is not None:
+                background.stop()
+        except Exception as exc:  # noqa: BLE001 — the scan loop is still stopped
+            _stream_failed(exc)
+        finally:
+            loop.stop()
 
 
 @app.command(name="screen-backtest")

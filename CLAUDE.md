@@ -23,7 +23,7 @@ Start from the generated code graph, not whole files:
 uvx ruff check tradingagents cli tests         # lint (a few old warnings in screen.py, screen_backtest.py, test_screen.py, test_vnstock_source.py are upstream's)
 .venv/bin/python scripts/codegraph.py          # regenerate the code graph
 cd ui && npm install && npm run build && npx vitest run   # the web UI (React); its tests
-.venv/bin/tradingagents --help                 # the CLI: up, down, status, ui, rank, rank-watch, morning, scan, evening, collect, telegram, paper, executions, db, research-ingest, housekeeping, backup
+.venv/bin/tradingagents --help                 # the CLI: up, down, status, ui, rank, rank-watch, morning, scan, evening, collect, telegram, paper, executions, db, research-ingest, housekeeping, backup, stream
 ```
 
 vnstock and vnstock_quant are installed from vnstocks.com's own index (`--extra-index-url https://vnstocks.com/api/packages`) and are not dependencies of the package. PDF research needs the `research` extra (`pdfplumber`: `pypdf` splits Vietnamese words around their diacritics).
@@ -44,6 +44,7 @@ vnstock and vnstock_quant are installed from vnstocks.com's own index (`--extra-
    - `evening`: the screen on closes, breadth, the plan's triggers, the account against the plan, the day's executions, re-rank signals.
    - Both write the journal (`logs/journal/<BASKET>/<day>.json`) and `DAILY-<BASKET>-*` reports.
    - `scan.py`, in the session: live quotes against the plan's and the holdings' levels, alerts and re-rank hints; it never changes the plan.
+   - `rank.py` reads the shared read-only `money_flow.py` summaries for cards, the committee/CIO brief and basket regime; `daily.py` reads the same closed-session figures for holding reviews and the evening report; `scan.py` reads fresh websocket state with REST fallback and adds only watch-level flow alerts. Money flow is supporting evidence only: it never changes scores, order sizes or the plan.
    - `telegram_bot.py`: the routines over a Telegram chat (`tradingagents telegram`): fixed commands for allowed users only, costly ones confirmed, no order endpoint, free text never reaches a model.
 3. **Orders:**
    - `rank.watch`: the plan's triggers.
@@ -54,12 +55,14 @@ vnstock and vnstock_quant are installed from vnstocks.com's own index (`--extra-
    - `paper.py`: the paper account, filled on 1-minute bars; odd lots fill behind the main board.
    - `executions.py`: real TCBS fills captured into the journal; odd-lot calibration.
    - `warehouse.py`: a SQLite file derived from the JSON records (`tradingagents db`).
-   - `collect.py`: one-minute bars and the whole market's trade tape in `data/market.db`, a record that cannot be rebuilt (a tape exists only on its day); paced and resumable.
+   - `collect.py`: one-minute bars, the whole market's trade tape, each listing's 15-minute supply and demand by investor group (and a month of its ratios), its day summary (foreign trading, room, order book) and the three floors' matched put-through deals in `data/market.db`, a record that cannot be rebuilt (all but the bars and the month of ratios exist only on their day); paced, resumable, read by date (`flow_days`, `day_summaries`, ...).
+   - `order_flow.py`: computes dated TCBS order-flow figures for the Market Analyst's `get_order_flow` tool from the stored market data and current-day REST gaps; analysis writes to `market.db` only after the close.
+   - `market_stream.py`: `tradingagents stream`, also a background thread of `ui` (`market_stream` setting): one process (lock beside the TCBS sign-in) holds both websockets through the session and keeps the latest state and a per-minute series of the VN30, the holdings and the indices in the `stream_*` tables of `market.db`; a record that cannot be rebuilt, gaps stay empty. Others read it (`latest`, `minutes`, ...) without a connection.
    - `upkeep.py`: housekeeping and backup.
    - `services.py`: `up`, `down`, `status`: DocGraph and the bot apart from any terminal; `down` stops only what `up` started.
    - `ui/` (React) and `tradingagents/ui/` (FastAPI): `tradingagents ui`, read only on 127.0.0.1; `scanloop` runs `scan.run` every 2 minutes in the session (no review), `views` builds each screen from the records, `pnl` computes the account's profit and loss, `results` measures what the AI said against later prices (`measure`: the evidence rules; its file in `<results_dir>/results/` is derived).
 5. **Inputs:**
-   - Vendors in `dataflows/vendors/`: `tcbs.py` (account, quotes, bars), `vnstock_source.py` (statements, bars, index bars), `vnstock_quant_engine.py` (indicators and ratios), `vnnews.py` (Vietnamese press RSS and market commentary).
+   - Vendors in `dataflows/vendors/`: `tcbs.py` (account, quotes, bars), `tcbs_market.py` (supply and demand, trades, board with foreign room, put-through), `tcbs_stream.py` (the price board's and match history's websockets), `vnstock_source.py` (statements, bars, index bars), `vnstock_quant_engine.py` (indicators and ratios), `vnnews.py` (Vietnamese press RSS and market commentary).
    - `research.py`: broker PDFs, from the inbox or by link, read into notes; cards read their calls, thesis and risks, and what sector reports say of a listing.
    - `memory/docgraph.py`: DocGraph recall.
 
@@ -96,6 +99,18 @@ vnstock and vnstock_quant are installed from vnstocks.com's own index (`--extra-
   - No research, no recommendations, no odd-lot board data.
   - The website's report list (`research.LISTING_URL`) answers scripts with Cloudflare's 403 and opens in a real browser; its PDFs download with a plain request. So `evening` skips the list unless given `--reports` (`research.scan_listing`, one try, shows the gap), and a "quét báo cáo" request goes through the user's Chrome and `research-ingest --url`; do not work around the challenge.
   - Market data: 250 bars a call, walked back with `to`; one-minute bars reach about 27 sessions. The tape (`his/paging`, 100 a page) is the current day's only, main board only, undated. The portal asks for under 10 requests a second.
+  - `tcbs_market.py`, seen live 2026-12-29 at the lunch break (its docstring has the rest):
+    - Units: volumes and room in shares, prices and values in VND, `bup`/`sdp` fractions adding to 1 (both 0: nothing to divide, read as unknown).
+    - Dating: `bsa-ext` rows are single minutes with a timestamp `s` carrying the date; their `bms`/`sms` are rolling sums, so windows are built from `bu`/`sd`. The board's `tradingDate` is the session's date. A put-through match has a clock time and no date.
+    - The board takes `tickers` joined by commas: 600 answered in one request, 711 refused (HTTP 414). Room can be negative; a row can lack the foreign quantities.
+    - Not verified: what the order book holds after the close, and the board's date before 09:00.
+  - `tcbs_stream.py` websockets, seen live 2026-12-29 13:31 to 13:35 (its docstring has the rest):
+    - Board and history streams open together with one token; TCBS advises one connection per token. One subscription took 10, 30, 100 and 711 symbols.
+    - Prices in VND, equal to REST, volumes in shares; never rescale. The earlier part of the session is not sent again, on subscribing or after a reconnect.
+    - `C001` is one record per match with `timeSec` and running totals (`totalTrading`, `buyUpAcc`, `sellDownAcc`); `C002S60` arrives just after each minute, `timeSec` its start, and can lack a side with no volume.
+    - The band comes only in the snapshot (`s|38`, numbers as text, with `tradingDate`), never as `s|4`. Index 1 is VNINDEX, 2 is VN30; VN30 has no ceiling or floor counts. `tmh` frames are binary.
+    - Signs of life: the board about every 5 s, the history stream about every 10 s; 30 s of silence is treated as lost.
+    - Not verified: what `C002S900` means (no message came), the auctions, the lunch break, before 09:00, a holiday, a token expiring while connected, a snapshot of over 2 listings, held listings outside HOSE.
 - **vnstock Community tier:**
   - Works: 1-minute bars (past days too, prices in thousand VND), index bars, 8 quarters of statements.
   - Paid: `odd_lot()`, `events()`.

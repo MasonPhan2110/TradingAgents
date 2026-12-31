@@ -357,6 +357,7 @@ def overview(config: dict, basket: str, loop, now: datetime) -> dict:
             "plan": _plan(ranking, evenings),
             "rerank": list(dict.fromkeys([*last_rerank, *replan])),
             "alerts": _marked(list(reversed(scans.get("alerts") or [])), scans, phase),
+            "flow_missing": scans.get("missing") if phase == "open" else None,
             "account": {k: acc.get(k) for k in keys},
             "tiles": _tiles(config, days, acc, ranking, day, phase),
             "scan": scan_health,
@@ -371,7 +372,9 @@ def _last_collect(config: dict) -> dict | None:
         return None
     conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=0.5)
     try:
-        row = conn.execute("SELECT day, at FROM collect_runs WHERE status = 'ok' ORDER BY at DESC LIMIT 1").fetchone()
+        row = conn.execute("SELECT day, at FROM collect_runs WHERE status = 'ok' "
+                           "AND substr(COALESCE(detail, ''), 1, ?) != ? ORDER BY at DESC LIMIT 1",
+                           (len(collect.ANALYSIS), collect.ANALYSIS)).fetchone()
     except sqlite3.Error:
         row = None
     finally:
@@ -518,8 +521,10 @@ def _collected(config: dict, day: str) -> list[tuple[datetime, str]]:
     conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=0.5)
     try:
         # ``at`` is this machine's time: a day of margin, then told apart in Hanoi
-        rows = conn.execute("SELECT at, symbol FROM collect_runs WHERE status = 'ok' AND at >= date(?, '-1 day')",
-                            (day,)).fetchall()
+        # a put-through record holds a floor, not a listing
+        rows = conn.execute("SELECT at, symbol FROM collect_runs WHERE status = 'ok' AND kind != 'put_through' "
+                            "AND substr(COALESCE(detail, ''), 1, ?) != ? AND at >= date(?, '-1 day')",
+                            (len(collect.ANALYSIS), collect.ANALYSIS, day)).fetchall()
     except sqlite3.Error:
         rows = []
     finally:

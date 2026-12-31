@@ -196,6 +196,8 @@ _ROWS = (
     ("TRADINGAGENTS_UI_ALLOWED_HOSTS", G_WEB, "Các tên miền được phép vào giao diện web, cách nhau bằng dấu phẩy.", "hosts"),
     ("TRADINGAGENTS_CF_ACCESS_TEAM", G_WEB, "Tên team Cloudflare Zero Trust.", None),
     ("TRADINGAGENTS_CF_ACCESS_AUD", G_WEB, "Mã AUD của ứng dụng Cloudflare Access.", None),
+    ("TRADINGAGENTS_MARKET_STREAM", G_DATA,
+     "Giao diện web theo dõi thị trường TCBS trong phiên và ghi vào market.db (true/false, mặc định bật).", "bool"),
 )
 
 SETTINGS: dict[str, Setting] = {

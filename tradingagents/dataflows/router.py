@@ -6,6 +6,7 @@ from tradingagents.dataflows.errors import (
     VendorNotConfiguredError,
     VendorUnavailableError,
 )
+from tradingagents.dataflows.order_flow import get_order_flow as get_tcbs_order_flow
 from tradingagents.dataflows.vendors.alpha_vantage import (
     get_balance_sheet as get_alpha_vantage_balance_sheet,
     get_cashflow as get_alpha_vantage_cashflow,
@@ -99,7 +100,11 @@ TOOLS_CATEGORIES = {
         "tools": [
             "get_prediction_markets",
         ]
-    }
+    },
+    "order_flow": {
+        "description": "TCBS order flow and supply/demand",
+        "tools": ["get_order_flow"],
+    },
 }
 
 # Optional enrichment categories. These add macro/event context to the news
@@ -107,7 +112,7 @@ TOOLS_CATEGORIES = {
 # sentinel instead of aborting the run (a bad LLM-supplied indicator, a missing
 # key, or a network blip should not crash an analysis over flavour data). Core
 # categories (prices, fundamentals, news) still raise so a broken primary is loud.
-OPTIONAL_CATEGORIES = {"macro_data", "prediction_markets"}
+OPTIONAL_CATEGORIES = {"macro_data", "prediction_markets", "order_flow"}
 
 # Mapping of methods to their vendor-specific implementations
 VENDOR_METHODS = {
@@ -173,6 +178,9 @@ VENDOR_METHODS = {
     # prediction_markets
     "get_prediction_markets": {
         "polymarket": get_polymarket_prediction_markets,
+    },
+    "get_order_flow": {
+        "tcbs": get_tcbs_order_flow,
     },
 }
 

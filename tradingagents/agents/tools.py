@@ -4,6 +4,7 @@ Each dated tool takes the run's ``trade_date`` from graph state (``InjectedState
 and never serves data past it, whatever date the model asks for.
 """
 
+import logging
 from typing import Annotated, Literal
 
 from langchain_core.tools import tool
@@ -13,6 +14,8 @@ from tradingagents.dataflows.date_window import as_of, as_of_window
 from tradingagents.dataflows.errors import NoMarketDataError, VendorUnavailableError
 from tradingagents.dataflows.router import no_data_available, route_to_vendor, vendor_unavailable
 from tradingagents.dataflows.vendors.yahoo.snapshot import build_verified_market_snapshot
+
+logger = logging.getLogger(__name__)
 
 
 @tool
@@ -92,6 +95,26 @@ def get_verified_market_snapshot(
         return vendor_unavailable("get_verified_market_snapshot", exc)
     except NoMarketDataError as exc:
         return no_data_available(exc)
+
+
+@tool
+def get_order_flow(
+    symbol: Annotated[str, InjectedState("company_of_interest")],
+    curr_date: Annotated[str, "The current trading date, YYYY-mm-dd"] = "",
+    trade_date: Annotated[str, InjectedState("trade_date")] = "",
+) -> str:
+    """Retrieve dated TCBS order-flow and supply/demand data for a Vietnamese share."""
+    from tradingagents import rank
+
+    run_date = trade_date or rank.hanoi_now().date().isoformat()
+    served_date = as_of(curr_date, run_date)
+    try:
+        return route_to_vendor("get_order_flow", symbol, served_date)
+    except Exception as exc:
+        # Tool failures must not end a graph run. Avoid logging exception text:
+        # vendor exceptions can contain credentials or account identifiers.
+        logger.warning("Order-flow tool unavailable (%s)", type(exc).__name__)
+        return f"DATA_UNAVAILABLE: order-flow data could not be retrieved ({type(exc).__name__}). Proceed without it; do not estimate values."
 
 
 @tool

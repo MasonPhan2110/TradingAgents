@@ -44,7 +44,7 @@ Lần đầu, thêm vào `.env` đường dẫn tới thư mục mã nguồn Doc
 | Trước 9:00 | `tradingagents morning VN30 --portfolio tcbs` | Thế giới, nhận định, tin qua đêm, chiến lược mã đang giữ, lệnh cần đặt; đặt lệnh cho tài khoản ảo |
 | Trong phiên | `tradingagents scan VN30 --portfolio tcbs` | So giá trực tiếp với các mức của kế hoạch, báo biến động, tự lưu lệnh khớp thật |
 | Sau 15:00, trước nửa đêm | `tradingagents evening VN30 --portfolio tcbs` | Chấm lại theo giá đóng cửa, khớp tài khoản ảo, cho biết có nên xếp hạng lại không |
-| Sau 15:00, cùng ngày | `tradingagents collect VN30 --portfolio tcbs` | Lưu nến 1 phút và từng lệnh khớp của cả thị trường; dữ liệu từng lệnh khớp chỉ có trong ngày |
+| Sau 15:00, cùng ngày | `tradingagents collect VN30 --portfolio tcbs` | Lưu nến 1 phút, từng lệnh khớp, cung cầu, khối ngoại, room và giao dịch thỏa thuận; trừ nến và một tháng tỷ lệ cung cầu, TCBS chỉ có dữ liệu trong ngày |
 | Khi `evening` hoặc `scan` báo cần, hoặc 1–2 tuần một lần | `tradingagents rank VN30 --portfolio tcbs` | Lập lại kế hoạch (tốn chi phí model nhất) |
 | Bất cứ lúc nào | `tradingagents paper status`, `tradingagents db summary` | Xem tài khoản ảo so với tài khoản thật và VN30 |
 
@@ -160,6 +160,8 @@ Bảng kết quả của CIO:
 - **Tỷ trọng**: tỷ lệ trong phần tiền đã giải ngân.
 - **Vốn ngay** và **Đủ kế hoạch**: % tổng vốn lúc này và khi mọi đợt đã đạt. Phần giải ngân ngay chỉ chia cho các mã mua ngay; mỗi đợt chia cho các mã chờ đợt đó.
 
+Các thẻ mã, phần hội đồng/CIO và nhận định Market Strategist có thêm **Dòng tiền**: tỷ lệ mua chủ động của phiên gần nhất cùng trung bình 5/20 phiên, dòng tổ chức lớn, khối ngoại ròng và room. Đây là số liệu hỗ trợ, chưa chứng minh dự báo được giá; dòng tiền không tự đổi điểm, tỷ trọng hay kế hoạch. Nếu kho thiếu, báo cáo ghi một dòng thiếu số liệu và vẫn chạy tiếp.
+
 ```bash
 tradingagents rank VN30 --portfolio tcbs                 # top 10, danh sách rút gọn 15 mã
 tradingagents rank VN30 --deep 5 --portfolio tcbs        # thêm phân tích sâu cho 5 mã đầu
@@ -221,6 +223,7 @@ Lệnh in:
 - **Lệnh của tài khoản ảo** cho phiên hôm nay.
 - **Tin cần đọc** của mã đang giữ và mã trong kế hoạch: một lần gọi model nhẹ, lọc tin về kết quả kinh doanh, cổ tức, phát hành thêm, pháp lý, nhân sự. `--no-news` để bỏ.
 - **Chiến lược từng mã đang giữ**: một lần gọi model nhẹ, `--no-holdings` để bỏ. Gồm giá vốn, lãi/lỗ, % vốn, hành động (giữ / mua thêm / bán bớt / bán hết), mức cắt lỗ, chốt lời, vùng mua thêm, lý do và điều kiện đổi quan điểm. Kế hoạch của `rank` là mốc; chỉ đi ngược khi có thông tin mới hơn kế hoạch. Model cũng đọc các đoạn trích từ những lần phân tích trước của mã đó qua DocGraph (chỉ tài liệu có ngày trước hôm chạy), để so luận điểm và các mức giá cũ với số liệu hôm nay. Server DocGraph tắt thì phần này được bỏ qua.
+- **Dòng tiền trong rà soát mã đang giữ**: mỗi mã có tỷ lệ mua chủ động và dòng ròng theo nhóm, khối ngoại và room từ các phiên đã đóng. Chạy `collect` **trước `evening`** sẽ có số liệu cuối ngày đầy đủ hơn; thiếu dữ liệu chỉ hiện một dòng nhắc, không dừng rà soát.
 - **Lịch sử vị thế** theo nhật ký buổi tối: giữ từ ngày nào, giá khi đó và hiện nay, thấp/cao nhất, lãi/lỗ.
 - **Phân tích sâu**: mã chiếm từ 30% vốn, có tin mức "CAO", hoặc giá đã chạm mức cắt lỗ được gợi ý phân tích đầy đủ. `--deep N` chạy luôn cho tối đa N mã, mỗi mã tốn một lượt đầy đủ. Mã đã phân tích trong ngày thì hiện kết quả của bản đó.
 
@@ -243,6 +246,8 @@ Lệnh đọc giá trực tiếp từ TCBS, so với mức cắt lỗ, chốt l�
 Mức cắt lỗ lấy theo **lần xem lại mới nhất** (trong cùng một ngày, bản của `evening` đè bản của `morning`); chưa xem lại lần nào thì lấy mức của kế hoạch. Màn Hôm nay và Chi tiết một mã dùng đúng quy tắc này.
 
 **Kế hoạch không tự đổi trong phiên.** Mức cắt lỗ và điều kiện các đợt tính theo giá đóng cửa, nên trong phiên chúng chỉ là cảnh báo. Từ 14:15, cảnh báo cắt lỗ chuyển thành "cần xử lý" để kịp quyết định trước ATC. Với `--portfolio tcbs`, mỗi lần quét cũng tự lưu lệnh khớp thật. Có cảnh báo mới ở mức "cần xử lý" thì terminal kêu một tiếng.
+
+Giá trong phiên lấy từ trạng thái websocket còn mới trong `market.db`; nếu thiếu, cũ quá 60 giây hoặc ngoài phiên thì dùng REST. Quét không gọi model và không đổi kế hoạch. Ba cảnh báo dòng tiền là các ước lượng ban đầu, chưa hiệu chỉnh bằng dữ liệu lịch sử: **bán chủ động áp đảo gần cắt lỗ** khi giá không quá 3% trên cắt lỗ, bán chiếm ít nhất 65% trong 30 phút giao dịch và giá trị khớp ít nhất 2 tỷ; **bên mua cạn gần sàn** khi giá trong 2% trên sàn, khối lượng ở ba giá mua tốt nhất không quá 20% ba giá bán tốt nhất và bên bán trị giá ít nhất 1 tỷ; **khối ngoại bán ròng** khi bán trừ mua đạt ít nhất 15% khối lượng khớp và 10 tỷ đồng từ đầu phiên. Hai cảnh báo đầu hiện ở mức theo dõi trong "Cần xem bây giờ"; khối ngoại chỉ ở danh sách cảnh báo. Dòng "Thiếu số liệu: …" nghĩa là lần quét chưa đủ lực bán 30 phút hoặc sổ lệnh của các mã được nêu; đó không phải cảnh báo và không dừng các cảnh báo khác.
 
 ---
 
@@ -269,6 +274,7 @@ Lệnh này:
 - Trang **HTML** ở `~/.tradingagents/logs/reports/DAILY-VN30-<morning|evening>_<thời gian>/complete_report.html`. Lệnh in đường dẫn và hỏi có mở trình duyệt không; `--open` mở luôn, `--no-open` không hỏi.
 - File **markdown** ở `~/.tradingagents/final_reports/DAILY-VN30-<morning|evening>_<ngày>_<giờ>.md` để DocGraph index. Tiền tố `DAILY-` giữ chúng tách khỏi các phân tích mã và các lần xếp hạng `VN30_*.md`.
 - **Nhật ký** mỗi ngày ở `~/.tradingagents/logs/journal/VN30/<ngày>.json`, gồm `morning`, `evening`, `scans`, `executions`.
+- **Dòng tiền buổi tối** nằm trong mục "I. Phiên hôm nay" của báo cáo, gồm các mã mua/bán chủ động mạnh nhất và khối ngoại; nguồn (`collect` hoặc websocket) và số mã có dữ liệu cũng được ghi trong nhật ký.
 
 ---
 
@@ -339,6 +345,13 @@ tradingagents executions                      # chỉ xem các lệnh đã lưu 
 
 Lưu lại **nến 1 phút** và **từng lệnh khớp của toàn thị trường** (giờ, giá, khối lượng, mua hay bán chủ động) cho VN30 và các mã đang giữ, để sau này backtest. Dữ liệu này ẩn danh và chỉ có bảng chính, không có lô lẻ.
 
+Cùng lượt đó, lệnh lưu thêm dữ liệu cuối ngày để sau này so sánh nhiều phiên:
+
+- **Cung cầu theo khung 15 phút** của từng mã, tách bốn nhóm: `sheep` (cá nhân), `wolf` (tổ chức vừa), `shark` (tổ chức lớn) và `all` (tất cả). TCBS không công bố ngưỡng chia nhóm.
+- **Tổng kết ngày** của từng mã: giá tham chiếu, mở, cao, thấp, đóng, trung bình, tổng khối lượng và giá trị, khối ngoại mua và bán, room còn lại (có thể âm), sổ lệnh 3 mức lúc lấy (chưa kiểm chứng TCBS còn giữ gì trong sổ lệnh sau giờ đóng cửa; mức không có thì để trống).
+- **Giao dịch thỏa thuận đã khớp** của cả ba sàn HOSE, HNX, UPCOM (mọi mã, không chỉ mã đang thu; không lưu lệnh rao).
+- **Một tháng tỷ lệ cung cầu** ở lần chạy đầu của mỗi mã (lấy chưa được thì lần sau thử lại). Phần này **chỉ có tỷ lệ, không có khối lượng**, nên để ở bảng riêng và ghi nguồn `bsa-month`.
+
 ```bash
 tradingagents collect VN30 --portfolio tcbs --backfill   # lần đầu: tải bù nến 1 phút xa nhất có thể
 tradingagents collect VN30 --portfolio tcbs              # các ngày sau, một lần sau 15:00
@@ -346,11 +359,69 @@ tradingagents collect --symbols HDB,FPT                  # chỉ vài mã
 tradingagents collect --status                           # xem đã lưu được gì
 ```
 
-- **Phải chạy trong ngày:** TCBS chỉ giữ từng lệnh khớp của ngày hiện tại, ngày nào không lưu là mất ngày đó. Nến 1 phút thì lùi được khoảng 27 phiên, nên lỡ vài ngày thì lần chạy sau tự lấy bù. Lệnh không chạy khi phiên còn đang giao dịch.
+- **Phải chạy trong ngày (sau 15:00, trước nửa đêm):** TCBS chỉ giữ từng lệnh khớp, cung cầu, khối ngoại, room, sổ lệnh và thỏa thuận của ngày hiện tại, ngày nào không lưu là mất ngày đó. Riêng thỏa thuận không ghi ngày, nên sang hôm sau thì không lưu được nữa. Nến 1 phút thì lùi được khoảng 27 phiên, nên lỡ vài ngày thì lần chạy sau tự lấy bù. Lệnh không chạy khi phiên còn đang giao dịch.
+- Phân tích mã sau giờ đóng cửa cũng lưu dữ liệu TCBS của mã đó vào `market.db` nếu vượt qua kiểm tra ngày và khối lượng. Việc này không thay thế `collect`: `collect` vẫn cần để thu thập cả rổ và dữ liệu thỏa thuận của ba sàn. Vì thỏa thuận không có ngày trong dữ liệu TCBS, thỏa thuận của ngày trước không lưu được vào ngày sau.
 - **Thời gian:** ước lượng khoảng 10 phút và 1.800 request một ngày cho VN30. Lần `--backfill` đầu tiên tốn thêm khoảng 900 request nữa.
+- **Dữ liệu cuối ngày tốn thêm:** với 30 mã, 124 request mỗi lượt (4 request cung cầu mỗi mã, 1 bảng giá, 3 sàn), khoảng 40 giây ở 3 request/giây. Lượt đầu thêm 120 request cho một tháng tỷ lệ (tổng 244, khoảng 80 giây). Số request đã được test đếm; thời gian là ước tính, chưa đo trên lượt chạy thật.
 - **Tốc độ:** mặc định 3 request/giây (`--rate`), dưới mức TCBS khuyên là 10. TCBS không trả lời thì đợi 5, 15, 45 giây rồi thử lại; vẫn lỗi thì dừng. Chạy lại lệnh sẽ làm tiếp từ chỗ dừng, không tải lại phần đã có.
-- **Kiểm tra ngày:** dữ liệu từng lệnh khớp không có trường ngày, nên lệnh lấy ngày từ nến 1 phút và chỉ lưu khi tổng khối lượng hai bên lệch không quá 5%. Lệch nhiều hơn thì không lưu và báo "lệch khối lượng".
-- **Nơi lưu:** `~/.tradingagents/data/market.db` (SQLite), gồm bảng `bars_1m`, `ticks`, `collect_runs`. Dữ liệu này **không dựng lại được** và đã nằm trong `tradingagents backup`.
+- **Kiểm tra ngày:** dữ liệu từng lệnh khớp không có trường ngày, nên lệnh lấy ngày từ nến 1 phút và chỉ lưu khi tổng khối lượng hai bên lệch không quá 5%. Lệch nhiều hơn thì không lưu và báo "lệch khối lượng". Cung cầu chỉ được lưu khi mọi dòng ghi đúng ngày của nến và nhóm `all` không vượt khối lượng nến quá 5% (thấp hơn là bình thường, vì ATO/ATC không có bên chủ động). Tổng kết ngày chỉ được lưu khi bảng giá ghi đúng ngày đó, phiên đã đóng và khối lượng lệch không quá 5%. Thỏa thuận không ghi ngày, nên chỉ được lưu trong chính ngày phiên sau 15:00 và khi danh sách khác lần lưu trước.
+- **Trạng thái của dữ liệu cuối ngày** (lệnh in ra sau mỗi lượt):
+  - `ok` ("đã lưu"): đã lưu đủ.
+  - `partial` ("thiếu vài nhóm"): vài nhóm nhà đầu tư không có dòng nào, các nhóm còn lại đã lưu.
+  - `empty` ("không có dữ liệu"): TCBS không có gì, ví dụ sàn hôm đó không có thỏa thuận.
+  - `undated` ("không xác định được ngày"): không chứng minh được dữ liệu thuộc ngày nào, không lưu.
+  - `mismatch` ("lệch ngày hoặc khối lượng"): ghi ngày khác, khối lượng không khớp với nến, phiên chưa đóng, hoặc danh sách thỏa thuận giống hệt ngày trước; không lưu.
+
+  Phần đã `ok` thì chạy lại không hỏi TCBS nữa; các trạng thái khác được thử lại. Kết quả kém hơn không ghi đè dữ liệu đã lưu.
+- **Nơi lưu:** `~/.tradingagents/data/market.db` (SQLite), gồm bảng `bars_1m`, `ticks`, `collect_runs` và bốn bảng mới: `flow_15m` (cung cầu 15 phút), `flow_ratio_1d` (một tháng tỷ lệ), `day_summary` (tổng kết ngày), `put_through` (thỏa thuận); lệnh `stream` (mục 3i-2) ghi thêm `stream_latest`, `stream_index_latest`, `stream_1m`, `stream_index_1m`. Giá và giá trị tính bằng VND, khối lượng bằng cổ phiếu, tỷ lệ từ 0 đến 1, số không biết để trống. Dữ liệu này **không dựng lại được** và đã nằm trong `tradingagents backup`.
+- **`collect --status`** không gửi request nào. Ngoài bảng nến và lệnh khớp, bảng "Cung cầu, khối ngoại và thỏa thuận" cho biết theo từng ngày: số mã có cung cầu, số mã có khối ngoại và room, số sàn đã trả lời, số thỏa thuận (3 sàn và 0 thỏa thuận là hôm đó không có; 0 sàn là chưa thu), và số mã có tỷ lệ từ tháng.
+
+---
+
+## 3i-2. Theo dõi trong phiên qua websocket: `stream`
+
+Giữ hai kết nối websocket của TCBS suốt phiên (bảng giá và khớp lệnh) và ghi vào `market.db`, để scan, rank hay phân tích một mã đọc được dữ liệu đang chạy mà không mở thêm kết nối. Lệnh chỉ đọc từ TCBS, không đặt lệnh, không gọi model.
+
+```bash
+tradingagents login tcbs                        # cần token còn hạn
+tradingagents stream VN30 --portfolio tcbs      # rổ VN30 và các mã đang giữ, chạy tới khi Ctrl+C
+tradingagents stream                            # chỉ rổ VN30
+tradingagents ui                                # giao diện web, kèm luồng này chạy nền
+```
+
+**Lưu những gì** (giá và giá trị bằng VND, khối lượng bằng cổ phiếu, số không biết để trống):
+
+| Bảng trong `market.db` | Nội dung |
+|---|---|
+| `stream_latest` | Trạng thái mới nhất mỗi mã: giá, 3 mức mua và bán, trần/sàn/tham chiếu, khối ngoại, room, mua/bán chủ động lũy kế |
+| `stream_index_latest` | Trạng thái mới nhất của VNINDEX và VN30 |
+| `stream_1m` | Mỗi mã mỗi phút: giá, khối lượng, mua/bán chủ động của phút, độ lệch sổ lệnh (từ -1 đến 1), khối ngoại lũy kế |
+| `stream_index_1m` | Mỗi chỉ số mỗi phút: điểm, thay đổi, khối lượng, giá trị, số mã tăng giảm |
+
+Không ghi từng tin và không ghi vào `ticks`: `collect` (mục 3i) vẫn là nguồn đầy đủ của từng lệnh khớp, vẫn chạy sau 15:00 như cũ.
+
+**Dữ liệu này không dựng lại được:** TCBS không gửi lại phần đã qua của phiên, kể cả sau khi nối lại. Đoạn nào không nhận được thì mất. Các bảng nằm trong `tradingagents backup`.
+
+**Khi nào chạy:** chỉ nối trong phiên (ngày làm việc 09:00 đến 15:00), giữ qua nghỉ trưa; ngoài phiên, cuối tuần thì ngủ và tự nối khi đến phiên. Từ 09:20, nếu cả hai luồng đã sống 5 phút mà chưa có gì của hôm nay thì coi là ngày nghỉ.
+
+**Với `ui`:** luồng chạy nền cạnh vòng quét, mặc định bật, theo rổ VN30 và các mã đang giữ. Muốn tắt thì đặt `TRADINGAGENTS_MARKET_STREAM=false` (trong `.env` hoặc màn Cài đặt) rồi khởi động lại `ui`. Cài đặt này không ảnh hưởng lệnh `stream`. Luồng lỗi thì giao diện và vòng quét vẫn chạy.
+
+**Một kết nối cho mỗi token:** TCBS khuyên như vậy, nên chỉ một tiến trình trên máy giữ kết nối, bằng file khóa `~/.tradingagents/tcbs-stream.lock`. Chạy `stream` lần hai thì nó báo và thoát; `ui` mở khi đã có tiến trình khác giữ thì vẫn mở bình thường và tự nối khi tiến trình kia dừng. Tiến trình chết thì khóa tự nhả, không phải xóa file. Khóa **không chặn được máy khác** (ví dụ Raspberry Pi) dùng cùng token: tự bảo đảm chỉ một máy chạy.
+
+**Đăng nhập lại:** token hết hạn hoặc bị từ chối thì luồng ngừng và báo cần `tradingagents login tcbs`. Đăng nhập ở terminal khác là nó tự nối lại trong khoảng 30 giây, không phải khởi động lại. Nếu đang đặt biến môi trường `TCBS_TOKEN` thì biến này được ưu tiên: bỏ hoặc thay nó rồi khởi động lại.
+
+**Khoảng mất dữ liệu trông thế nào** (không nội suy):
+
+- Phút **yên ắng** (có theo dõi, không khớp lệnh nào): có dòng, `volume` = 0.
+- Phút **mất dữ liệu**: `volume`, `buy_volume`, `sell_volume` để trống (NULL), hoặc không có dòng khi cả hai luồng đều mất. Cột lấy từ luồng nào đang mất thì để trống.
+- Nghỉ trưa và ngoài phiên không có dòng.
+- Một luồng im lặng quá 30 giây được coi là mất và nối lại.
+
+Trong code, đọc bằng `market_stream.latest` / `latest_indices` (dòng quá 60 giây bị bỏ) và `minutes` / `index_minutes` theo mã và ngày.
+
+**Trên terminal** chỉ có một dòng cho mỗi sự kiện (theo dõi mã nào, đã kết nối, mất, nối lại, ngủ đến khi nào, cần đăng nhập). Khi dừng bằng Ctrl+C, nếu đã từng kết nối thì có thêm dòng `Khung tin lạ/hỏng: ...` đếm số tin không đọc được.
+
+Đã kiểm chứng thật ngày 29/12/2026 (13:31 đến 13:35): hai luồng mở cùng lúc được. **Chưa thấy:** phiên ATO/ATC, nghỉ trưa, trước 09:00, ngày lễ, token hết hạn khi đang nối, mã đang giữ ngoài HOSE. Lệnh này cũng chưa được chạy thật trọn một phiên.
 
 ---
 
@@ -373,7 +444,7 @@ Nhắn lệnh cho bot và nhận phân tích, báo cáo ngay trong chat.
 | `/morning` | Báo cáo trước phiên, kèm file HTML | Vài lần gọi model nhẹ |
 | `/evening` | Báo cáo sau 15:00, kèm file HTML | Gọi model nhẹ, khoảng 2 phút |
 | `/paper`, `/summary` | Tài khoản ảo; thật, ảo, VN30 | Không gọi model |
-| `/capture`, `/collect` | Lưu lệnh khớp; lưu nến và từng lệnh khớp | Không gọi model |
+| `/capture`, `/collect` | Lưu lệnh khớp; lưu nến, từng lệnh khớp và dữ liệu cuối ngày | Không gọi model |
 | `/report morning`, `evening` hoặc `rank` | Gửi lại báo cáo gần nhất | Không gọi model |
 | `/analyze TCB ok` | Phân tích đầy đủ một mã | Một lượt đầy đủ |
 | `/rank ok` | Lập lại kế hoạch VN30 | Nhiều nhất |
@@ -430,7 +501,7 @@ Dữ liệu được chia thành 3 lớp:
 
 | Lớp | Ở đâu | Đặc điểm |
 |---|---|---|
-| **Gốc** (sự kiện thật) | `~/.tradingagents/logs/journal/VN30/<ngày>.json`, `logs/paper/VN30.json`, `logs/rankings/`, `research/`, `memory/`, `data/market.db`, log từng lần phân tích | Không dựng lại được, cần sao lưu. Ghi an toàn (file tạm → fsync → đổi tên, có khóa khi ghi), có `schema_version`. Chạy lại `morning`/`evening` trong ngày thì 5 lần chạy trước được giữ ở `morning_runs`/`evening_runs` |
+| **Gốc** (sự kiện thật) | `~/.tradingagents/logs/journal/VN30/<ngày>.json`, `logs/paper/VN30.json`, `logs/rankings/`, `research/`, `memory/`, `data/market.db` (kể cả bốn bảng `stream_latest`, `stream_index_latest`, `stream_1m`, `stream_index_1m`), log từng lần phân tích | Không dựng lại được, cần sao lưu. Ghi an toàn (file tạm → fsync → đổi tên, có khóa khi ghi), có `schema_version`. Chạy lại `morning`/`evening` trong ngày thì 5 lần chạy trước được giữ ở `morning_runs`/`evening_runs` |
 | **Dẫn xuất** | `~/.tradingagents/data/tradingagents.db` (SQLite) | Dựng lại được từ lớp gốc. Tự cập nhật sau mỗi lần `morning`/`scan`/`evening` |
 | **Trình bày và dữ liệu tạm** | `logs/reports/` (trang HTML), `cache/` | Xóa thoải mái. Bản markdown trong `final_reports/` vẫn giữ cho DocGraph |
 
@@ -467,6 +538,8 @@ tradingagents ui --open                                 # http://127.0.0.1:8700
 ```
 
 Mở trang không kèm đường dẫn (hoặc đường dẫn lạ) thì vào **Hôm nay**.
+
+Trong phiên, `ui` còn chạy nền luồng websocket của TCBS và ghi bảng giá, khớp lệnh, cung cầu theo phút vào `market.db` ([mục 3i-2](#3i-2-theo-dõi-trong-phiên-qua-websocket-stream)); tắt bằng `TRADINGAGENTS_MARKET_STREAM=false`.
 
 **Cài đặt qua web** (`GET`, `PUT`, `DELETE /api/settings`): đọc thì masked (khóa bí mật chỉ hiện dạng che, không bao giờ rõ). Ghi (`PUT`/`DELETE /api/settings/<TÊN>`) chỉ được từ chính máy chạy dịch vụ (127.0.0.1 / localhost), kèm header `X-TradingAgents-Settings: 1`; qua tên miền công khai (kể cả đã qua Cloudflare Access) sẽ bị từ chối 403. Muốn cho phép ghi từ xa phải đặt rõ `TRADINGAGENTS_UI_SETTINGS_REMOTE_WRITES` (mặc định tắt). Khóa đang được đặt trong `.env` hoặc biến môi trường thì không sửa được từ web (409): hãy xóa nó khỏi `.env` (hoặc môi trường) trước.
 
@@ -576,7 +649,7 @@ Tiêu đề nêu nhiều nhất 3 mã, sau đó "và 4 mã khác". Nếu số t�
 
 | Nhóm | Gồm những gì |
 |---|---|
-| Cần xem bây giờ (chỉ trong phiên) | Chỉ các **diễn biến giá** còn đúng: dưới hoặc gần cắt lỗ, tới mức chốt lời, sát sàn hoặc trần, biến động mạnh, vào vùng mua, không đọc được giá. Việc bán còn tồn từ trước không lên đây mà nằm ở "Kế hoạch còn mở", để cảnh báo gần cắt lỗ không bị lẫn |
+| Cần xem bây giờ (chỉ trong phiên) | Các **diễn biến giá** còn đúng và hai cảnh báo dòng tiền: dưới hoặc gần cắt lỗ, tới mức chốt lời, sát sàn hoặc trần, biến động mạnh, vào vùng mua, không đọc được giá, bị bán mạnh gần cắt lỗ hoặc bên mua cạn gần sàn. Việc bán còn tồn từ trước không lên đây mà nằm ở "Kế hoạch còn mở", để cảnh báo gần cắt lỗ không bị lẫn |
 | Kế hoạch còn mở (trước phiên và ngày nghỉ tên là "Việc theo kế hoạch") | Mã cần bán, bán bớt, hoặc mua |
 | Chờ điều kiện | Mã kế hoạch muốn mua nhưng chưa tới đợt, chưa đủ tiền, giá đã xuống dưới cắt lỗ của kế hoạch, hoặc KILL đang bật |
 | Chỉ giữ | Đang giữ, không có việc. Bấm "Thu gọn" để gọn lại. Chưa có kế hoạch thì tên là "Đang giữ" |
@@ -596,7 +669,7 @@ Vài câu hay gặp:
 
 **Thước giá**: mọi hàng cùng tỷ lệ, từ 1,5% dưới cắt lỗ tới 13% trên cắt lỗ, gồm cắt lỗ, vùng mua, giá vốn và giá hiện tại. Điểm nằm ngoài khoảng đứng ở mép kèm mũi tên. Không có mức cắt lỗ thì ghi "Chưa có mức cắt lỗ".
 
-**Cảnh báo**: nút "Xem N cảnh báo hôm nay" mở danh sách cả ngày, lọc theo Hành động, Theo dõi, Thông tin. Cảnh báo không còn đúng ghi "đã qua".
+**Cảnh báo**: nút "Xem N cảnh báo hôm nay" mở danh sách cả ngày, lọc theo Hành động, Theo dõi, Thông tin. Cảnh báo không còn đúng ghi "đã qua". Trong phiên, bên dưới nút có thể có dòng mờ "Thiếu số liệu: …"; dòng này nói lần quét gần nhất chưa xét được phần dữ liệu nào và không tính vào N. Cảnh báo **bị bán mạnh gần cắt lỗ** và **bên mua cạn gần sàn** hiện trong nhóm "Cần xem bây giờ"; **khối ngoại bán ròng lớn** chỉ hiện trong danh sách "Cảnh báo" và bộ lọc "Theo dõi".
 
 **Sau phiên** có thêm mục **Tổng kết**: kết quả ngày của từng mã đang giữ; "Có nên xếp hạng lại không?"; và báo cáo chiều. Nút "Chạy báo cáo chiều" hỏi lại một lần: "Báo cáo gọi model AI nên tốn tiền. Đã chạy thì không hủy được." Bấm "Xác nhận chạy" hoặc "Để sau". Chưa đăng nhập TCBS, đang chạy lệnh khác hoặc mất kết nối thì không có nút, chỗ đó ghi lý do. Đã có giá đóng cửa của hôm nay thì nút là "Đọc báo cáo".
 
@@ -831,6 +904,8 @@ Những thứ ở lại trong `.env`:
 
 ## 4. Phân tích sâu một mã
 
+Market Analyst đọc thêm dòng tiền và cung cầu của mã Việt Nam qua `get_order_flow`: tỷ lệ mua chủ động, diễn biến 15 phút, dòng ròng theo nhóm nhà đầu tư, khối ngoại, lệnh lớn, vùng giá giao dịch nhiều, giá bình quân, sổ lệnh trong phiên và thỏa thuận. Dùng các số có ngày để xác nhận hoặc phản bác xu hướng; một phiên đơn lẻ không phải xu hướng. Với ngày quá khứ, chỉ dùng dữ liệu đã lưu trong `market.db`, không hỏi TCBS ngày hôm nay. Trong phiên, số liệu là tạm tính, chưa phải số cuối ngày. Khi chưa có dữ liệu, analyst nêu rõ và tiếp tục mà không ước tính. Lượt đầu cho một mã có thể cần thêm tới hàng chục request, ước tính thêm vài giây đến vài chục giây tùy số lệnh khớp; dữ liệu đã lưu thì không cần request lại.
+
 ```bash
 tradingagents                                                        # menu tương tác
 tradingagents --ticker TCB.VN --date 2026-10-26                      # không hỏi gì nếu .env đủ
@@ -898,7 +973,8 @@ Mỗi ô là một lượt phân tích đầy đủ, tốn token. Kết quả ch
 | Báo cáo công ty chứng khoán | PDF bạn tự tải hoặc link trong email, qua `research-ingest` | |
 | Thị trường thế giới trong `morning` và `rank` | Yahoo | |
 | Nến 1 phút, chỉ số VN-Index/VN30 | vnstock | |
-| Lưu trữ nến 1 phút và từng lệnh khớp (`collect`) | TCBS | |
+| Lưu trữ nến 1 phút, từng lệnh khớp, cung cầu, khối ngoại, room và thỏa thuận (`collect`) | TCBS | |
+| Dòng tiền và cung cầu cho Market Analyst (`get_order_flow`) | TCBS và `market.db`; ngày quá khứ chỉ đọc dữ liệu đã lưu | |
 | Lệnh khớp thật, số dư | TCBS | |
 | Tin toàn cầu | Yahoo | Yahoo |
 | Tâm lý nhà đầu tư | Diễn đàn F319 (newf319.com) | StockTwits, Reddit |
@@ -927,6 +1003,13 @@ Mỗi ô là một lượt phân tích đầy đủ, tốn token. Kết quả ch
 | StockTwits HTTPError, Reddit refused | Nguồn Mỹ không có mã Việt Nam và bị chặn mạng; mã `.VN` đã tự dùng F319 |
 | `PDF report not written` | Cài Google Chrome hoặc `pip install weasyprint` |
 | `no score: too few factors` trong `screen` | Mã thiếu dữ liệu giá hoặc báo cáo; không phải lỗi |
+| `Một tiến trình khác đang giữ kết nối TCBS` | Đã có `stream` hoặc `ui` chạy trên máy này; dùng tiến trình đó hoặc dừng nó |
+| `Chưa đăng nhập TCBS` / `TCBS không nhận phiên đăng nhập` khi chạy `stream` | Chạy `tradingagents login tcbs`; luồng tự nối lại. Kiểm tra cả biến `TCBS_TOKEN` |
+| `Mất kết nối ... đang nối lại` | Mạng hoặc TCBS ngắt; tự nối lại, đoạn mất để trống |
+| `Không đọc được rổ` / `Không đọc được tài khoản` | TCBS không trả lời; luồng tự thử lại (rổ mỗi phút, tài khoản mỗi 10 phút) |
+| `Hôm nay không có giao dịch (ngày nghỉ)` | Không nhận được gì của hôm nay; nếu thật ra có phiên thì khởi động lại lệnh |
+| `Luồng dữ liệu TCBS không chạy được` / `đã dừng` trong `ui` | Giao diện vẫn chạy; xem lỗi ghi kèm rồi khởi động lại `ui` |
+| `Storing the stream failed` | `market.db` đang bị khóa lâu hoặc đĩa đầy; dòng chưa ghi được giữ trong bộ nhớ và ghi lại sau, đừng tắt lệnh trước khi thấy `Đã ghi lại được` |
 
 ---
 

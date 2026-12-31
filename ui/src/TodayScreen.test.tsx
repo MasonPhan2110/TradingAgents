@@ -186,6 +186,55 @@ describe("layout", () => {
     expect(within(row("MWG")).getByRole("link", { name: "MWG" })).toHaveFocus();
   });
 
+  test("a push does not take the focus back to a row link the person has left", () => {
+    const view = show();
+    within(row("MWG")).getByRole("link", { name: "MWG" }).focus();
+    view.rerender(<TodayView overview={data()} status={status} />);
+    const toggle = button("Xem 4 cảnh báo hôm nay");
+    toggle.focus();
+    view.rerender(<TodayView overview={data({ tiles: TILES.map((t) => ({ ...t, price: 61000 })) })} status={status} />);
+    expect(toggle).toHaveFocus();
+  });
+
+  test("pressing a control after a row link had the focus leaves the focus on the control", () => {
+    const view = show();
+    within(row("MWG")).getByRole("link", { name: "MWG" }).focus();
+    view.rerender(<TodayView overview={data()} status={status} />);
+    const toggle = button("Xem 4 cảnh báo hôm nay");
+    toggle.focus();
+    fireEvent.click(toggle);
+    expect(toggle).toHaveFocus();
+  });
+
+  test("the focus returns without scrolling", () => {
+    const view = show(data({ alerts: [] }));
+    within(row("MWG")).getByRole("link", { name: "MWG" }).focus();
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
+    view.rerender(<TodayView overview={data({ alerts: [{ ...ALERTS[0], symbol: "MWG" }] })} status={status} />);
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+    focus.mockRestore();
+  });
+
+  test("a focused link moving into a closed group gives the focus to that group's button", () => {
+    const calm = [held("TCB"), held("VCB", { todo: "sell" })];
+    const view = show(data({ alerts: [], tiles: calm }));
+    fireEvent.click(button("Thu gọn"));
+    within(row("VCB")).getByRole("link", { name: "VCB" }).focus();
+    view.rerender(<TodayView overview={data({ alerts: [], tiles: [held("TCB"), held("VCB")] })} status={status} />);
+    expect(button("Mở ra")).toHaveFocus();
+  });
+
+  test("a row whose alert is new has the new style and the chip after the level; the old one does not", () => {
+    mockState = { data: data({ alerts: [] }), error: null };
+    const view = render(<NewsProvider><Today /></NewsProvider>);
+    expect(screen.queryByText("Mới")).toBeNull();
+    mockState = { data: data({ now: "2026-11-06T13:15:00+07:00", alerts: [ALERTS[0]] }), error: null };
+    view.rerender(<NewsProvider><Today /></NewsProvider>);
+    expect(row("VCB")).toHaveClass("new", "alerted");
+    expect(within(row("VCB")).getByText("Mới")).toHaveClass("today-new");
+    expect(row("TCB")).not.toHaveClass("new");
+  });
+
   test("KILL is said on a buy row", () => {
     show(data(), { ...status, kill: true });
     expect(row("ACB")).toHaveTextContent("KILL đang bật, không mua mới.");

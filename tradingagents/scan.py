@@ -51,6 +51,7 @@ SELL_PRESSURE_VALUE = 2_000_000_000
 
 LEVEL_VI = {"action": "CẦN XỬ LÝ", "watch": "theo dõi", "info": "thông tin"}
 _ORDER = {"action": 0, "watch": 1, "info": 2}
+SLOW_ONLY = {"no_quote", "sell_pressure", "bid_dry", "foreign_sell"}
 
 
 @dataclass
@@ -64,6 +65,17 @@ class Alert:
     @property
     def key(self) -> str:
         return f"{self.symbol}:{self.kind}:{self.level}"
+
+
+@dataclass
+class Basis:
+    watch: rank.Watch | None
+    held: dict[str, dict]
+    cash: float | None
+    levels: dict[str, dict]
+    symbols: list[str]
+    index_prev: dict[str, float | None]
+    read_at: dict[str, str]
 
 
 @dataclass
@@ -82,6 +94,7 @@ class Scan:
     news: list = field(default_factory=list)
     quotes: dict[str, dict] = field(default_factory=dict)   # the live quotes of the listings held or planned
     missing: str | None = None
+    basis: Basis | None = field(default=None, repr=False, compare=False)
 
 
 # --- reading the market ---------------------------------------------------------------------------
@@ -141,6 +154,34 @@ def _stream_quote(row: dict) -> dict:
             "asks": _stream_side(row, "ask"), "source": "websocket"}
 
 
+def stream_quote(row: dict, day: str, now: datetime) -> dict | None:
+    """Return a usable websocket quote, applying the same rules as the slow scan."""
+    from tradingagents.dataflows.vendors import tcbs
+
+    parsed = {key: tcbs._number(row.get(key)) for key in ("price", "reference", "ceiling", "floor")}
+    price_is_damaged = row.get("price") is not None and parsed["price"] is None
+    if not rank.session_open(day, now) or row.get("day") != day or row.get("age") is None or row["age"] > 60:
+        return None
+    if price_is_damaged or any(parsed[key] is None for key in ("reference", "ceiling", "floor")):
+        return None
+    return _stream_quote(row)
+
+
+def stream_index(row: dict, prev: float | None, day: str, now: datetime) -> dict | None:
+    """Return a usable websocket index value with fractional change from the prior close."""
+    from tradingagents.dataflows.vendors import tcbs
+
+    value = tcbs._number(row.get("value"))
+    if not rank.session_open(day, now) or row.get("day") != day or row.get("age") is None or row["age"] > 60 or not value or value <= 0:
+        return None
+    prior = tcbs._number(prev)
+    if prior is None:
+        point_change = tcbs._number(row.get("change"))
+        prior = value - point_change if point_change is not None else None
+    return {"last": value, "prev": prior, "change": value / prior - 1 if prior else None,
+            "date": row.get("day"), "source": "websocket"}
+
+
 def _quote_one(code: str) -> dict | None:
     from tradingagents.dataflows.vendors import tcbs
 
@@ -175,26 +216,28 @@ def _known_basket(config: dict, basket: str, day: str) -> list[str]:
 
 
 def _websocket_state(config: dict, basket: str, symbols: list[str], day: str, now: datetime):
+    fresh, missing, minutes, _read_at = _websocket_state_data(config, basket, symbols, day, now)
+    return fresh, missing, minutes
+
+
+def _websocket_state_data(config: dict, basket: str, symbols: list[str], day: str, now: datetime):
     from tradingagents import collect, market_stream
-    from tradingagents.dataflows.vendors import tcbs
 
     try:
         stored, _minutes = market_stream.scan_state(collect.db_path(config), day, now=now, symbols=symbols,
                                                    since="09:15")
     except Exception as exc:  # noqa: BLE001 — REST is the existing fallback
         logger.warning("The stored market stream could not be read: %s", exc)
-        return {}, symbols, {}
+        return {}, symbols, {}, {}
     fresh = {}
-    use_stream = rank.session_open(day, now) and day == now.date().isoformat()
     known = set(_known_basket(config, basket, day))
+    read_at = {}
     for code, row in stored.items():
-        parsed = {key: tcbs._number(row.get(key)) for key in ("price", "reference", "ceiling", "floor")}
-        price_is_damaged = row.get("price") is not None and parsed["price"] is None
-        has_levels = all(parsed[key] is not None for key in ("reference", "ceiling", "floor"))
-        if use_stream and row.get("day") == day and row.get("age") is not None and row["age"] <= 60 \
-                and not price_is_damaged and has_levels:
-            fresh[code] = {**_stream_quote(row), "in_basket": code in known}
-    return fresh, [code for code in symbols if code not in fresh], _minutes
+        if quote := stream_quote(row, day, now):
+            fresh[code] = {**quote, "in_basket": code in known}
+            if row.get("board_at"):
+                read_at[code] = row["board_at"]
+    return fresh, [code for code in symbols if code not in fresh], _minutes, read_at
 
 
 def _websocket_quotes(config: dict, basket: str, symbols: list[str], day: str, now: datetime) -> tuple[dict, list[str]]:
@@ -521,6 +564,7 @@ def _scan(config: dict, basket: str = "VN30", book=None, day: str | None = None,
     rest_answered = False
     rest_error = None
     minutes = {}
+    read_at = {}
     if table is not None:
         live = table()
         try:
@@ -532,9 +576,10 @@ def _scan(config: dict, basket: str = "VN30", book=None, day: str | None = None,
     else:
         known_basket = set(_known_basket(config, basket, day))
         read_symbols = list(dict.fromkeys(symbols + list(known_basket)))
-        live, missing, minutes = _websocket_state(config, basket, read_symbols, day, now)
+        live, missing, minutes, read_at = _websocket_state_data(config, basket, read_symbols, day, now)
         basket_needed = not known_basket or any(code in missing for code in known_basket)
         if basket_needed:
+            rest_at = rank.hanoi_now().isoformat()
             try:
                 rest = quotes(basket, [code for code in missing if code in symbols])
                 rest_answered = True
@@ -543,6 +588,7 @@ def _scan(config: dict, basket: str = "VN30", book=None, day: str | None = None,
                 rest = {}
                 rest_error = exc
             live.update({code: quote for code, quote in rest.items() if code not in live or code in missing})
+            read_at.update(dict.fromkeys(rest, rest_at))
             rest_basket = [code for code, quote in rest.items() if quote.get("in_basket")]
             if rest_answered:
                 members = set(rest_basket)
@@ -550,9 +596,11 @@ def _scan(config: dict, basket: str = "VN30", book=None, day: str | None = None,
                     quote["in_basket"] = code in members
         else:
             for code in missing:
+                rest_at = rank.hanoi_now().isoformat()
                 try:
                     if quote := _quote_one(code):
                         live[code] = quote
+                        read_at[code] = rest_at
                 except Exception as exc:  # noqa: BLE001 — this listing keeps its no_quote alert
                     logger.warning("No quote for %s: %s", code, exc)
     if rest_error is not None and not any(quote.get("price") for quote in live.values()):
@@ -562,7 +610,12 @@ def _scan(config: dict, basket: str = "VN30", book=None, day: str | None = None,
     capital = None
     if book is not None:
         capital = (book.cash or 0) + sum(h["shares"] * (live.get(c, {}).get("price") or 0) for c, h in held.items())
-    rows, alerts, replan = evaluate(w, held, live, indices, width, latest_levels(config, basket, day), now, capital)
+    levels = latest_levels(config, basket, day)
+    index_prev = {
+        code: (item.get("prev") if item.get("date") == day else item.get("last"))
+        for code, item in indices.items()
+    }
+    rows, alerts, replan = evaluate(w, held, live, indices, width, levels, now, capital)
     missing_text = None
     try:
         extra, missing_text = flow_alerts(rows, live, day, now, minutes)
@@ -571,7 +624,8 @@ def _scan(config: dict, basket: str = "VN30", book=None, day: str | None = None,
     except Exception as exc:  # noqa: BLE001 — flow must never stop the scan
         logger.warning("Flow alerts could not be computed: %s", exc)
     result = Scan(basket.upper(), day, now.strftime("%H:%M"), indices, width, rows, alerts, replan,
-                  missing=missing_text)
+                  missing=missing_text,
+                  basis=Basis(w, held, book.cash if book is not None else None, levels, symbols, index_prev, read_at))
     result.quotes = {s: live[s] for s in symbols if s in live}
 
     if capture is not None:

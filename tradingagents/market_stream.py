@@ -577,6 +577,49 @@ def latest_indices(db, now: datetime | None = None, max_age: float | None = 60) 
     return _latest_rows(db, "stream_index_latest", "code", now, max_age)[0]
 
 
+def live_state(db, symbols: Iterable[str], now: datetime | None = None, timeout: float = 0.5) -> tuple[dict[str, dict], dict[str, dict]]:
+    """Read the two live stream tables using one short-lived read-only connection.
+
+    The fast UI beat deliberately does not read the minute tables.  A missing table is treated as
+    an empty part because an older database can legitimately have only one stream table; other
+    SQLite errors remain visible to the caller so the beat can retry on its next tick.
+    """
+    path = Path(db)
+    if not path.exists():
+        return {}, {}
+    uri = path.resolve().as_uri() + "?mode=ro"
+    conn = sqlite3.connect(uri, uri=True, timeout=timeout)
+    conn.row_factory = sqlite3.Row
+    now = _hanoi(now or rank.hanoi_now())
+    asked = [str(symbol).upper() for symbol in symbols]
+    try:
+        try:
+            where = "" if not asked else f" WHERE symbol IN ({','.join('?' for _ in asked)})"
+            rows = [dict(row) for row in conn.execute(
+                f"SELECT * FROM stream_latest{where} ORDER BY symbol", asked)]
+            listings = {}
+            for row in rows:
+                row["age"] = _age(now, row.get("board_at"))
+                listings[row["symbol"]] = row
+        except sqlite3.OperationalError as exc:
+            if "no such table" not in str(exc):
+                raise
+            listings = {}
+        try:
+            rows = [dict(row) for row in conn.execute("SELECT * FROM stream_index_latest ORDER BY code")]
+            indices = {}
+            for row in rows:
+                row["age"] = _age(now, row.get("board_at"))
+                indices[row["code"]] = row
+        except sqlite3.OperationalError as exc:
+            if "no such table" not in str(exc):
+                raise
+            indices = {}
+        return listings, indices
+    finally:
+        conn.close()
+
+
 def scan_state(db, day: str, *, now: datetime | None = None, symbols: Iterable[str] = (),
                since: str | None = None) -> tuple[dict[str, dict], dict[str, list[dict]]]:
     """Read listing state and, optionally, minute rows for one scan from one read-only connection.

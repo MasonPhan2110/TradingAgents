@@ -87,7 +87,8 @@ body { margin: 0; background: var(--bg); color: var(--text); }
   padding: var(--sp-2) var(--sp-4); background: var(--new-bg); color: var(--text); border-bottom: 1px solid var(--warn);
   box-shadow: inset 4px 0 var(--warn); font-size: var(--fs-3); overflow-anchor: none; }
 .alert-bar-items { display: flex; flex: 1; flex-wrap: wrap; gap: 0 8px; min-width: 0; overflow-wrap: anywhere; }
-.alert-bar-items a, .alert-bar-items span { color: inherit; }
+.alert-bar-items a { color: var(--accent); }
+.alert-bar-items span { color: inherit; }
 .alert-bar > .btn { flex: none; min-height: 44px; margin-top: -4px; }
 
 /* Page search */

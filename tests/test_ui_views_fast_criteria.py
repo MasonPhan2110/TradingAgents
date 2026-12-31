@@ -298,3 +298,16 @@ def test_ac39_a_held_info_alert_does_not_frame_the_tile(config):
     state = replace(loop.state, fast=replace(fastbeat.FastState.empty(DAY), alerts={("HDB", "in_zone"): held}))
     assert _hdb(config, loop, replace(state, fast=None))["alert"] is False
     assert _hdb(config, loop, state)["alert"] is False
+
+
+@pytest.mark.unit
+def test_an_index_on_the_fallback_keeps_the_newest_value_read(config):
+    """A listing on the fallback keeps the newest price known; an index does too (AC-18, stream s6 task)."""
+    world = _World(config)
+    world.scan()
+    world.index = 1_742.0
+    world.beat()
+    world.loop._read_live = lambda *a, **k: ({}, {})
+    world.beat()
+    index = world.overview()["indices"]["VNINDEX"]
+    assert (index["last"], index["served"]) == (1_742.0, False)

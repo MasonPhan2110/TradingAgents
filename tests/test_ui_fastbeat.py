@@ -548,3 +548,50 @@ def test_a_new_holding_and_plan_count_from_the_first_beat_after_the_slow_scan():
                           {}, later(10))
     assert ("FPT", "stop") in state.alerts
     assert ("VCB", "buy_under_stop") in state.alerts
+
+
+def buy_blocked_on_the_fallback():
+    """A pick that touched the plan's stop on the websocket, which then stopped sending it."""
+    b = basis()
+    b.held = {}
+    b.watch = SimpleNamespace(picks=[{"symbol": "HDB", "stop": "100000"}], holdings={"HDB": 5}, triggers=[], stance=None)
+    b.read_at = {"HDB": later(90).isoformat()}
+    row = {**quote(price=90_000), "reference": 92_000, "ceiling": 110_000, "floor": 86_000}
+    state = fastbeat.beat(started(b), {"HDB": row}, {}, NOW)
+    state = fastbeat.beat(state, {}, {}, later(70))
+    assert ("HDB", "buy_under_stop") in state.buys_held
+    return b, state
+
+
+def test_a_slow_scan_above_the_plan_stop_releases_a_buy_on_the_fallback():
+    b, state = buy_blocked_on_the_fallback()
+    state = fastbeat.merge_scan(state, slow(b, {"HDB": rest(105_000)}), later(100), object(), set(), [])
+    assert state.buys_held == {}
+
+
+@pytest.mark.parametrize("price", [99_000, 100_000])
+def test_a_slow_scan_at_or_under_the_plan_stop_keeps_the_buy_blocked(price):
+    b, state = buy_blocked_on_the_fallback()
+    state = fastbeat.merge_scan(state, slow(b, {"HDB": rest(price)}), later(100), object(), set(), [])
+    assert ("HDB", "buy_under_stop") in state.buys_held
+
+
+def test_a_slow_scan_older_than_the_stored_price_keeps_the_buy_blocked():
+    b, state = buy_blocked_on_the_fallback()
+    b.read_at = {"HDB": (NOW - timedelta(seconds=30)).isoformat()}
+    state = fastbeat.merge_scan(state, slow(b, {"HDB": rest(105_000)}), later(100), object(), set(), [])
+    assert ("HDB", "buy_under_stop") in state.buys_held
+
+
+def test_a_slow_scan_that_did_not_read_the_listing_keeps_the_buy_blocked():
+    b, state = buy_blocked_on_the_fallback()
+    state = fastbeat.merge_scan(state, slow(b), later(100), object(), set(), [])
+    assert ("HDB", "buy_under_stop") in state.buys_held
+
+
+def test_a_slow_scan_does_not_release_the_buy_of_a_served_listing():
+    b, state = buy_blocked_on_the_fallback()
+    row = {**quote(at=later(80), price=105_000), "reference": 92_000, "ceiling": 110_000, "floor": 86_000}
+    state = fastbeat.beat(state, {"HDB": row}, {}, later(80))
+    state = fastbeat.merge_scan(state, slow(b, {"HDB": rest(105_000)}), later(100), object(), set(), [])
+    assert ("HDB", "buy_under_stop") in state.buys_held

@@ -112,8 +112,10 @@ export function NewsProvider({ children }: { children: ReactNode }) {
       if (at < 0) merged.push(item);
       else {
         const old = merged[at];
+        // ``at`` is only to the minute: within one, what came in a later push is the later alert
+        const later = item.alert.at > old.alert.at || (item.alert.at === old.alert.at && barRef.current.includes(old));
         const better = levelRank[item.alert.level] < levelRank[old.alert.level]
-          || (item.alert.level === old.alert.level && item.alert.at > old.alert.at);
+          || (item.alert.level === old.alert.level && later);
         if (better) merged[at] = item;
       }
     }

@@ -313,7 +313,12 @@ def merge_scan(state: FastState, result, now: datetime, book, recorded, points) 
     alerts = {key: item for key, item in alerts.items() if item.symbol in followed_now}
     prices = {symbol: reading.price for symbol, reading in readings.items()}
     stops = _plan_stops(basis.watch, prices)
-    buys = {key: item for key, item in state.buys_held.items() if stops.get(key[0]) is not None}
+    # On the fallback the scan's price decides at once, as for the other price alerts: no beat counts two calm minutes.
+    # A newer REST price alone does not put a served listing there: the next beat serves it again.
+    decided = {symbol for symbol, quote in (getattr(result, "quotes", {}) or {}).items()
+               if quote.get("price") is not None and symbol not in served | newer | state.serving(now)[0]}
+    buys = {key: item for key, item in state.buys_held.items()
+            if (stop := stops.get(key[0])) is not None and not (key[0] in decided and prices[key[0]] > stop)}
     return _finish(state, replace(merged, alerts=alerts, buys_held=buys,
                                   served_listings=served, served_indices=served_indices))
 

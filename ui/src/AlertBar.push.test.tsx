@@ -147,3 +147,10 @@ test("the bar's height is published for what must stay clear of it, and cleared 
   fireEvent.click(close());
   expect(document.documentElement.style.getPropertyValue("--alert-height")).toBe("0px");
 });
+
+test.each(["near_stop", "move"])("a stop raised in the same minute as a %s of the same level takes its place and is announced", (kind) => {
+  const first = alert({ kind });
+  run(data([]), data([first]), data([alert(), first]));
+  expect(bar()).toHaveTextContent("TCB vừa xuống dưới cắt lỗ lúc 13:14");
+  expect(screen.getByRole("status").textContent).toBe("Cảnh báo mới: TCB vừa xuống dưới cắt lỗ lúc 13:14");
+});

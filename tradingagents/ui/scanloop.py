@@ -82,7 +82,8 @@ class ScanLoop:
         self._holiday_checked: str | None = None
         self._holiday_asked: datetime | None = None     # set while the day is marked by this check alone
         self.started: datetime | None = None
-        self.version = 0                # bumped after every scan, good or failed; the SSE stream watches it
+        self.version = 0                # bumped after every scan, good or failed, and by a beat that changes something
+        self.slow_version = 0           # as ``version``, without the beats; the SSE stream watches it
         self._scan_lock = threading.Lock()
         self._state_lock = threading.Lock()
         self._stop = threading.Event()
@@ -176,6 +177,7 @@ class ScanLoop:
                                               no_session=s.no_session)
                 self.state = current
                 self.version += 1
+                self.slow_version += 1
 
     def check_holiday(self) -> None:
         """Once a day, after the close of a weekday nothing recorded: with every index's latest bar
@@ -213,6 +215,7 @@ class ScanLoop:
         with self._state_lock:
             self.state = dataclasses.replace(self.state, no_session=day if holiday else None)
             self.version += 1
+            self.slow_version += 1
 
     def fast_tick(self) -> bool:
         """Read the stream store and publish one price beat without touching the network."""

@@ -212,7 +212,7 @@ export default function Account() {
         <Figures list={assumed ? assumedFigures(real, assumed) : figures(real, day)} />
         {moves && <Sliders account={assumed ?? real} moves={moves} move={move} />}
         {holds && <>
-          <Distances real={real} assumed={assumed} />
+          <Distances real={real} assumed={assumed} overview={overview} />
           <Table real={real} assumed={assumed} label={dayLabel({ day, account: real })} />
         </>}
       </>}

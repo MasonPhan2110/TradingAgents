@@ -18,7 +18,7 @@ function cutWords(r: AccountRow) {
 }
 
 /** ``real`` orders and draws the row; ``assumed`` is the same listing at the assumed price, if there is one. */
-function Row({ real, assumed, fallback, stopAlert }: { real: AccountRow; assumed?: AccountRow; fallback: boolean; stopAlert: boolean }) {
+function Row({ real, assumed, readAt, stopAlert }: { real: AccountRow; assumed?: AccountRow; readAt?: string; stopAlert: boolean }) {
   const shown = assumed ?? real;
   const under = !!shown.price && shown.stop != null && shown.price <= shown.stop;
   const change = shown.price != null && shown.ref ? shown.price / shown.ref - 1 : null;
@@ -33,7 +33,7 @@ function Row({ real, assumed, fallback, stopAlert }: { real: AccountRow; assumed
         {assumed
           ? <div className="small muted">thật {vnd(real.price)}</div>
           : <><div className={"small " + pctTone(change)}>{pct(change)}</div>
-            {fallback && real.as_of && <div className="small muted">lúc {real.as_of.slice(11, 16)}</div>}</>}
+            {readAt && <div className="small muted">lúc {readAt}</div>}</>}
       </div>
       <PriceScale row={real} assumed={assumed?.price} />
       <div className="num distances-cut"><span className="distances-name">Cách cắt lỗ: </span>{cutWords(shown)}
@@ -70,6 +70,9 @@ export default function Distances({ real, assumed, overview }: { real: Account; 
   const [sort, setSort] = useState<SortKey>("stop");
   const at = new Map(assumed?.rows.map((r) => [r.symbol, r]));
   const someServed = ((overview?.scan.fast?.listings?.served ?? 0) + (overview?.scan.fast?.indices?.served ?? 0)) > 0;
+  // the time of a fallback price, only when it has one and it is today's: a record's ``as_of`` may be a date alone
+  const readAt = (r: AccountRow) => (!assumed && someServed && r.served === false && r.as_of?.slice(0, 10) === overview?.day
+    ? r.as_of?.slice(11, 16) : undefined);
   const stopAlerts = new Set((overview?.alerts ?? []).filter((a) => a.kind === "stop" && a.active !== false).map((a) => a.symbol));
   const scanKey = overview?.scan.last_ok ?? "";
   const symbolKey = real.rows.map((r) => r.symbol).join(",");
@@ -117,7 +120,7 @@ export default function Distances({ real, assumed, overview }: { real: Account; 
       </div>
       <ul>
         {rows.map((r) => (
-          <Row key={r.symbol} real={r} assumed={at.get(r.symbol)} fallback={!!(!assumed && someServed && r.served === false && r.as_of)} stopAlert={stopAlerts.has(r.symbol)} />
+          <Row key={r.symbol} real={r} assumed={at.get(r.symbol)} readAt={readAt(r)} stopAlert={stopAlerts.has(r.symbol)} />
         ))}
       </ul>
       <Total real={real} />

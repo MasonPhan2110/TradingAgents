@@ -52,6 +52,14 @@ test("UX-23: a fallback row priced from an earlier day's record never shows \"l�
   expect(row("VCB").textContent).not.toMatch(/lúc(?! \d\d:\d\d)/);
 });
 
+test("UX-23: a fallback row never shows another day's time as today's", () => {
+  // an earlier day's close record that says when it was written
+  const real = patch("VCB", { served: false, as_of: "2026-11-05T15:02" });
+  render(<Distances real={real} assumed={null} overview={{ ...overview, scan: { ...overview.scan,
+    fast: { running: true, at: "09:14", listings: { served: 4, total: 5 }, indices: { served: 0, total: 2 } } } }} />);
+  expect(row("VCB").textContent).not.toContain("lúc");
+});
+
 test("a row", () => {
   show();
   const vcb = row("VCB");

@@ -562,6 +562,12 @@ describe("t425: the chart under the fast beat", () => {
     expect(head()).not.toHaveTextContent("giá lúc");
   });
 
+  test("AC-50: a head priced on an earlier day keeps that day's words, without a time", async () => {
+    await open({ ...DATA, tile: { ...fallback, as_of: "2026-11-05 14:59" } }, fast(1));
+    expect(head()).not.toHaveTextContent("giá lúc");
+    expect(head()).toHaveTextContent("05/11");
+  });
+
   test("AC-53: the line under the chart follows whether the listing is served", async () => {
     await open({ ...DATA, tile: { ...TILE, served: true } });
     expect(screen.getByText("giá cập nhật mỗi 5 giây")).toBeInTheDocument();
@@ -581,8 +587,9 @@ describe("t425: the chart under the fast beat", () => {
   });
 
   test("UX-28: outside the session a record's candle gets no line about the beats", async () => {
-    await open({ ...DATA, now: "2026-11-07T09:00:00+07:00", tile: { ...TILE, kind: "close", served: false },
-      today: { ...chartData.today!, source: "bars" } });
+    const saturday = "2026-11-07T09:00:00+07:00";
+    await open({ ...DATA, now: saturday, tile: { ...TILE, kind: "close", served: false },
+      today: { ...chartData.today!, source: "bars" } }, { ...OVERVIEW, now: saturday, phase: "none" });
     expect(screen.queryByText(/giá quét mỗi 2 phút|giá cập nhật mỗi 5 giây/)).toBeNull();
   });
 

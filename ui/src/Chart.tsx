@@ -129,7 +129,16 @@ function readoutText(data: ChartData, bar: Candle | undefined): string {
 
 const SPANS: [number, string][] = [[22, "1 tháng"], [60, "3 tháng"]];
 
-function PriceChart({ data }: { data: ChartData }) {
+/** Whether the day's session is on, lunch included, by the server's phase and never by this machine's clock.
+    A server older than the page sends no phase: it counts as in the session. */
+function useInSession(overview: Overview | null) {
+  return (useStatus().status?.phase ?? overview?.phase ?? "open") === "open";
+}
+
+function PriceChart({ data, overview }: { data: ChartData; overview: Overview | null }) {
+  const served = useInSession(overview) ? data.tile?.served : undefined;
+  const cadence = served ? "giá cập nhật mỗi 5 giây"
+    : served === false || data.today?.source === "scan" ? "giá quét mỗi 2 phút" : null;
   const [span, setSpan] = useState(60);
   const [picked, setPicked] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState("");
@@ -279,15 +288,7 @@ function PriceChart({ data }: { data: ChartData }) {
       <p className="sr-only" aria-live="polite">{announcement}</p>
       <div ref={box} className="chart-box" />
       <p className="muted">Mũi tên màu: khớp thật. Mũi tên xám: giả lập.</p>
-      {(() => {
-        const time = data.now?.slice(11, 16) ?? "";
-        const weekday = data.now ? new Date(`${data.now.slice(0, 10)}T12:00:00+07:00`).getDay() : 0;
-        const inSession = weekday >= 1 && weekday <= 5 && ((time >= "09:00" && time < "11:30") || (time >= "13:00" && time < "15:00"));
-        const served = inSession ? data.tile?.served : undefined;
-        const cadence = served ? "giá cập nhật mỗi 5 giây"
-          : served === false || data.today?.source === "scan" ? "giá quét mỗi 2 phút" : null;
-        return cadence && <p className="muted">{cadence}</p>;
-      })()}
+      {cadence && <p className="muted">{cadence}</p>}
     </section>
   );
 }
@@ -356,7 +357,7 @@ function Head({ symbol, data, alerts, overview }: { symbol: string; data: ChartD
           <span className={pctTone(price / ref - 1)}>{signed(price - ref)} ({pct(price / ref - 1)})</span>
         )}
         <span className="muted">
-          {tile?.served === false && someServed && tile.as_of?.slice(11, 16)
+          {tile?.served === false && someServed && priced === day && tile.as_of?.slice(11, 16)
             ? `giá lúc ${tile.as_of.slice(11, 16)}`
             : priceLabel(tile?.kind ?? data.kind)}{priced && priced !== day && ` ${stamp(priced)}`}
         </span>
@@ -375,13 +376,11 @@ function Head({ symbol, data, alerts, overview }: { symbol: string; data: ChartD
 }
 
 function Side({ data, overview }: { data: ChartData; overview: Overview | null }) {
-  const status = useStatus().status;
   const { tile } = data;
   const day = data.day ?? data.as_of;
   const recorded = overview?.account.as_of?.slice(0, 10);
   const planStop = tile ? tile.plan_stop ?? tile.stop : null;
-  // a server older than the page sends no phase: its alerts count as in the session
-  const inSession = (status?.phase ?? overview?.phase ?? "open") === "open";
+  const inSession = useInSession(overview);
   return (
     <aside className="today-side">
       <section>
@@ -547,7 +546,7 @@ export default function Chart({ symbol, back }: { symbol: string; back: { href: 
           </div>
         )}
         {empty && <p>Chưa có dữ liệu giá.</p>}
-        {shown && !empty && <PriceChart data={shown} />}
+        {shown && !empty && <PriceChart data={shown} overview={overview} />}
       </div>
       {shown && <Side data={shown} overview={overview} />}
       {shown && <Orders data={shown} />}

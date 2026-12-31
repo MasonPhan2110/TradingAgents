@@ -143,6 +143,39 @@ test("design 2.3: closing the bar does not end the 60-second 'new' mark", () => 
   expect(view.container.querySelector("output")).toHaveTextContent("true");
 });
 
+test("design 2.2: a new index alert joins the bar while an older one of that index is still active", () => {
+  const older = alert({ symbol: "VNINDEX", kind: "cross_cut", level: "action", at: "10:00" });
+  const fresh = alert({ symbol: "VNINDEX", kind: "fall", level: "action", at: "13:14" });
+  // the server lists the newest first
+  run(data([older]), data([fresh, older]));
+  expect(bar()).toHaveTextContent("VNINDEX vừa giảm mạnh lúc 13:14");
+});
+
+test("design 2.4: a push does not take the focus from outside the bar after a bar link was once focused", () => {
+  const page = (o: Overview) => <NewsProvider><Feed value={o} /><AlertBar /><button>dòng HPG</button></NewsProvider>;
+  const view = render(page(data([])));
+  const push = (o: Overview) => {
+    view.rerender(page(o));
+    fireEvent.click(screen.getByRole("button", { name: "take" }));
+  };
+  push(data([]));
+  push(data([alert()]));
+  screen.getByRole("link", { name: /TCB/ }).focus();
+  const row = screen.getByRole("button", { name: "dòng HPG" });
+  row.focus();
+  // the same listing gets a more serious alert, which replaces its link in the bar
+  push(data([alert({ level: "action" }), alert()]));
+  expect(document.activeElement).toBe(row);
+});
+
+test("UX-7: after a night asleep, the alerts already raised on the new day join the bar", () => {
+  const next: Overview = {
+    ...data([alert({ at: "09:20" })]), day: "2026-11-09", now: "2026-11-09T10:00:00+07:00",
+  };
+  run(data([]), next);
+  expect(bar()).toHaveTextContent("lúc 09:20");
+});
+
 test("UX-16: the bar's code makes no sound and no browser notification", async () => {
   const sources = import.meta.glob("./{news,AlertBar}.tsx", { query: "?raw", import: "default", eager: true });
   expect(Object.keys(sources)).toHaveLength(2);

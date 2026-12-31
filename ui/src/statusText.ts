@@ -9,7 +9,7 @@ const PHASES = { none: "không có phiên", before: "trước phiên", open: "tr
 const LOGIN = "#/control?section=login";
 const TASKS = "#/control?section=run";
 
-const fastServing = (fast?: FastStatus) => Boolean(
+export const fastServing = (fast?: FastStatus) => Boolean(
   fast?.running !== false && ((fast?.listings?.served ?? 0) + (fast?.indices?.served ?? 0) > 0),
 );
 const fallbackCounts = (fast?: FastStatus) => ({

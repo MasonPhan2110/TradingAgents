@@ -123,7 +123,7 @@ def settle(held: dict[Key, Held], found: Iterable[scan.Alert], covered: Iterable
         for alert in _best(found_by_symbol.get(symbol, ())).values():
             key = _key(alert)
             result[key] = _refresh(existing.get(key), alert, now)
-    for symbol in served_symbols:
+    for symbol in served_symbols & set(covered):
         newer_fast_read = any(item.symbol == symbol and item.last_read is not None and item.last_read > now
                               for item in result.values())
         existing_slow = {key: item for key, item in result.items()

@@ -112,6 +112,7 @@ def test_ac19_a_price_over_sixty_seconds_old_keeps_its_read_time(config):
 
 @pytest.mark.unit
 def test_ac39_one_push_builds_both_events_from_one_state(config, monkeypatch):
+    pytest.importorskip("fastapi")
     from fastapi.testclient import TestClient
 
     from tradingagents.ui import app as ui_app

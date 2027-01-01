@@ -32,6 +32,22 @@ def test_guide_explains_fast_beat_fallback_times_and_alert_retention():
         assert phrase in guide
 
 
+def test_guide_explains_the_alert_bar_and_every_time_label():
+    guide = _text("HUONG_DAN.md")
+
+    for phrase in (
+        "HPG vừa xuống dưới cắt lỗ lúc 10:42",
+        'ghi "**Mới**" trong một phút',
+        "Nhiều cảnh báo gộp vào một thanh",
+        "Ở màn Báo cáo, Kết quả, Tác vụ và Cài đặt, thanh chỉ thêm cảnh báo mới khi bạn quay lại",
+        "Giá đang khớp, quét lúc …",
+        "2 mã và 1 chỉ số cập nhật mỗi 2 phút",
+        "giá lúc 10:41",
+        "Tài khoản và lệnh khớp là số lúc …, giá vẫn cập nhật",
+    ):
+        assert phrase in guide
+
+
 def test_claude_describes_the_two_ui_beats_and_market_db_reader():
     claude = _text("CLAUDE.md")
     assert "fast beat" in claude

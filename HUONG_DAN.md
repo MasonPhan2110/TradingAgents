@@ -592,7 +592,8 @@ Bấm vào một mã ở bất kỳ đâu thì mở màn **Chi tiết một mã*
 
 - Ngày và phiên (giờ Hà Nội): trước phiên (trước 09:00), trong phiên (09:00–15:00), sau phiên (từ 15:00), không có phiên (cuối tuần, ngày lễ).
 - Giá:
-  - "Giá đang khớp, cập nhật lúc …": hôm nay có số mới; nhịp nhanh đọc giá khoảng 5 giây một lần khi websocket còn phục vụ mã đó.
+  - "Giá đang khớp, cập nhật lúc …": hôm nay có số mới; nhịp nhanh đọc giá khoảng 5 giây một lần khi websocket còn phục vụ mã đó. Có phần phải dùng nhịp chậm thì thêm đuôi, ví dụ ", 2 mã và 1 chỉ số cập nhật mỗi 2 phút".
+  - "Giá đang khớp, quét lúc …": nhịp nhanh đang không phục vụ mã hay chỉ số nào, ví dụ giờ nghỉ trưa hoặc websocket tắt; giờ này là giờ của lần quét chậm gần nhất.
   - Khi websocket không có giá, giá quá 60 giây, hoặc đang nghỉ giữa phiên, mã dùng nhịp chậm dự phòng khoảng 2 phút một lần; dòng giá chỉ hiện giờ đọc thực tế của giá.
   - "Giá quét cuối phiên …": đã qua 15:00, chưa có báo cáo chiều.
   - "Giá đóng cửa dd/mm": giá của báo cáo chiều. Báo cáo chiều chạy trước 15:00 hoặc vào cuối tuần chỉ là bản tạm, không được tính.
@@ -608,6 +609,7 @@ Bấm vào một mã ở bất kỳ đâu thì mở màn **Chi tiết một mã*
 | Mất kết nối tới TradingAgents | sau khoảng 20 giây không đọc được máy chủ; mọi màn giữ số cũ | Thử lại |
 | Quét giá lỗi … lần liên tiếp | trong phiên, lỗi từ 3 lần liền | Xem tác vụ |
 | Số liệu đã cũ | trong phiên, quá 5 phút không quét được | Xem tác vụ |
+| Tài khoản và lệnh khớp là số lúc …, giá vẫn cập nhật | thay cho hai băng báo ngay trên khi nhịp chậm lỗi hoặc đã cũ nhưng nhịp nhanh vẫn có giá; mã và chỉ số không được nhịp nhanh phục vụ thì ghi sau chữ "trừ" | Xem tác vụ |
 
 **Dải lệnh** nằm dưới băng báo, ở mọi màn trừ màn chạy.
 
@@ -619,6 +621,10 @@ Bấm vào một mã ở bất kỳ đâu thì mở màn **Chi tiết một mã*
 ### Màn Hôm nay (`#/`)
 
 Mở trang là thấy: có việc gì cần xử lý, mã nào sát cắt lỗ hoặc vào vùng mua, hôm nay lãi hay lỗ. Màn chỉ đọc: không có nút mua, bán hay đặt lệnh. Trong phiên, giá và cảnh báo đổi theo nhịp nhanh khoảng 5 giây khi websocket phục vụ mã đó; tài khoản, lệnh khớp và mã dự phòng đổi theo nhịp chậm khoảng 2 phút. Ngoài ra số đổi khi có báo cáo hay bản xếp hạng mới; không cần tải lại trang.
+
+Giá đổi tại chỗ, không nháy; giờ cập nhật nằm ở dòng đầu màn. Mã đang dùng giá dự phòng ghi thêm giờ của riêng nó, "giá lúc 10:41", ở cạnh giá trên màn này và trên biểu đồ. Chỉ số ở phần số và giá ở màn Tài khoản ghi gọn "lúc 10:41".
+
+Khi có cảnh báo mới, một **thanh báo** bám ở đầu màn hình, ví dụ "HPG vừa xuống dưới cắt lỗ lúc 10:42": bấm vào mã để tới dòng của nó, bấm **Đóng** để cất. Nhiều cảnh báo gộp vào một thanh: màn rộng hiện 3 cảnh báo đầu, điện thoại hiện 1, còn lại ghi "và 4 cảnh báo khác". Dòng của mã được tô nền và ghi "**Mới**" trong một phút. Khi giá hồi, mã ở lại "Cần xem bây giờ" thêm tối đa 2 phút; thanh báo vẫn còn tới khi bạn đóng. Ở màn Báo cáo, Kết quả, Tác vụ và Cài đặt, thanh chỉ thêm cảnh báo mới khi bạn quay lại Hôm nay, Biểu đồ hoặc Tài khoản.
 
 Màn rộng từ 1200px: việc ở bên trái, số ở bên phải. Hẹp hơn thì phần số xuống dưới. Điện thoại có thêm hai số "Hôm nay" và "Lãi/lỗ chưa chốt" ngay dưới tiêu đề.
 
@@ -833,7 +839,7 @@ Trong phiên (09:00–15:00, thứ Hai đến thứ Sáu), giao diện có hai n
 
 Nhịp chậm khoảng 2 phút đọc tài khoản TCBS, lệnh khớp và các mã websocket không phục vụ được, rồi tính phần còn lại. Nếu websocket mất, tắt, giá quá 60 giây, thiếu số hoặc thiếu mức tham chiếu thì mã đó dùng giá dự phòng này; **giờ đọc** hiển thị là giờ giá thực sự được đọc, không phải giờ đẩy lên trang. Sau lần quét chậm tốt đầu tiên của ngày, nhịp nhanh dùng cùng tài khoản, kế hoạch và mức cắt lỗ cho tới lần quét chậm kế tiếp.
 
-Cảnh báo giá/chỉ số mới xuất hiện ngay, nhưng sau khi giá hồi chúng có thể ở lại tối đa 2 phút trước khi biến mất. Cảnh báo **lực bán 30 phút**, **khối ngoại**, **bên mua cạn** và **không đọc được giá** chỉ do nhịp chậm quyết định. Thanh báo ở đầu màn hình gom cảnh báo mới, dẫn tới đúng dòng mã hoặc khu vực chỉ số và giữ nguyên cho tới khi bấm **Đóng**; mỗi cảnh báo chỉ báo mới một lần trong ngày.
+Cảnh báo giá/chỉ số mới xuất hiện ngay, nhưng sau khi giá hồi chúng có thể ở lại tối đa 2 phút trước khi biến mất. Cảnh báo **lực bán 30 phút**, **khối ngoại**, **bên mua cạn** và **không đọc được giá** chỉ do nhịp chậm quyết định. Thanh báo ở đầu màn hình gom cảnh báo mới, dẫn tới đúng dòng mã hoặc khu vực chỉ số và giữ nguyên cho tới khi bấm **Đóng**; mỗi cảnh báo chỉ báo mới một lần trong ngày. Cách đọc thanh báo và chữ "Mới": xem mục "Màn Hôm nay".
 
 Cảnh báo, giá và lệnh khớp trong ngày được ghi vào nhật ký như khi bạn chạy `scan`; nhịp nhanh không thêm điểm hay một lần chạy mới. Ngoài phiên, trang đọc số của `morning`/`evening`. Mỗi số có nhãn "giá đang khớp", "giá quét cuối phiên" (sau 15:00 trước khi `evening` chạy), hoặc "giá đóng cửa" và giờ.
 

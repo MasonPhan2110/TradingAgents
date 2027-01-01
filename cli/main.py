@@ -1453,7 +1453,9 @@ def ui(
     open_page: Annotated[bool, typer.Option("--open/--no-open", help="Open the page in a browser")] = False,
 ):
     """The web UI on this machine: the overview, the real account's profit and loss, and the
-    system's state, with a scan every 2 minutes in the session (no model). Read only: it places
+    system's state. During the session, prices and alerts update about every 5 seconds when the websocket has them,
+    otherwise every 2 minutes; the account and fills are read every 2 minutes. No model is called.
+    Read only: it places
     no order."""
     import socket
     import threading
@@ -1500,7 +1502,7 @@ def ui(
         except Exception as exc:  # noqa: BLE001 — the page works without the stream
             _stream_failed(exc)
     url = f"http://{HOST}:{port}"
-    console.print(f"Giao diện TradingAgents: {url} (Ctrl+C để dừng). Trong phiên, quét mỗi 2 phút, không gọi model.")
+    console.print(f"Giao diện TradingAgents: {url} (Ctrl+C để dừng). Trong phiên, giá và cảnh báo cập nhật khoảng 5 giây một lần khi websocket có số, nếu không thì mỗi 2 phút. Tài khoản và lệnh khớp đọc mỗi 2 phút. Không gọi model.")
     if open_page:
         threading.Timer(1.0, webbrowser.open, args=(url,)).start()
     # A run started from the page must fail with its reason, not ask at this terminal and hang.

@@ -146,12 +146,62 @@ describe("taskRow", () => {
   ])("%s", (_, task, state, note) => {
     expect(taskRow(task, base)).toEqual({ state, note });
   });
+  test("a served fast beat names both intervals", () => {
+    const task = t("scan", { state: "running", phase: "open", at: "2026-11-06T13:14:00+07:00" });
+    const status = { ...base, scan: { ...base.scan, fast: { running: true, at: "13:14", listings: { served: 30, total: 30 }, indices: { served: 2, total: 2 } } } };
+    expect(taskRow(task, status).note).toBe("Giá mỗi 5 giây, tài khoản mỗi 2 phút, gần nhất 13:14");
+  });
+  test.each<[number, number, string]>([
+    [0, 0, "Mỗi 2 phút, gần nhất 13:14"],
+    [0, 2, "Mỗi 2 phút, gần nhất 13:14"], // AC-52 speaks of listings: indices alone do not count
+  ])("%i listings and %i indices served", (listings, indices, note) => {
+    const task = t("scan", { state: "running", phase: "open", at: "2026-11-06T13:14:00+07:00" });
+    const status = { ...base, scan: { ...base.scan, fast: { running: true, at: "13:14", listings: { served: listings, total: 30 }, indices: { served: indices, total: 2 } } } };
+    expect(taskRow(task, status).note).toBe(note);
+  });
+  test("an expired TCBS with nothing served keeps today's heading (UX-26, UX-27)", () => {
+    expect(heading(tcbs({ expired: true, signed_in: false }), false).title).toBe("TCBS đã hết hạn, đang dừng quét giá");
+  });
+  test("an expired TCBS with only indices served keeps fast-beat wording", () => {
+    const status = { ...tcbs({ expired: true, signed_in: false }), scan: { ...base.scan,
+      fast: { running: true, listings: { served: 0, total: 0 }, indices: { served: 2, total: 2 } } } };
+    expect(heading(status, false)).toEqual({
+      title: "TCBS đã hết hạn, tài khoản đang giữ số cũ",
+      sub: "Đọc tài khoản, báo cáo sáng, báo cáo chiều và xếp hạng lại bị chặn tới khi đăng nhập.",
+    });
+  });
   test("a failing scan says when it last tried", () => {
     const status = { ...base, scan: { running: true, last_try: "13:16" } };
     expect(taskRow(t("scan", { state: "blocked", failures: 3 }), status).note).toBe("Lỗi 3 lần liên tiếp, lần cuối 13:16");
   });
   test("without an API key the sign-in needs the terminal", () => {
     expect(taskRow(t("tcbs", { state: "blocked" }), base, false).note).toBe("Cần chạy lệnh trong terminal");
+  });
+
+  test("a failing slow scan keeps its heading while fast prices are served (design 3.3 changes only the TCBS lines)", () => {
+    const status = { ...failing, scan: { ...failing.scan, fast: { running: true, listings: { served: 30, total: 30 }, indices: { served: 2, total: 2 } } } };
+    expect(heading(status, false).title).toBe("Quét giá lỗi 3 lần liên tiếp");
+  });
+
+  test("signed out without an expiry, prices served: the line under the heading names the account (design 3.3)", () => {
+    const status = { ...tcbs({ signed_in: false }), scan: { ...base.scan, fast: { running: true, listings: { served: 30, total: 30 }, indices: { served: 2, total: 2 } } } };
+    expect(heading(status, false).sub).toBe("Đọc tài khoản, báo cáo sáng, báo cáo chiều và xếp hạng lại bị chặn tới khi đăng nhập.");
+  });
+
+  test("an expired TCBS keeps the account wording", () => {
+    const status = { ...tcbs({ expired: true, signed_in: false }), scan: { ...base.scan, fast: { running: true, listings: { served: 30, total: 30 }, indices: { served: 2, total: 2 } } } };
+    expect(heading(status, false)).toEqual({
+      title: "TCBS đã hết hạn, tài khoản đang giữ số cũ",
+      sub: "Đọc tài khoản, báo cáo sáng, báo cáo chiều và xếp hạng lại bị chặn tới khi đăng nhập.",
+    });
+  });
+
+  test("an expired TCBS with only indices served keeps fast-price wording", () => {
+    const status = { ...tcbs({ expired: true, signed_in: false }), scan: { ...base.scan, fast: { running: true, listings: { served: 0, total: 30 }, indices: { served: 2, total: 2 } } } };
+    expect(heading(status, false)).toEqual({
+      title: "TCBS đã hết hạn, tài khoản đang giữ số cũ",
+      sub: "Đọc tài khoản, báo cáo sáng, báo cáo chiều và xếp hạng lại bị chặn tới khi đăng nhập.",
+    });
   });
 });
 

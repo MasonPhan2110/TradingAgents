@@ -2,12 +2,13 @@ import { useEffect, useState } from "react";
 
 export type PriceKind = "live" | "last" | "close";
 export type Index = {
-  date?: string; last: number; prev: number | null; change: number | null; kind: PriceKind; as_of: string;
+  date?: string; last: number; prev: number | null; change: number | null; kind: PriceKind; as_of: string; served?: boolean;
   prev_as_of?: string | null;
 };
 export type Alert = {
   at: string; level: "action" | "watch" | "info"; symbol: string; kind: string; message: string;
   active?: boolean;       // still holds at the latest scan
+  holds?: boolean;       // still holds at the latest fast reading
 };
 export type Todo = "sell" | "trim" | "buy" | "wait";
 export type BreadthRule = { measure: string; direction: "above" | "below"; level: number; sessions?: number };
@@ -20,7 +21,7 @@ export type WaitingFor =
   };
 export type Tile = {
   symbol: string; held: boolean; price: number | null; ref: number | null; points: [string, number][];
-  kind: PriceKind; as_of?: string | null; stop: number | null; zone: [number, number] | null; cost: number | null;
+  kind: PriceKind; as_of?: string | null; served?: boolean; stop: number | null; zone: [number, number] | null; cost: number | null;
   weight: number | null; alert: boolean;
   action: string | null; buy_on: number | null; entry_zone: [number, number] | null;
   // a server older than the page does not send these
@@ -32,10 +33,13 @@ export type Tile = {
 };
 /** A tile without its price line, as the detail screen gets it. */
 export type TileData = Omit<Tile, "points">;
+export type FastCounts = { served: number; total: number };
+export type FastStatus = { running?: boolean; at?: string | null; listings?: FastCounts; indices?: FastCounts };
 export type ScanStatus = {
   running: boolean; in_session?: boolean; last_ok?: string | null; last_try?: string | null;
   next_at?: string | null; error?: string | null; failures?: number; red?: boolean; stale?: boolean;
   no_session?: boolean; book_error?: string | null;
+  fast?: FastStatus;
 };
 export type Tcbs = { signed_in: boolean; expires_at: string | null; seconds_left: number | null; expired: boolean };
 export type AccountSummary = {
@@ -62,6 +66,7 @@ export type AccountRow = {
   price: number | null; ref: number | null; value: number | null; day: number | null;
   unrealized: number | null; unrealized_pct: number | null; weight: number | null; stop: number | null;
   at_stop: number | null; zone: [number, number] | null; change?: number | null;
+  served?: boolean; as_of?: string | null;
 };
 export type Account = AccountSummary & { rows: AccountRow[]; fee_pct?: number; tax_pct?: number; change?: number | null; at_stop?: number | null };
 export type Phase = "none" | "before" | "open" | "after";

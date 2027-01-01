@@ -5,6 +5,18 @@ import { pct, share, stamp, vnd } from "./format";
 export type GroupId = "urgent" | "open" | "wait" | "hold" | "watch" | "all";
 export type Group = { id: GroupId; title: string; note: string; tiles: Tile[] };
 
+/** Keep the last row order inside each group while prices alone are changing. */
+export function keepOrder<G extends { id: string; tiles: Tile[] }>(previous: G[], next: G[]): G[] {
+  return next.map((group) => {
+    const old = previous.find((candidate) => candidate.id === group.id);
+    if (!old) return group;
+    const bySymbol = new Map(group.tiles.map((tile) => [tile.symbol, tile]));
+    const ordered = old.tiles.map((tile) => bySymbol.get(tile.symbol)).filter((tile): tile is Tile => !!tile);
+    const seen = new Set(ordered.map((tile) => tile.symbol));
+    return { ...group, tiles: [...ordered, ...group.tiles.filter((tile) => !seen.has(tile.symbol))] };
+  });
+}
+
 export const actionVi: Record<string, string> = { buy: "mua", add: "mua thêm", hold: "giữ", trim: "giảm bớt", sell: "bán" };
 
 const RANK = { action: 0, watch: 1, info: 2 };
@@ -40,16 +52,29 @@ export function rowAlert(t: TileData, alerts: Alert[], kill = false): Alert | nu
 }
 
 const heaviest = (a: Tile, b: Tile) => (b.weight ?? 0) - (a.weight ?? 0) || a.symbol.localeCompare(b.symbol);
+const orderOf = (symbols: readonly string[]) => new Map(symbols.map((symbol, i) => [symbol, i]));
+const ordered = <T extends { symbol: string }>(items: T[], symbols: readonly string[], fallback: (a: T, b: T) => number): T[] => {
+  const rank = orderOf(symbols);
+  return [...items].sort((a, b) => (rank.get(a.symbol) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b.symbol) ?? Number.MAX_SAFE_INTEGER)
+    || fallback(a, b));
+};
 // a server older than the page sends no phase: its alerts count as in the session
 const inSession = (o: Overview) => (o.phase ?? "open") === "open";
-const work = (o: Overview, kill: boolean) => o.tiles.filter((t) => isWork(t, kill)).sort(heaviest);
+const work = (o: Overview, kill: boolean, symbols: readonly string[] = []) => {
+  const tiles = o.tiles.filter((t) => isWork(t, kill));
+  return symbols.length ? ordered(tiles, symbols, heaviest) : tiles.sort(heaviest);
+};
 
-function urgent(o: Overview, kill: boolean): { t: Tile; a: Alert }[] {
+function urgent(o: Overview, kill: boolean, symbols: readonly string[] = []): { t: Tile; a: Alert }[] {
   if (!inSession(o)) return [];
-  return o.tiles.flatMap((t) => {
+  const found = o.tiles.flatMap((t) => {
     const a = rowAlert(t, o.alerts, kill);
     return a ? [{ t, a }] : [];
-  }).sort((x, y) => RANK[x.a.level] - RANK[y.a.level] || heaviest(x.t, y.t));
+  });
+  const rank = orderOf(symbols);
+  return found.sort((x, y) => RANK[x.a.level] - RANK[y.a.level]
+    || (rank.get(x.t.symbol) ?? Number.MAX_SAFE_INTEGER) - (rank.get(y.t.symbol) ?? Number.MAX_SAFE_INTEGER)
+    || heaviest(x.t, y.t));
 }
 
 export function groups(o: Overview, kill = false): Group[] {
@@ -125,19 +150,20 @@ function afterClose(o: Overview): { title: string; sub: string } {
   return { title: result ? `${result}, ${verdict}` : verdict[0].toUpperCase() + verdict.slice(1), sub: "" };
 }
 
-export function headline(o: Overview, kill = false): { title: string; sub: string } {
+export function headline(o: Overview, kill = false, symbols: readonly string[] = []): { title: string; sub: string } {
   if (isEmpty(o)) return { title: "Chưa có dữ liệu", sub: "" };
   if (o.phase === "none") return { title: "Hôm nay không có phiên", sub: "Số dưới đây là của phiên gần nhất." };
   if (o.phase === "after") return afterClose(o);
-  const due = work(o, kill);
+  const due = work(o, kill, symbols);
   if (o.phase === "before") {
     const names = due.map((t) => `${t.symbol} ${actionVi[t.todo!]}`);
     const title = due.length ? `Kế hoạch hôm nay có ${due.length} việc: ${few(names)}` : "Kế hoạch hôm nay không có việc mới";
     return { title, sub: "Phiên mở lúc 9:00." };
   }
-  const top = urgent(o, kill);
+  const top = urgent(o, kill, symbols);
   // every alert, not only the row's: a later action alert must not hide the stop to decide on before ATC
-  const stops = [...o.tiles].sort(heaviest).map((t) => t.symbol).filter((s) => o.alerts.some(
+  const stopped = symbols.length ? ordered(o.tiles, symbols, heaviest) : [...o.tiles].sort(heaviest);
+  const stops = stopped.map((t) => t.symbol).filter((s) => o.alerts.some(
     (a) => a.symbol === s && a.kind === "stop" && a.level === "action" && a.active !== false));
   // `now` is Hanoi time as written
   const time = o.now.slice(11, 16);
@@ -203,10 +229,14 @@ function alertText(t: TileData, a: Alert, time: string): string {
       if (!gap.startsWith("Cách") || t.at_stop == null) return gap;
       return `${gap} Nếu đóng cửa ở mức đó, ${t.at_stop < 0 ? "lỗ" : "lãi"} ${vnd(Math.abs(t.at_stop))}.`;
     }
-    case "take_profit":
-      return t.take_profit == null ? "Đã tới mức chốt lời." : `Đã tới mức chốt lời ${vnd(t.take_profit)}.`;
-    case "floor": return "Giá sát sàn, có thể không bán được.";
-    case "ceiling": return "Giá sát trần.";
+    case "take_profit": {
+      if (a.holds !== false || t.price == null || t.take_profit == null || !t.price)
+        return t.take_profit == null ? "Đã tới mức chốt lời." : `Đã tới mức chốt lời ${vnd(t.take_profit)}.`;
+      const gap = Math.abs(t.take_profit - t.price);
+      return `Cách mức chốt lời ${vnd(gap)} đồng (${share(gap / t.price)}).`;
+    }
+    case "floor": return a.holds === false ? "Giá vừa rời vùng sát sàn." : "Giá sát sàn, có thể không bán được.";
+    case "ceiling": return a.holds === false ? "Giá vừa rời vùng sát trần." : "Giá sát trần.";
     case "move": {
       const change = t.price != null && t.ref ? pct(t.price / t.ref - 1, 1) : "mạnh";
       return `Biến động ${change} trong ngày.${late ? " Cần tìm nguyên nhân." : ""}`;
@@ -286,7 +316,12 @@ function planText(t: TileData, alert: Alert | null, kill: boolean, stopDistanceS
     }
     case "wait": {
       // the sentence is said once: by the alert, by the reason for waiting, or added after it
-      if (t.waiting_for?.kind === "stop") return warned ? "" : UNDER_PLAN;
+      if (t.waiting_for?.kind === "stop") {
+        const planStop = t.plan_stop === undefined ? t.stop : t.plan_stop;
+        if (!warned && t.price != null && planStop != null && t.price > planStop)
+          return "Giá vừa lên lại trên mức cắt lỗ của kế hoạch, chờ đủ 2 phút mới tính là cần mua.";
+        return warned ? "" : UNDER_PLAN;
+      }
       return waitingText(t.waiting_for) + (under && !warned ? ` ${UNDER_PLAN}` : "");
     }
   }
@@ -311,4 +346,13 @@ export function reason(t: TileData, alert: Alert | null, kill: boolean, time = "
   const distance = selling && alert?.kind !== "stop" && alert?.kind !== "near_stop" ? toStop(t) ?? "" : "";
   const stopDistanceSaid = !!distance || alert?.kind === "stop" || alert?.kind === "near_stop";
   return [primary, bid, sell, distance, planText(t, alert, kill, stopDistanceSaid)].filter(Boolean).join(" ");
+}
+
+/** Changes when the order is to be computed again: a slow scan ended, or a group or a row's alert changed. */
+export function orderKey(o: Overview, list: Group[], kill = false): string {
+  const row = (t: Tile) => {
+    const alert = rowAlert(t, o.alerts, kill);
+    return `${t.symbol}:${alert?.kind ?? ""}:${alert?.level ?? ""}`;
+  };
+  return `${o.scan.last_ok ?? ""}|${list.map((g) => `${g.id}:${g.tiles.map(row).sort().join(",")}`).join("|")}`;
 }

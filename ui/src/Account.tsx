@@ -9,6 +9,7 @@ import { pct, pctTone, share, signed, stamp, tone, vnd } from "./format";
 import { useStatus } from "./status";
 import { dayLabel, few } from "./today";
 import { useAccount } from "./useAccount";
+import { useNews } from "./news";
 
 const START: Moves = { all: 0, own: {} };
 const LOGIN = "#/control?section=login";
@@ -137,11 +138,13 @@ function Table({ real, assumed, label }: { real: Data; assumed: Data | null; lab
 export default function Account() {
   const { data: overview, error: overviewError } = useOverview();
   const { status, refresh } = useStatus();
+  const { take } = useNews();
   const { real, assumed, answered, moves, error, move, stop, reload } = useAccount(overview);
   // the status line above reads again with the new numbers
   useEffect(() => {
     if (overview) refresh();
   }, [overview, refresh]);
+  useEffect(() => { if (overview) take(overview); }, [overview, take]);
 
   const assuming = moves !== null;
   const start = useRef<HTMLButtonElement>(null);
@@ -209,7 +212,7 @@ export default function Account() {
         <Figures list={assumed ? assumedFigures(real, assumed) : figures(real, day)} />
         {moves && <Sliders account={assumed ?? real} moves={moves} move={move} />}
         {holds && <>
-          <Distances real={real} assumed={assumed} />
+          <Distances real={real} assumed={assumed} overview={overview} />
           <Table real={real} assumed={assumed} label={dayLabel({ day, account: real })} />
         </>}
       </>}

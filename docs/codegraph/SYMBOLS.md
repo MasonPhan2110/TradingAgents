@@ -81,33 +81,33 @@ Every class (with its public methods) and top-level function: `L<line>` and its 
 - L796 `def settings_unset(name)` Xóa một cài đặt khỏi kho mã hóa (không sửa .env).
 - L814 `def settings_migrate()` Chuyển cài đặt trong .env vào kho mã hóa (hỏi xác nhận, sao lưu .env trước).
 - L874 `def collect(basket, portfolio, symbols, backfill, rate, show)` Keep the day's one-minute bars, trade tapes, supply and demand by investor group, foreign trading and room, a…
-- L937 `def _print_service(s)`
-- L948 `def _print_status(config)`
-- L963 `def up(telegram_bot, basket, portfolio)` Start the DocGraph server, and with --telegram the bot, apart from this terminal.
-- L983 `def down()` Stop what `up` started.
-- L994 `def status()` DocGraph, the bot, how long the TCBS sign-in has left and the free disk.
-- L1002 `def telegram(basket, portfolio)` Run the Telegram bot on this machine until stopped: ask for scans, plans and reports in the chat.
-- L1030 `def _print_scan(result)` One scan: the market, each listing against its levels, the alerts, whether to re-plan.
-- L1076 `def scan(basket, portfolio, review, every)` In the session: live prices against the plan's and the holdings' levels, what is new since the last scan, and…
-- L1110 `def _say_stream(text)` One line of the market stream, as it is.
-- L1115 `def _stream_failed(exc)` One masked line for a stream that could not be imported, started or stopped beside the web UI.
-- L1124 `def stream(basket, portfolio)` Follow the session over TCBS's websockets and keep the board, the matches and the supply and demand by minute…
-- L1171 `def _print_review(review, holdings)` The strategy for each listing held.
-- L1196 `def _print_history(history, holdings)` Each listing held over the evenings recorded.
-- L1213 `def _print_deep(suggested, runs)` The listings held that call for a full analysis, and the analyses run.
-- L1226 `def _write_daily_report(config, kind, basket, day, parts, open_page)` Write the routine's markdown and HTML report, say where, and offer the page.
-- L1246 `def morning(basket, portfolio, news, holdings, deep, as_of, open_page)` Before the session: the plan's state, the orders for the day on the real account, and the overnight news that…
-- L1326 `def evening(basket, portfolio, holdings, deep, as_of, open_page, reports)` After the close (before TCBS's overnight processing): the basket screened on the day's closes, its breadth re…
-- L1404 `def research_ingest(inbox, url, reread, only)` Read the brokers' research reports (PDF, markdown or text), from the inbox or by link, into notes the ranking…
-- L1451 `def ui(basket, port, open_page)` The web UI on this machine: the overview, the real account's profit and loss, and the system's state, with a…
-- L1526 `def screen_backtest(basket, start, end, every, top, csv)` Score the basket at each grid date as that day could have, and measure what the top and bottom picks returned…
-- L1577 `def portfolio(ticker)` Show the TCBS account's stock holdings and cash (needs `login tcbs`); pass `--portfolio tcbs` to a run to hav…
-- L1659 `def tickers(basket, plain)` List the Vietnamese tickers in a TCBS basket with today's quote (needs `login tcbs`).
-- L1696 `def docgraph_sync(url, replace)` Index every saved analysis under results_dir into DocGraph, for later runs to recall.
-- L1721 `def _login_tcbs()` Exchange a TCInvest API key and a Smart OTP for the JWT the TCBS vendor sends.
-- L1745 `def _login_claude()` Sign in to Anthropic through the Anthropic CLI (`ant auth login`).
-- L1759 `def login(plan)` Sign in with your ChatGPT Plus or Pro plan (chatgpt), your Anthropic account (claude), or to the TCBS data AP…
-- L1781 `def logout(plan)` Sign out of your ChatGPT plan (revoke this machine's access and forget it), or forget the TCBS token.
+- L936 `def _print_service(s)`
+- L947 `def _print_status(config)`
+- L962 `def up(telegram_bot, basket, portfolio)` Start the DocGraph server, and with --telegram the bot, apart from this terminal.
+- L982 `def down()` Stop what `up` started.
+- L993 `def status()` DocGraph, the bot, how long the TCBS sign-in has left and the free disk.
+- L1001 `def telegram(basket, portfolio)` Run the Telegram bot on this machine until stopped: ask for scans, plans and reports in the chat.
+- L1029 `def _print_scan(result)` One scan: the market, each listing against its levels, the alerts, whether to re-plan.
+- L1075 `def scan(basket, portfolio, review, every)` In the session: live prices against the plan's and the holdings' levels, what is new since the last scan, and…
+- L1109 `def _say_stream(text)` One line of the market stream, as it is.
+- L1114 `def _stream_failed(exc)` One masked line for a stream that could not be imported, started or stopped beside the web UI.
+- L1123 `def stream(basket, portfolio)` Follow the session over TCBS's websockets and keep the board, the matches and the supply and demand by minute…
+- L1170 `def _print_review(review, holdings)` The strategy for each listing held.
+- L1195 `def _print_history(history, holdings)` Each listing held over the evenings recorded.
+- L1212 `def _print_deep(suggested, runs)` The listings held that call for a full analysis, and the analyses run.
+- L1225 `def _write_daily_report(config, kind, basket, day, parts, open_page)` Write the routine's markdown and HTML report, say where, and offer the page.
+- L1245 `def morning(basket, portfolio, news, holdings, deep, as_of, open_page)` Before the session: the plan's state, the orders for the day on the real account, and the overnight news that…
+- L1325 `def evening(basket, portfolio, holdings, deep, as_of, open_page, reports)` After the close (before TCBS's overnight processing): the basket screened on the day's closes, its breadth re…
+- L1403 `def research_ingest(inbox, url, reread, only)` Read the brokers' research reports (PDF, markdown or text), from the inbox or by link, into notes the ranking…
+- L1450 `def ui(basket, port, open_page)` The web UI on this machine: the overview, the real account's profit and loss, and the system's state.
+- L1527 `def screen_backtest(basket, start, end, every, top, csv)` Score the basket at each grid date as that day could have, and measure what the top and bottom picks returned…
+- L1578 `def portfolio(ticker)` Show the TCBS account's stock holdings and cash (needs `login tcbs`); pass `--portfolio tcbs` to a run to hav…
+- L1660 `def tickers(basket, plain)` List the Vietnamese tickers in a TCBS basket with today's quote (needs `login tcbs`).
+- L1697 `def docgraph_sync(url, replace)` Index every saved analysis under results_dir into DocGraph, for later runs to recall.
+- L1722 `def _login_tcbs()` Exchange a TCInvest API key and a Smart OTP for the JWT the TCBS vendor sends.
+- L1746 `def _login_claude()` Sign in to Anthropic through the Anthropic CLI (`ant auth login`).
+- L1760 `def login(plan)` Sign in with your ChatGPT Plus or Pro plan (chatgpt), your Anthropic account (claude), or to the TCBS data AP…
+- L1782 `def logout(plan)` Sign out of your ChatGPT plan (revoke this machine's access and forget it), or forget the TCBS token.
 
 ## cli/models.py
 
@@ -415,22 +415,23 @@ Every class (with its public methods) and top-level function: `L<line>` and its 
 - L546 `def _latest_rows(db, table, key, now, max_age)`
 - L556 `def latest(db, symbols, now, max_age)` ``{symbol: row}`` of the latest state, of every listing kept or of ``symbols``.
 - L574 `def latest_indices(db, now, max_age)` ``{code: row}`` of the latest state of ``VNINDEX`` and ``VN30``, with ``age`` and ``record_age`` as in ``late…
-- L580 `def scan_state(db, day, *, now, symbols, since)` Read listing state and, optionally, minute rows for one scan from one read-only connection.
-- L630 `def _series(db, table, key, value, day)`
-- L639 `def minutes(db, symbol, day)` The listing's minutes of ``day`` (``YYYY-MM-DD``), oldest first.
-- L648 `def index_minutes(db, code, day)` The index's minutes of ``day``, oldest first; a lost minute is absent, never filled in.
-- L672 `def _close_time(day)` When the session's last minute is finished.
-- L677 `def _within(threads, seconds)` Join them all, within ``seconds`` together.
-- L684 `class _Link` One client and its reader thread.
-- L696 `class MarketStream` Follow the sessions on both websockets and keep them in ``market.db``.
-  - L754 `.run()`
-  - L759 `.stop()` Have ``run`` return; safe from any thread.
-  - L765 `.step()` One pass: take in what arrived, follow the clock, finish minutes, store.
-  - L812 `.close()` Stop, store the finished minutes and close the streams and the database.
-- L1192 `def connection_lock()` Hold ``tcbs-stream.lock`` beside the TCBS sign-in, the limit being per token; yields whether it is held, with…
-- L1201 `class Background` A ``MarketStream`` on a daemon thread of its own, holding the connection's lock.
-  - L1212 `.stop()` End the wait or the loop, giving the thread 4 seconds.
-- L1245 `def start_background(config, basket, read_book, say)` Follow the sessions beside whatever else this process does, until ``stop()``.
+- L580 `def live_state(db, symbols, now, timeout)` Read the two live stream tables using one short-lived read-only connection.
+- L623 `def scan_state(db, day, *, now, symbols, since)` Read listing state and, optionally, minute rows for one scan from one read-only connection.
+- L673 `def _series(db, table, key, value, day)`
+- L682 `def minutes(db, symbol, day)` The listing's minutes of ``day`` (``YYYY-MM-DD``), oldest first.
+- L691 `def index_minutes(db, code, day)` The index's minutes of ``day``, oldest first; a lost minute is absent, never filled in.
+- L715 `def _close_time(day)` When the session's last minute is finished.
+- L720 `def _within(threads, seconds)` Join them all, within ``seconds`` together.
+- L727 `class _Link` One client and its reader thread.
+- L739 `class MarketStream` Follow the sessions on both websockets and keep them in ``market.db``.
+  - L797 `.run()`
+  - L802 `.stop()` Have ``run`` return; safe from any thread.
+  - L808 `.step()` One pass: take in what arrived, follow the clock, finish minutes, store.
+  - L855 `.close()` Stop, store the finished minutes and close the streams and the database.
+- L1235 `def connection_lock()` Hold ``tcbs-stream.lock`` beside the TCBS sign-in, the limit being per token; yields whether it is held, with…
+- L1244 `class Background` A ``MarketStream`` on a daemon thread of its own, holding the connection's lock.
+  - L1255 `.stop()` End the wait or the loop, giving the thread 4 seconds.
+- L1288 `def start_background(config, basket, read_book, say)` Follow the sessions beside whatever else this process does, until ``stop()``.
 
 ## tradingagents/money_flow.py
 
@@ -441,21 +442,21 @@ Every class (with its public methods) and top-level function: `L<line>` and its 
   - L64 `.summary(basket)`
   - L100 `.day_record(symbols)` Return the end-of-day figures for the requested basket, ready for the report.
 - L117 `def read(config, symbols, day, *, before, now, day_totals)` Read all requested listings from one SQLite snapshot; never fetch or raise.
-- L204 `def _empty_day_totals(day, now)` Preserve the report's date and open-session state when the store cannot be read.
-- L209 `def _read_day_totals(conn, tables, symbols, day, now)` Read one day's collect/websocket totals from the already-open market snapshot.
-- L300 `def _after_1445(value, day)`
-- L313 `def _has_figures(item, day)` A row alone does not make a session: the stream keeps lost minutes with every figure NULL.
-- L319 `def _symbol(symbol)`
-- L323 `def _previous_day(day)`
-- L327 `def _fresh_enough(latest, cutoff)`
-- L331 `def _missing(value)`
-- L335 `def _net(buy, sell)`
-- L339 `def _number(value)`
-- L343 `def _figure(value, kind)`
-- L349 `def _period_value(part, kind, label)`
-- L363 `def _value_or_unavailable(value)`
-- L367 `def _is_number(value)`
-- L371 `def _with_unit(value, unit)`
+- L205 `def _empty_day_totals(day, now)` Preserve the report's date and open-session state when the store cannot be read.
+- L210 `def _read_day_totals(conn, tables, symbols, day, now)` Read one day's collect/websocket totals from the already-open market snapshot.
+- L301 `def _after_1445(value, day)`
+- L314 `def _has_figures(item, day)` A row alone does not make a session: the stream keeps lost minutes with every figure NULL.
+- L320 `def _symbol(symbol)`
+- L324 `def _previous_day(day)`
+- L328 `def _fresh_enough(latest, cutoff)`
+- L332 `def _missing(value)`
+- L336 `def _net(buy, sell)`
+- L340 `def _number(value)`
+- L344 `def _figure(value, kind)`
+- L350 `def _period_value(part, kind, label)`
+- L364 `def _value_or_unavailable(value)`
+- L368 `def _is_number(value)`
+- L372 `def _with_unit(value, unit)`
 
 ## tradingagents/paper.py
 
@@ -647,33 +648,37 @@ Every class (with its public methods) and top-level function: `L<line>` and its 
 
 ## tradingagents/scan.py
 
-- L57 `class Alert`
-  - L65 `.key`
-- L70 `class Scan`
-- L89 `def _quote(row)`
-- L100 `def _rest_side(row, prefix)`
-- L116 `def _stream_side(row, side)`
-- L132 `def _stream_quote(row)`
-- L144 `def _quote_one(code)`
-- L152 `def quotes(basket, symbols)` Live quotes of the basket, in one request, and of the other ``symbols``; in VND.
-- L169 `def _known_basket(config, basket, day)`
-- L177 `def _websocket_state(config, basket, symbols, day, now)`
-- L200 `def _websocket_quotes(config, basket, symbols, day, now)`
-- L205 `def index_levels(day, bars)` Each index's latest price and the close of the bar before it.
-- L226 `def basket_width(table)` How the basket trades now: the share up and down on the reference, and its foreign flow.
-- L238 `def latest_levels(config, basket, day)` Each holding's stop and take-profit from the latest review in the journal.
-- L245 `def _near(levels, price)`
-- L249 `def stop_of(review, pick, price)` The stop in force: the review's, else the plan's first level near the price.
-- L259 `def _met(w)`
-- L263 `def todo(pick, review, *, held, share, target, met, planned, cash, price)` What is due for a listing: "sell", "trim", "buy", "wait" or nothing, by the rules of ``rank.rebalance``.
-- L285 `def evaluate(w, held, table, indices, width, levels, now, capital)` ``(rows, alerts, replan)`` from the live numbers; no model, no request.
-- L374 `def _trading_minutes(day)`
-- L382 `def _sell_window_state(now, rows)` Return the window and whether its absence should be reported as missing data.
-- L412 `def sell_window(now, rows)` Return active buying and selling in the latest complete 30 trading-minute window.
-- L420 `def _missing_part(label, symbols)`
-- L428 `def flow_alerts(rows, live, day, now, minutes)` Raise book, foreign-flow and active-selling alerts without a request.
-- L501 `def run(*args, review, **kwargs)` One scan (see ``_scan``); a Lookout run only with ``review``, the one scan that calls a model.
-- L507 `def _scan(config, basket, book, day, review, llm, table, index_bars, capture, metrics, fetch_news)` One scan: read, evaluate, mark what is new since the day's earlier scans, record.
+- L58 `class Alert`
+  - L66 `.key`
+- L71 `class Basis`
+- L82 `class Scan`
+- L102 `def _quote(row)`
+- L113 `def _rest_side(row, prefix)`
+- L129 `def _stream_side(row, side)`
+- L145 `def _stream_quote(row)`
+- L157 `def stream_quote(row, day, now)` Return a usable websocket quote, applying the same rules as the slow scan.
+- L170 `def stream_index(row, prev, day, now)` Return a usable websocket index value with fractional change from the prior close.
+- L185 `def _quote_one(code)`
+- L193 `def quotes(basket, symbols)` Live quotes of the basket, in one request, and of the other ``symbols``; in VND.
+- L210 `def _known_basket(config, basket, day)`
+- L218 `def _websocket_state(config, basket, symbols, day, now)`
+- L223 `def _websocket_state_data(config, basket, symbols, day, now)`
+- L243 `def _websocket_quotes(config, basket, symbols, day, now)`
+- L248 `def index_levels(day, bars)` Each index's latest price and the close of the bar before it.
+- L269 `def basket_width(table)` How the basket trades now: the share up and down on the reference, and its foreign flow.
+- L281 `def latest_levels(config, basket, day)` Each holding's stop and take-profit from the latest review in the journal.
+- L288 `def _near(levels, price)`
+- L292 `def stop_of(review, pick, price)` The stop in force: the review's, else the plan's first level near the price.
+- L302 `def _met(w)`
+- L306 `def todo(pick, review, *, held, share, target, met, planned, cash, price)` What is due for a listing: "sell", "trim", "buy", "wait" or nothing, by the rules of ``rank.rebalance``.
+- L328 `def evaluate(w, held, table, indices, width, levels, now, capital)` ``(rows, alerts, replan)`` from the live numbers; no model, no request.
+- L417 `def _trading_minutes(day)`
+- L425 `def _sell_window_state(now, rows)` Return the window and whether its absence should be reported as missing data.
+- L455 `def sell_window(now, rows)` Return active buying and selling in the latest complete 30 trading-minute window.
+- L463 `def _missing_part(label, symbols)`
+- L471 `def flow_alerts(rows, live, day, now, minutes)` Raise book, foreign-flow and active-selling alerts without a request.
+- L544 `def run(*args, review, **kwargs)` One scan (see ``_scan``); a Lookout run only with ``review``, the one scan that calls a model.
+- L550 `def _scan(config, basket, book, day, review, llm, table, index_bars, capture, metrics, fetch_news)` One scan: read, evaluate, mark what is new since the day's earlier scans, record.
 
 ## tradingagents/screen.py
 
@@ -919,7 +924,7 @@ Every class (with its public methods) and top-level function: `L<line>` and its 
 
 ## tradingagents/agents/analysts/market_analyst.py
 
-- L20 `def create_market_analyst(llm)`
+- L25 `def create_market_analyst(llm)`
 
 ## tradingagents/agents/analysts/news_analyst.py
 
@@ -1016,51 +1021,51 @@ Every class (with its public methods) and top-level function: `L<line>` and its 
 
 ## tradingagents/dataflows/order_flow.py
 
-- L32 `class _Client` Process-paced TCBS GET client with one short retry.
-  - L45 `.call(path, params)`
-- L82 `class _Data` Dated source rows for one reading, with reasons for unavailable parts.
-- L108 `def _code(symbol)`
-- L119 `def _read(conn, query, params)`
-- L125 `def _stored_tables(conn)`
-- L129 `def _sessions(conn, tables, until)`
-- L150 `def _stored(path, symbol, until)`
-- L231 `def _missing(reason)`
-- L235 `def _net(buy, sell)`
-- L239 `def _volumes(buy, sell)`
-- L245 `def _sum_volumes(rows)`
-- L250 `def _window_start(clock)`
-- L254 `def _window_rows(data, day)`
-- L268 `def _over_sessions(closed, wanted, rows, key, aggregate, reason)`
-- L278 `def _active_and_groups(data, day, closed, now, provisional)`
-- L335 `def _foreign(data, day, closed)`
-- L358 `def _day_trades(data, day)`
-- L363 `def _large_trades(data, day, threshold)`
-- L385 `def _price_levels(data, day)`
-- L397 `def _average_price(data, day)`
-- L409 `def _order_book(data, day, provisional, today)`
-- L428 `def _fetch_session_bars(collect, client, code, now, today)` Fetch preceding minute pages while the oldest row remains on the latest session.
-- L455 `def _put_through(data, day)`
-- L471 `def _populate_rest(data, code, client, config, now, today, bare_symbol)` Resolve today's proven session and attach current-session quote data when needed.
-- L677 `def _fetch_missing(data, code, day, client, config, now, bars)` Fetch today's unstored parts through collect's shared checks, without writing them.
-- L822 `def _fetch_live_deals(client, floor, day, now, before)` Accept a live floor list only when its clock times are current and it changed.
-- L853 `def _collection_complete(config, code, day, data)` Whether collect already answered every day-scoped part for this listing and its floors.
-- L880 `def _collection_day_parts_complete(config, code, day, data)` Whether collection answered the day's tape, flow, summary and all floors.
-- L901 `def _ratio_window_complete(ratio_days, day)`
-- L911 `def _part_held(config, symbol, day, kind, data)`
-- L928 `def _mark_store_read_failure(data, error, path)`
-- L933 `def _stored_bar_stats(config, symbol, day, data)`
-- L953 `def _board_summary(row, day)` Normalize the vendor board's nested book to stored summary fields.
-- L966 `def _preceding_weekday(now)`
-- L971 `def _build(symbol, as_of, *, config, now, get, fetch, large_trade_value)`
-- L1095 `def build(symbol, as_of, *, config, now, get, fetch, large_trade_value)` Compute the structured order flow for a listing on or before its as-of date.
-- L1100 `def _number(value, unit, digits)`
-- L1112 `def _period(part)`
-- L1119 `def _source(part)`
-- L1123 `def _missing_line(name, part)`
-- L1127 `def _is_missing(part)`
-- L1131 `def _figure(name, value, unit, reason)`
-- L1136 `def render(flow)` Render compact, dated figures for an analyst using only the result dict.
-- L1300 `def get_order_flow(symbol, curr_date)` Router entry point; typed vendor failures are handled by the router.
+- L36 `class _Client` Process-paced TCBS GET client with one short retry.
+  - L49 `.call(path, params)`
+- L86 `class _Data` Dated source rows for one reading, with reasons for unavailable parts.
+- L112 `def _code(symbol)`
+- L123 `def _read(conn, query, params)`
+- L129 `def _stored_tables(conn)`
+- L133 `def _sessions(conn, tables, until)`
+- L154 `def _stored(path, symbol, until)`
+- L235 `def _missing(reason)`
+- L239 `def _net(buy, sell)`
+- L243 `def _volumes(buy, sell)`
+- L249 `def _sum_volumes(rows)`
+- L254 `def _window_start(clock)`
+- L258 `def _window_rows(data, day)`
+- L272 `def _over_sessions(closed, wanted, rows, key, aggregate, reason)`
+- L282 `def _active_and_groups(data, day, closed, now, provisional)`
+- L339 `def _foreign(data, day, closed)`
+- L362 `def _day_trades(data, day)`
+- L367 `def _large_trades(data, day, threshold)`
+- L389 `def _price_levels(data, day)`
+- L401 `def _average_price(data, day)`
+- L413 `def _order_book(data, day, provisional, today)`
+- L432 `def _fetch_session_bars(collect, client, code, now, today)` Fetch preceding minute pages while the oldest row remains on the latest session.
+- L459 `def _put_through(data, day)`
+- L475 `def _populate_rest(data, code, client, config, now, today, bare_symbol)` Resolve today's proven session and attach current-session quote data when needed.
+- L679 `def _fetch_missing(data, code, day, client, config, now, bars)` Fetch today's unstored parts through collect's shared checks, without writing them.
+- L824 `def _fetch_live_deals(client, floor, day, now, before)` Accept a live floor list only when its clock times are current and it changed.
+- L855 `def _collection_complete(config, code, day, data)` Whether collect already answered every day-scoped part for this listing and its floors.
+- L883 `def _collection_day_parts_complete(config, code, day, data)` Whether collection answered the day's tape, flow, summary and all floors.
+- L905 `def _ratio_window_complete(ratio_days, day)`
+- L915 `def _part_held(config, symbol, day, kind, data)`
+- L933 `def _mark_store_read_failure(data, error, path)`
+- L938 `def _stored_bar_stats(config, symbol, day, data)`
+- L959 `def _board_summary(row, day)` Normalize the vendor board's nested book to stored summary fields.
+- L972 `def _preceding_weekday(now)`
+- L977 `def _build(symbol, as_of, *, config, now, get, fetch, large_trade_value)`
+- L1101 `def build(symbol, as_of, *, config, now, get, fetch, large_trade_value)` Compute the structured order flow for a listing on or before its as-of date.
+- L1106 `def _number(value, unit, digits)`
+- L1118 `def _period(part)`
+- L1125 `def _source(part)`
+- L1129 `def _missing_line(name, part)`
+- L1133 `def _is_missing(part)`
+- L1137 `def _figure(name, value, unit, reason)`
+- L1142 `def render(flow)` Render compact, dated figures for an analyst using only the result dict.
+- L1306 `def get_order_flow(symbol, curr_date)` Router entry point; typed vendor failures are handled by the router.
 
 ## tradingagents/dataflows/router.py
 
@@ -1679,6 +1684,51 @@ Every class (with its public methods) and top-level function: `L<line>` and its 
   - L63 `.verify(token)`
 - L99 `def ui_public_settings(config)` The public host names the UI accepts and the verifier guarding them; ((), None) when unset.
 
+## tradingagents/ui/fastbeat.py
+
+- L21 `class Reading`
+- L32 `class IndexReading`
+- L43 `class FastState`
+  - L62 `.empty(day, basis, *, recorded, points)`
+  - L73 `.serving(now)`
+- L85 `def time_in_lunch(now)`
+- L89 `def _age(read_at, now)`
+- L94 `def _timestamps(left, right)`
+- L102 `def _at(row, now)`
+- L114 `def _quote(row, now)`
+- L122 `def _index(row, previous, day, now)`
+- L130 `def _later(left, right)`
+- L135 `def _latest(old, new)`
+- L139 `def _newer(old, new)`
+- L157 `def _plan_stops(watch, prices)` The plan's first stop level of each pick; ``None`` when the plan gives none.
+- L166 `def _evaluate(state, now, served, served_indices)`
+- L190 `def _finish(old, new, *, force_changed)` ``new`` with its revision: one up when what a screen shows differs from ``old``; a time alone does not count.
+- L200 `def _readings_view(readings)`
+- L204 `def _indices_view(indices)`
+- L208 `def _alerts_view(alerts)`
+- L212 `def beat(state, rows, index_rows, now)` Apply one market-store read.
+- L275 `def merge_scan(state, result, now, book, recorded, points)` Merge a completed slow scan without discarding a newer fast reading.
+- L352 `def _record_new(recorded, unwritten, alerts, now)`
+- L363 `def _parse_at(value, now)`
+- L377 `def _scan_time(result, now)`
+
+## tradingagents/ui/fastlog.py
+
+- L14 `def record(config, basket, state, now)` Write pending fast alerts once, returning a state with those keys settled.
+
+## tradingagents/ui/held_alerts.py
+
+- L16 `class Held`
+- L30 `def _key(alert)`
+- L34 `def _new(alert, now)`
+- L38 `def _refresh(current, alert, now)` Refresh an alert without changing when this listing/kind/level was first seen.
+- L45 `def _rank(level)`
+- L49 `def _best(alerts)`
+- L58 `def _false(item, now)`
+- L66 `def observe(held, found, read, now, slow_only)` Apply one fast reading, preserving alerts for symbols not read this time.
+- L111 `def settle(held, found, covered, served, now, slow_only)` Merge one completed slow scan; fallback symbols are authoritative.
+- L149 `def hold_buys(held, prices, stops, now)` Keep a plan buy blocked until it has been above its stop for two minutes.
+
 ## tradingagents/ui/measure.py
 
 - L29 `class Prices`
@@ -1815,58 +1865,68 @@ Every class (with its public methods) and top-level function: `L<line>` and its 
 
 ## tradingagents/ui/scanloop.py
 
-- L33 `class LoopState` Replaced whole after each scan, never changed in place: read ``loop.state`` once and use that object, so a re…
-- L48 `def _no_session(result, day)` No session today: every index's latest bar is older than today and no listing has traded.
-- L55 `def _latest_index_dates(day)` The day of each index's latest daily bar.
-- L61 `class ScanLoop`
-  - L85 `.in_session(now, st)` ``st`` is a snapshot the caller already read; default the current state.
-  - L91 `.due(now)`
-  - L95 `.stale(now, st)`
-  - L100 `.red()`
-  - L103 `.tick()` Scan if one is due; True when it did.
-  - L111 `.scan_once(now)`
-  - L136 `.check_holiday()` Once a day, after the close of a weekday nothing recorded: with every index's latest bar older than today, th…
-  - L173 `.start()`
-  - L181 `.stop()`
+- L35 `class LoopState` Replaced whole after each scan, never changed in place: read ``loop.state`` once and use that object, so a re…
+- L51 `def _no_session(result, day)` No session today: every index's latest bar is older than today and no listing has traded.
+- L58 `def _latest_index_dates(day)` The day of each index's latest daily bar.
+- L64 `class ScanLoop`
+  - L98 `.in_session(now, st)` ``st`` is a snapshot the caller already read; default the current state.
+  - L104 `.due(now)`
+  - L108 `.stale(now, st)`
+  - L113 `.red()`
+  - L116 `.tick()` Scan if one is due; True when it did.
+  - L124 `.scan_once(now)`
+  - L182 `.check_holiday()` Once a day, after the close of a weekday nothing recorded: with every index's latest bar older than today, th…
+  - L220 `.fast_tick()` Read the stream store and publish one price beat without touching the network.
+  - L309 `.start()`
+  - L319 `.stop()`
+- L340 `def _recorded_alerts(record)`
 
 ## tradingagents/ui/views.py
 
-- L23 `def _hm(t)`
-- L27 `def _recent(config, basket, day, keep)` The recorded days up to ``day``, oldest first: all of them, as the scan reads its stops, or the last ``keep``.
-- L33 `def _evenings(days, day)`
-- L37 `def _latest(days, part, day)`
-- L41 `def _ranking(config, basket)` The latest ranking, with its file name and whether it is the only one of its date.
-- L50 `def _same_ranking(record, ranking)` Whether a journal record was made from ``ranking``.
-- L58 `def _plan_record(evenings, ranking)` The plan as the latest evening of this ranking recorded it; empty when none did.
-- L63 `def _zones(ranking, prices)` Each pick's entry zone; with the listing's price known, only levels within half to double of it.
-- L76 `def scan_status(loop, now, state)` The scan loop's health for the banner, from one snapshot of its state.
-- L88 `def account(config, basket, loop, now, moves, *, state, days, ranking)` The real account's rows and totals (``pnl.table``), or after ``moves`` (``pnl.whatif``): in the session from…
-- L148 `def _indices(scans, evenings, day, kind)` The indices: today's scan, labelled ``kind``, until the close is written, else the evening's closes against t…
-- L165 `def _plan(ranking, evenings)`
-- L175 `def _bars(config, symbols, day)` Each listing's minute closes of the latest collected day up to ``day``, as ``[HH:MM, close]``, and that day.
-- L201 `def _targets(days, day, ranking)` Each pick's share of the capital today, in percent, and the tranches met: today's scan's, else the latest eve…
-- L218 `def _waiting_for(pick, stance, met)` Why a buy waits: the tranche that has not come, with its conditions, else the cash.
-- L232 `def _tiles(config, days, acc, ranking, day, phase, outside)` A tile per holding and pick, and for the listing ``outside`` them when one is given: its price line and level…
-- L311 `def _tcbs(now)`
-- L323 `def _marked(alerts, scans, phase)` Each alert with whether it still holds: in the session, and raised by the latest scan.
-- L331 `def overview(config, basket, loop, now)` The home screen: indices, plan, alerts, the account and a tile per listing, each with its time and kind.
-- L367 `def _last_collect(config)`
-- L385 `def _docgraph(config)`
-- L389 `def _phase(now, no_session)` Where the day is: ``none`` (no session), ``before``, ``open`` or ``after``.
-- L399 `def signature(config, basket, loop, now)` What an open screen depends on, cheap enough to look at every second: it changes with a scan, the day, its ph…
-- L411 `def _written(record)` When a record was written, in Hanoi; one without an offset is this machine's local time.
-- L417 `def _is_close(day, record, today, phase)` Whether an evening record holds ``day``'s final close: a run before 15:00 or on a weekend does not.
-- L425 `def _price_stamp(days, day, phase)` Which prices the screens hold and from when; ``at`` is a day for a close, else a scan's time.
-- L438 `def _llm(config)`
-- L443 `def status(config, loop, now, basket, runner)` What the shell and the status page read: the day, its phase and prices, the kill switch, the run, the scan lo…
-- L455 `def collect_gate(loop, now, state)` Whether a collection may start now, and whether it must be told there is no session: a weekend or a holiday i…
-- L470 `def _local(stamp)` A time kept without an offset (the runner, the collection, a report's name) is this machine's.
-- L475 `def _symbol(ticker)`
-- L479 `def _reports_of(config, day)` The reports made on ``day``, oldest first, each with the time in its name.
-- L492 `def _rating(config, name)` The final rating in an analysis's header; None when it cannot be read or is none of the ratings.
-- L505 `def _analyses(config, reports_today)` Each listing's newest analysis of the day, and how many lean each way.
-- L514 `def _collected(config, day)` When each listing of the collections run on ``day`` was written, with the listing.
-- L535 `def _activity(config, history, reports_today, scans, day, phase)` What happened on ``day``, newest first.
-- L572 `def tasks(config, basket, loop, now, runner)` The tasks screen: the state of each of the eight tasks, the day's activity and its analyses.
-- L634 `def _candle(points, t)` One candle from ``[time, price]`` points (no volume is known for them).
-- L640 `def chart(config, basket, symbol, loop, now, tf, days)` Everything the chart of one listing draws: daily candles from ``market.db``, today's line (scan points, else…
+- L31 `def _cached_day(config, basket, path)` Read one journal file only when its identity changed; callers receive their own copy.
+- L47 `def _cached_rankings(config, basket)` Cache rankings per file while retaining ``rank.load_rankings``' ordering.
+- L74 `def _hm(t)`
+- L78 `def _recent(config, basket, day, keep)` The recorded days up to ``day``, oldest first: all of them, as the scan reads its stops, or the last ``keep``.
+- L91 `def _evenings(days, day)`
+- L95 `def _latest(days, part, day)`
+- L99 `def _ranking(config, basket)` The latest ranking, with its file name and whether it is the only one of its date.
+- L108 `def _same_ranking(record, ranking)` Whether a journal record was made from ``ranking``.
+- L116 `def _plan_record(evenings, ranking)` The plan as the latest evening of this ranking recorded it; empty when none did.
+- L121 `def _zones(ranking, prices)` Each pick's entry zone; with the listing's price known, only levels within half to double of it.
+- L134 `def _today_fast(state, day)`
+- L139 `def _fast_served(fast, now)`
+- L143 `def _fast_symbols(fast)`
+- L153 `def _fast_at(value)`
+- L157 `def _hanoi_at(value)`
+- L161 `def _fast_reading(fast, symbol, phase, table)` The newest reading to show of a listing, or of an index with ``table="indices"``, served or not.
+- L174 `def scan_status(loop, now, state)` The scan loop's health for the banner, from one snapshot of its state.
+- L193 `def account(config, basket, loop, now, moves, *, state, days, ranking)` The real account's rows and totals (``pnl.table``), or after ``moves`` (``pnl.whatif``): in the session from…
+- L265 `def _indices(scans, evenings, day, kind, *, fast, now)` The indices: today's scan, labelled ``kind``, until the close is written, else the evening's closes against t…
+- L297 `def _plan(ranking, evenings)`
+- L307 `def _bars(config, symbols, day)` Each listing's minute closes of the latest collected day up to ``day``, as ``[HH:MM, close]``, and that day.
+- L333 `def _targets(days, day, ranking)` Each pick's share of the capital today, in percent, and the tranches met: today's scan's, else the latest eve…
+- L350 `def _waiting_for(pick, stance, met)` Why a buy waits: the tranche that has not come, with its conditions, else the cash.
+- L364 `def _tiles(config, days, acc, ranking, day, phase, outside, *, fast, now, slow_acc)` A tile per holding and pick, and for the listing ``outside`` them when one is given: its price line and level…
+- L462 `def _tcbs(now)`
+- L474 `def _marked(alerts, scans, phase, fast)` The day's alerts in the journal's order, each with whether it still holds in the session.
+- L501 `def overview(config, basket, loop, now, *, state)` The home screen: indices, plan, alerts, the account and a tile per listing, each with its time and kind.
+- L540 `def _last_collect(config)`
+- L558 `def _docgraph(config)`
+- L562 `def _phase(now, no_session)` Where the day is: ``none`` (no session), ``before``, ``open`` or ``after``.
+- L572 `def signature(config, basket, loop, now)` What an open screen depends on, cheap enough to look at every second: it changes with a scan, the day, its ph…
+- L594 `def _written(record)` When a record was written, in Hanoi; one without an offset is this machine's local time.
+- L600 `def _is_close(day, record, today, phase)` Whether an evening record holds ``day``'s final close: a run before 15:00 or on a weekend does not.
+- L608 `def _price_stamp(days, day, phase, *, fast)` Which prices the screens hold and from when; ``at`` is a day for a close, else a scan's time.
+- L628 `def _llm(config)`
+- L633 `def status(config, loop, now, basket, runner)` What the shell and the status page read: the day, its phase and prices, the kill switch, the run, the scan lo…
+- L647 `def collect_gate(loop, now, state)` Whether a collection may start now, and whether it must be told there is no session: a weekend or a holiday i…
+- L662 `def _local(stamp)` A time kept without an offset (the runner, the collection, a report's name) is this machine's.
+- L667 `def _symbol(ticker)`
+- L671 `def _reports_of(config, day)` The reports made on ``day``, oldest first, each with the time in its name.
+- L684 `def _rating(config, name)` The final rating in an analysis's header; None when it cannot be read or is none of the ratings.
+- L697 `def _analyses(config, reports_today)` Each listing's newest analysis of the day, and how many lean each way.
+- L706 `def _collected(config, day)` When each listing of the collections run on ``day`` was written, with the listing.
+- L727 `def _activity(config, history, reports_today, scans, day, phase, fast)` What happened on ``day``, newest first.
+- L764 `def tasks(config, basket, loop, now, runner)` The tasks screen: the state of each of the eight tasks, the day's activity and its analyses.
+- L827 `def _candle(points, t)` One candle from ``[time, price]`` points (no volume is known for them).
+- L833 `def chart(config, basket, symbol, loop, now, tf, days, *, state)` Everything the chart of one listing draws: daily candles from ``market.db``, today's line (scan points, else…

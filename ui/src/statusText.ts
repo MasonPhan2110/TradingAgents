@@ -1,4 +1,4 @@
-import type { Progress, RunStatus, ScanStatus, Status, Tcbs } from "./api";
+import type { FastStatus, Progress, RunStatus, ScanStatus, Status, Tcbs } from "./api";
 import type { StatusState } from "./status";
 
 export type Part = { text: string; warn: boolean; link?: { href: string; label: string } };
@@ -9,12 +9,26 @@ const PHASES = { none: "không có phiên", before: "trước phiên", open: "tr
 const LOGIN = "#/control?section=login";
 const TASKS = "#/control?section=run";
 
+export const fastServing = (fast?: FastStatus) => Boolean(
+  fast?.running !== false && ((fast?.listings?.served ?? 0) + (fast?.indices?.served ?? 0) > 0),
+);
+const fallbackCounts = (fast?: FastStatus) => ({
+  listings: Math.max(0, (fast?.listings?.total ?? 0) - (fast?.listings?.served ?? 0)),
+  indices: Math.max(0, (fast?.indices?.total ?? 0) - (fast?.indices?.served ?? 0)),
+});
+const countText = (fast?: FastStatus) => {
+  const { listings, indices } = fallbackCounts(fast);
+  const parts = [listings ? `${listings} mã` : "", indices ? `${indices} chỉ số` : ""].filter(Boolean);
+  return parts.length ? `, ${parts.join(" và ")} cập nhật mỗi 2 phút` : "";
+};
+
 /** Outside the session the scan loop is idle, so its count of failures would never clear. */
 const failing = (scan?: ScanStatus) => Boolean(scan?.red && scan.in_session);
 
 /** Why the numbers on screen may be old, worst first. */
 export function trouble({ status, lost }: StatusState): Trouble {
   if (lost) return "lost";
+  if (fastServing(status?.scan.fast)) return null;
   if (failing(status?.scan)) return "failing";
   if (status?.scan.stale && status.price?.kind === "live") return "stale";
   return null;
@@ -28,7 +42,12 @@ export function dayText({ day, phase }: Status): string | null {
   return words ? `${date}, ${words}` : date;
 }
 
-export function priceText({ price }: Status, t: Trouble): Part | null {
+export function priceText({ price, scan }: Status, t: Trouble): Part | null {
+  const fast = scan.fast;
+  if (fastServing(fast) && fast?.at) {
+    if (t && price?.kind === "live") return { text: `Số cũ, quét lúc ${price.at}`, warn: true };
+    return { text: `Giá đang khớp, cập nhật lúc ${fast.at}${countText(fast)}`, warn: false };
+  }
   if (price === undefined) return null;
   if (price === null) return { text: "Chưa quét giá lần nào", warn: false };
   if (price.kind === "close") {
@@ -71,12 +90,28 @@ export function banners(s: StatusState): Banner[] {
   }
   if (status && failing(status.scan)) {
     const { failures, last_try, error } = status.scan;
-    found.push({ id: "failing", action: "tasks",
-      text: `Quét giá lỗi ${failures} lần liên tiếp, lần cuối lúc ${last_try}${error ? `: ${error}` : "."}` });
+    if (!lost && fastServing(status.scan.fast)) {
+      const since = status.scan.last_ok ?? status.price?.at ?? last_try;
+      const suffix = countText(status.scan.fast).replace(/^, /, ", trừ ").replace(/ cập nhật mỗi 2 phút$/, ".");
+      found.push({ id: "failing", action: "tasks",
+        text: `Tài khoản và lệnh khớp là số lúc ${since}, giá vẫn cập nhật${suffix || "."} Quét lỗi ${failures} lần liên tiếp, lần cuối lúc ${last_try}${error ? `: ${error}` : "."}` });
+    } else {
+      found.push({ id: "failing", action: "tasks",
+        text: `Quét giá lỗi ${failures} lần liên tiếp, lần cuối lúc ${last_try}${error ? `: ${error}` : "."}` });
+    }
   }
   // its time is the price's: scan.last_ok may be yesterday's
-  if (trouble(s) === "stale") found.push({ id: "stale", action: "tasks",
-    text: `Số liệu đã cũ. Lần quét gần nhất lúc ${status?.price?.at}, bình thường quét mỗi 2 phút.` });
+  if (!lost && !failing(status?.scan) && status?.scan.stale && status.price?.kind === "live") {
+    if (status && fastServing(status.scan.fast)) {
+      const since = status.scan.last_ok ?? status.price?.at;
+      const suffix = countText(status.scan.fast).replace(/^, /, ", trừ ").replace(/ cập nhật mỗi 2 phút$/, ".");
+      found.push({ id: "stale", action: "tasks",
+        text: `Tài khoản và lệnh khớp là số lúc ${since}, giá vẫn cập nhật${suffix || "."} Bình thường đọc mỗi 2 phút.` });
+    } else if (status?.scan.fast) found.push({ id: "stale", action: "tasks",
+      text: `Số liệu đã cũ. Lần quét gần nhất lúc ${status.price?.at}, bình thường giá cập nhật mỗi 5 giây, tài khoản mỗi 2 phút.` });
+    else found.push({ id: "stale", action: "tasks",
+      text: `Số liệu đã cũ. Lần quét gần nhất lúc ${status?.price?.at}, bình thường quét mỗi 2 phút.` });
+  }
   return found;
 }
 

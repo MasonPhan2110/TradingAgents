@@ -1,12 +1,13 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import AfterSession from "./AfterSession";
 import { CONNECTION_LOST, useOverview, type Alert, type Overview, type Status, type Tile } from "./api";
 import { pct, pctTone, share, signed, stamp, tone, vnd } from "./format";
 import { DASHBOARD_SECTIONS, hashParams, highlight, useHashParams } from "./hashParams";
 import Ruler from "./Ruler";
 import { useStatus } from "./status";
-import { dayLabel, groups, headline, isEmpty, reason, rowAlert, type Group } from "./today";
+import { dayLabel, groups, headline, isEmpty, keepOrder, orderKey, reason, rowAlert, type Group } from "./today";
 import TodaySide from "./TodaySide";
+import { useNews } from "./news";
 
 const LEVELS: [Alert["level"], string][] = [["action", "Hành động"], ["watch", "Theo dõi"], ["info", "Thông tin"]];
 const LEVEL_NAME = Object.fromEntries(LEVELS) as Record<Alert["level"], string>;
@@ -14,6 +15,11 @@ const LEVEL_NAME = Object.fromEntries(LEVELS) as Record<Alert["level"], string>;
 export const Chip = ({ level, at }: { level: Alert["level"]; at?: string }) => (
   <span className={`today-level ${level}`}>{LEVEL_NAME[level]}{at && ` ${at}`}</span>
 );
+
+export function NewMark({ symbol, alert }: { symbol: string; alert: Alert | null }) {
+  const { isNew } = useNews();
+  return alert && isNew(symbol, alert.kind, alert.level) ? <span className="today-new">Mới</span> : null;
+}
 
 function Alerts({ o, open, toggle }: { o: Overview; open: boolean; toggle: () => void }) {
   const [level, setLevel] = useState<Alert["level"] | null>(null);
@@ -39,8 +45,9 @@ function Alerts({ o, open, toggle }: { o: Overview; open: boolean; toggle: () =>
             ))}
           </div>
           <ul>
-            {shown.map((a, i) => (
-              <li key={i}>
+            {shown.map((a) => (
+              // newest first: keyed by the alert, so a new one does not take over the link that has the focus
+              <li key={`${a.at} ${a.symbol} ${a.kind} ${a.level} ${a.message}`}>
                 <span>{a.at}</span>
                 <span><Chip level={a.level} /></span>
                 <span>
@@ -60,19 +67,24 @@ function Alerts({ o, open, toggle }: { o: Overview; open: boolean; toggle: () =>
 
 function Row({ t, o, kill }: { t: Tile; o: Overview; kill: boolean }) {
   const alert = rowAlert(t, o.alerts, kill);
+  const { isNew } = useNews();
   const why = reason(t, alert, kill, o.now.slice(11, 16), o.alerts);
   // a price that is neither today's nor the day the screen's prices are from is dated
   const priced = t.price != null ? t.as_of?.slice(0, 10) : undefined;
   const old = priced && priced !== o.day && priced !== o.price?.at ? priced : null;
   const change = t.price != null && t.ref ? t.price / t.ref - 1 : null;
+  const fast = o.scan.fast;
+  const someServed = (fast?.listings?.served ?? 0) + (fast?.indices?.served ?? 0) > 0;
+  const fallbackTime = !old && someServed && t.served === false && t.as_of?.slice(11, 16);
+  const newRow = !!alert && isNew(t.symbol, alert.kind, alert.level);
   return (
-    <li className={alert ? "today-row alerted" : "today-row"} data-symbol={t.symbol}>
+    <li className={`today-row${alert ? " alerted" : ""}${newRow ? " new" : ""}`} data-symbol={t.symbol}>
       <div>
-        <div><a className="code" href={`#/chart/${t.symbol}`}>{t.symbol}</a> {vnd(t.price)}{old && <span className="muted"> {t.kind === "close" ? "giá" : "giá quét"} {stamp(old)}</span>}</div>
+        <div><a className="code" href={`#/chart/${t.symbol}`}>{t.symbol}</a> {vnd(t.price)}{old && <span className="muted"> {t.kind === "close" ? "giá" : "giá quét"} {stamp(old)}</span>}{fallbackTime && <span className="muted today-price-time"> giá lúc {fallbackTime}</span>}</div>
         <div className="muted">{t.held ? `${vnd(t.shares)} cp · ${share(t.weight)}` : "Chưa nắm giữ"}</div>
       </div>
       <div className="row-why">
-        {alert && <div><Chip level={alert.level} at={alert.at} /></div>}
+        {alert && <div><Chip level={alert.level} at={alert.at} /> <NewMark symbol={t.symbol} alert={alert} /></div>}
         {why && <p>{why}</p>}
       </div>
       <Ruler tile={t} />
@@ -142,8 +154,18 @@ export function TodayView({ overview: o, status }: { overview: Overview; status:
   const [holdOpen, setHoldOpen] = useState(true);
   const [jump, setJump] = useState(0);
   const kill = !!status?.kill;
-  const list = groups(o, kill);
-  const { query } = useHashParams();
+  const rawList = groups(o, kill);
+  const order = useRef<{ key: string; list: Group[] } | null>(null);
+  const listKey = orderKey(o, rawList, kill);
+  if (!order.current || order.current.key !== listKey)
+    order.current = { key: listKey, list: rawList };
+  else order.current = { key: listKey, list: keepOrder(order.current.list, rawList) };
+  const list = order.current.list;
+  // The row link (or the row a deep link marked) that has the focus as this update renders. Read afresh each time:
+  // only this update can have moved it, and a focus the person has since put elsewhere is theirs.
+  const had = document.activeElement?.matches("[data-symbol], [data-symbol] a.code")
+    ? (document.activeElement as HTMLElement) : null;
+  const { query, revision } = useHashParams();
 
   // a deep link first opens what it points into, then marks it once that is drawn
   useEffect(() => {
@@ -154,7 +176,7 @@ export function TodayView({ overview: o, status }: { overview: Overview; status:
     setJump((n) => n + 1);
     // keyed on the raw query: overview refreshes must not re-highlight
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query]);
+  }, [query, revision]);
   useEffect(() => {
     if (!jump) return;
     const params = hashParams();
@@ -167,7 +189,24 @@ export function TodayView({ overview: o, status }: { overview: Overview; status:
     if (el) return highlight(el);
   }, [jump]);
 
-  const { title, sub } = headline(o, kill);
+  // a row that moves is taken out of the page, which drops its focus
+  useLayoutEffect(() => {
+    if (!had || document.activeElement === had) return;
+    const symbol = had.closest<HTMLElement>("[data-symbol]")!.dataset.symbol!;
+    const group = list.find((g) => g.tiles.some((t) => t.symbol === symbol));
+    if (!group) return;
+    let target: HTMLElement | null;
+    if (group.id === "hold" && !holdOpen) {
+      target = document.querySelector(`[aria-controls="group-${group.id}"]`);
+    } else {
+      target = document.querySelector(`[data-symbol="${symbol}"]`);
+      if (had.matches("a")) target = target!.querySelector("a.code");
+      else target!.tabIndex = -1;
+    }
+    target?.focus({ preventScroll: true });
+  });
+
+  const { title, sub } = headline(o, kill, list.flatMap((g) => g.tiles.map((t) => t.symbol)));
   if (isEmpty(o)) {
     return (
       <div className="today today-empty">
@@ -212,10 +251,12 @@ export function TodayView({ overview: o, status }: { overview: Overview; status:
 export default function Today() {
   const { data, error } = useOverview();
   const { status, refresh } = useStatus();
+  const { take } = useNews();
   // the status line above reads again with the new numbers
   useEffect(() => {
     if (data) refresh();
   }, [data, refresh]);
+  useEffect(() => { if (data) take(data); }, [data, take]);
 
   if (!data) {
     if (error) return <p>Không đọc được dữ liệu: {error}</p>;

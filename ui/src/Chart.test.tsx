@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { ChartData, Overview } from "./api";
 import Chart, { gapNote, levelRows, toCandles, toMarkers } from "./Chart";
 import { chartData, overview, tile } from "./fixtures";
+import { NewsProvider } from "./news";
 
 const { mockSeries, mockVolume, mockChart, timeScale, priceScale, markers } = vi.hoisted(() => {
   const series = () => ({ setData: vi.fn(), createPriceLine: vi.fn((o: unknown) => o), removePriceLine: vi.fn(),
@@ -72,7 +73,7 @@ async function open(data: ChartData = DATA, o: Overview | Error = OVERVIEW) {
 const box = (name: string) => screen.getByRole("heading", { name }).closest("section")!;
 const kv = (section: string, name: string) =>
   within(box(section)).getByText(name, { selector: "span" }).closest(".kv")!.lastElementChild!.textContent;
-const readout = () => document.querySelector<HTMLElement>("[aria-live=polite]")!;
+const readout = () => document.querySelector<HTMLElement>(".readout")!;
 const button = (name: string) => screen.getByRole("button", { name });
 const lines = () => mockSeries.createPriceLine.mock.calls.map((c) => c[0] as { title: string; price: number });
 
@@ -474,6 +475,156 @@ test("no prices: it says so", async () => {
   await mocks({ ...DATA, candles: [], today: null });
   render(<Chart symbol="TCB" back={BACK} />);
   expect(await screen.findByText("Chưa có dữ liệu giá.")).toBeInTheDocument();
+});
+
+describe("t425: the chart under the fast beat", () => {
+  const spoken = () => document.querySelector<HTMLElement>(".sr-only[aria-live=polite]")!;
+  const moved = (price: number) => ({
+    today: { ...chartData.today!, candle: { ...chartData.today!.candle!, c: price } }, tile: { ...TILE, price },
+  });
+  const fast = (served: number): Overview => ({ ...OVERVIEW, scan: { ...OVERVIEW.scan,
+    fast: { running: true, at: "13:14", listings: { served, total: 2 }, indices: { served: 0, total: 2 } } } });
+  const head = () => document.querySelector(".detail-head")!;
+  const fallback = { ...TILE, served: false, as_of: "2026-11-06 13:12" };
+
+  test("AC-47: a price push is not announced", async () => {
+    await open();
+    const before = spoken().textContent;
+    await push(moved(21700));
+    expect(spoken().textContent).toBe(before);
+  });
+
+  test("AC-47: moving to another session is announced", async () => {
+    await open();
+    fireEvent.click(button("Phiên trước"));
+    expect(spoken()).toHaveTextContent("05/11");
+  });
+
+  test("AC-47: pointing at today after a price push announces the price on screen", async () => {
+    await open();
+    await push(moved(21700));
+    act(() => mockChart.subscribeCrosshairMove.mock.calls[0][0]({ time: "2026-11-06", sourceEvent: {} }));
+    expect(readout()).toHaveTextContent("Giá 21.700");
+    expect(spoken()).toHaveTextContent("Giá 21.700");
+  });
+
+  test("AC-47: pointing at a today candle that arrived by push announces it", async () => {
+    await open({ ...DATA, today: null });
+    await push(moved(21700));
+    act(() => mockChart.subscribeCrosshairMove.mock.calls[0][0]({ time: "2026-11-06", sourceEvent: {} }));
+    expect(spoken()).toHaveTextContent("Giá 21.700");
+  });
+
+  test("AC-47: the pointer moving within one session does not announce a pushed price", async () => {
+    await open();
+    const point = () => act(() => mockChart.subscribeCrosshairMove.mock.calls[0][0]({ time: "2026-11-06", sourceEvent: {} }));
+    point();
+    const before = spoken().textContent;
+    await push(moved(21700));
+    point();
+    expect(spoken().textContent).toBe(before);
+  });
+
+  test("UX-18: the code strip takes the new order when a row's alert changes", async () => {
+    await open();
+    const codes = () => within(screen.getByRole("navigation", { name: "Chọn mã" })).getAllByRole("link").map((a) => a.textContent);
+    const alert = { at: "13:15", level: "action" as const, symbol: "HDB", kind: "stop", message: "dưới cắt lỗ", active: true };
+    await send("overview", { ...OVERVIEW, tiles: [...OVERVIEW.tiles].reverse(), alerts: [alert] });
+    expect(codes()).toEqual(["HDB", "TCB"]);
+  });
+
+  test("AC-46: a push keeps the order filter, the focus, the zoom and the picked session", async () => {
+    await open();
+    fireEvent.click(button("1 tháng"));
+    fireEvent.click(button("Phiên trước"));
+    fireEvent.click(button("Giả lập"));
+    button("Giả lập").focus();
+    const zooms = timeScale.setVisibleLogicalRange.mock.calls.length;
+    await push(moved(21700));
+    expect(button("Giả lập")).toHaveAttribute("aria-pressed", "true");
+    expect(button("1 tháng")).toHaveAttribute("aria-pressed", "true");
+    expect(button("Giả lập")).toHaveFocus();
+    expect(document.querySelector(".readout")).toHaveTextContent("05/11");
+    expect(timeScale.setVisibleLogicalRange.mock.calls.length).toBe(zooms);
+    expect(mockChart.remove).not.toHaveBeenCalled();
+  });
+
+  test("AC-50: a fallback head shows its time while another listing is served", async () => {
+    await open({ ...DATA, tile: fallback }, fast(1));
+    expect(head()).toHaveTextContent("giá lúc 13:12");
+  });
+
+  test("AC-50: no time in the head when none is served, or this one is", async () => {
+    await open({ ...DATA, tile: fallback }, fast(0));
+    expect(head()).not.toHaveTextContent("giá lúc");
+    cleanup();
+    await open({ ...DATA, tile: { ...TILE, served: true } }, fast(1));
+    expect(head()).not.toHaveTextContent("giá lúc");
+  });
+
+  test("AC-50: a head priced on an earlier day keeps that day's words, without a time", async () => {
+    await open({ ...DATA, tile: { ...fallback, as_of: "2026-11-05 14:59" } }, fast(1));
+    expect(head()).not.toHaveTextContent("giá lúc");
+    expect(head()).toHaveTextContent("05/11");
+  });
+
+  test("AC-53: the line under the chart follows whether the listing is served", async () => {
+    await open({ ...DATA, tile: { ...TILE, served: true } });
+    expect(screen.getByText("giá cập nhật mỗi 5 giây")).toBeInTheDocument();
+    await push({ tile: fallback });
+    expect(screen.getByText("giá quét mỗi 2 phút")).toBeInTheDocument();
+    expect(screen.queryByText("giá cập nhật mỗi 5 giây")).toBeNull();
+  });
+
+  test("AC-53: a listing not said to be served is not claimed to update every 5 seconds", async () => {
+    await open();
+    expect(screen.queryByText("giá cập nhật mỗi 5 giây")).toBeNull();
+  });
+
+  test("AC-53: a server that sends no \"served\" keeps the old words for a scanned candle, in session", async () => {
+    await open({ ...DATA, today: { ...chartData.today!, source: "scan" } });
+    expect(screen.getByText("giá quét mỗi 2 phút")).toBeInTheDocument();
+  });
+
+  test("UX-28: outside the session a record's candle gets no line about the beats", async () => {
+    const saturday = "2026-11-07T09:00:00+07:00";
+    await open({ ...DATA, now: saturday, tile: { ...TILE, kind: "close", served: false },
+      today: { ...chartData.today!, source: "bars" } }, { ...OVERVIEW, now: saturday, phase: "none" });
+    expect(screen.queryByText(/giá quét mỗi 2 phút|giá cập nhật mỗi 5 giây/)).toBeNull();
+  });
+
+  test("AC-53: at lunch a listing not served still says 2 minutes, whatever the candle's source", async () => {
+    const lunch = "2026-11-06T12:00:00+07:00";
+    await open({ ...DATA, now: lunch, tile: { ...TILE, served: false }, today: { ...chartData.today!, source: "bars" } },
+      { ...OVERVIEW, now: lunch, phase: "open" });
+    expect(screen.getByText("giá quét mỗi 2 phút")).toBeInTheDocument();
+  });
+
+  test("UX-28: on a day without a session there is no line about the beats", async () => {
+    const holiday = "2026-11-06T10:00:00+07:00";
+    await open({ ...DATA, now: holiday, tile: { ...TILE, kind: "close", served: false }, today: null },
+      { ...OVERVIEW, now: holiday, phase: "none" });
+    expect(screen.queryByText(/giá quét mỗi 2 phút|giá cập nhật mỗi 5 giây/)).toBeNull();
+  });
+
+  test("UX-15: a new alert's chip in the head is followed by \"Mới\"", async () => {
+    await mocks({ ...DATA, alerts: [] }, { ...OVERVIEW, now: "2026-11-06T13:14:00+07:00", alerts: [] });
+    render(<NewsProvider><Chart symbol="TCB" back={BACK} /></NewsProvider>);
+    await screen.findByRole("heading", { name: "Lệnh" });
+    await act(async () => {});
+    const alert = { at: "13:14", level: "watch" as const, symbol: "TCB", kind: "near_stop", message: "gần cắt lỗ", active: true };
+    await send("overview", { ...OVERVIEW, now: "2026-11-06T13:14:00+07:00", alerts: [alert] });
+    await push({ alerts: [alert], tile: TILE });
+    expect(head().querySelector(".why")).toHaveTextContent("Mới");
+  });
+
+  test("UX-17: a push without a new slow scan keeps the order of the code strip", async () => {
+    await open();
+    const codes = () => within(screen.getByRole("navigation", { name: "Chọn mã" })).getAllByRole("link").map((a) => a.textContent);
+    const before = codes();
+    await send("overview", { ...OVERVIEW, tiles: [...OVERVIEW.tiles].reverse() });
+    expect(codes()).toEqual(before);
+  });
 });
 
 test("another listing drops the old chart and its events", async () => {

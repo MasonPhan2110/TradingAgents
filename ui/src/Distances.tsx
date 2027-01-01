@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { scaleX, sortRows, stopGap, type SortKey } from "./accountModel";
-import type { Account, AccountRow } from "./api";
+import type { Account, AccountRow, Overview } from "./api";
 import { pct, pctTone, share, signed, tone, vnd } from "./format";
 import PriceScale from "./PriceScale";
 import { few } from "./today";
@@ -18,12 +18,12 @@ function cutWords(r: AccountRow) {
 }
 
 /** ``real`` orders and draws the row; ``assumed`` is the same listing at the assumed price, if there is one. */
-function Row({ real, assumed }: { real: AccountRow; assumed?: AccountRow }) {
+function Row({ real, assumed, readAt, stopAlert }: { real: AccountRow; assumed?: AccountRow; readAt?: string; stopAlert: boolean }) {
   const shown = assumed ?? real;
   const under = !!shown.price && shown.stop != null && shown.price <= shown.stop;
   const change = shown.price != null && shown.ref ? shown.price / shown.ref - 1 : null;
   return (
-    <li className={under ? "distances-row alerted" : "distances-row"} data-symbol={real.symbol}>
+    <li className={under || stopAlert ? "distances-row alerted" : "distances-row"} data-symbol={real.symbol}>
       <div>
         <a className="code" href={`#/chart/${real.symbol}`}>{real.symbol}</a>
         <div className="small muted">{vnd(real.shares)} cp</div>
@@ -32,7 +32,8 @@ function Row({ real, assumed }: { real: AccountRow; assumed?: AccountRow }) {
         <div>{vnd(shown.price)}</div>
         {assumed
           ? <div className="small muted">thật {vnd(real.price)}</div>
-          : <div className={"small " + pctTone(change)}>{pct(change)}</div>}
+          : <><div className={"small " + pctTone(change)}>{pct(change)}</div>
+            {readAt && <div className="small muted">lúc {readAt}</div>}</>}
       </div>
       <PriceScale row={real} assumed={assumed?.price} />
       <div className="num distances-cut"><span className="distances-name">Cách cắt lỗ: </span>{cutWords(shown)}
@@ -65,16 +66,41 @@ function Total({ real }: { real: Account }) {
   );
 }
 
-export default function Distances({ real, assumed }: { real: Account; assumed: Account | null }) {
+export default function Distances({ real, assumed, overview }: { real: Account; assumed: Account | null; overview?: Overview | null }) {
   const [sort, setSort] = useState<SortKey>("stop");
+  const [, refreshOrder] = useState(0);
   const at = new Map(assumed?.rows.map((r) => [r.symbol, r]));
+  const someServed = ((overview?.scan.fast?.listings?.served ?? 0) + (overview?.scan.fast?.indices?.served ?? 0)) > 0;
+  // the time of a fallback price, only when it has one and it is today's: a record's ``as_of`` may be a date alone
+  const readAt = (r: AccountRow) => (!assumed && someServed && r.served === false && r.as_of?.slice(0, 10) === overview?.day
+    ? r.as_of?.slice(11, 16) : undefined);
+  const stopAlerts = new Set((overview?.alerts ?? []).filter((a) => a.kind === "stop" && a.active !== false).map((a) => a.symbol));
+  const scanKey = overview?.scan.last_ok ?? "";
+  const symbolKey = real.rows.map((r) => r.symbol).join(",");
+  const order = useRef<{ scanKey: string; symbolKey: string; sort: SortKey; before: Account | null; symbols: string[] } | null>(null);
+  const sorted = () => ({ scanKey, symbolKey, sort, before: null, symbols: sortRows(real.rows, sort).map((r) => r.symbol) });
+  const pressSort = (key: SortKey) => {
+    setSort(key);
+    order.current = { scanKey, symbolKey, sort: key, before: null, symbols: sortRows(real.rows, key).map((r) => r.symbol) };
+    refreshOrder((value) => value + 1);
+  };
+  if (!order.current || order.current.sort !== sort || order.current.symbolKey !== symbolKey) {
+    order.current = sorted();
+  } else if (order.current.scanKey !== scanKey) {
+    // The overview leads the account request: the order waits for the account read after it.
+    order.current = { ...order.current, scanKey, before: real };
+  } else if (order.current.before && order.current.before !== real) {
+    order.current = sorted();
+  }
+  const bySymbol = new Map(real.rows.map((r) => [r.symbol, r]));
+  const rows = order.current.symbols.map((symbol) => bySymbol.get(symbol)).filter((r): r is AccountRow => !!r);
   return (
     <section className="distances">
       <div className="distances-title">
         <h2>Khoảng cách tới các mức giá</h2>
         <div role="group" aria-label="Sắp xếp">
           {SORTS.map(([key, name]) => (
-            <button key={key} type="button" className="btn" aria-pressed={sort === key} onClick={() => setSort(key)}>{name}</button>
+            <button key={key} type="button" className="btn" aria-pressed={sort === key} onClick={() => pressSort(key)}>{name}</button>
           ))}
         </div>
       </div>
@@ -99,8 +125,8 @@ export default function Distances({ real, assumed }: { real: Account; assumed: A
         <span className="num distances-at-stop">Nếu đóng cửa ở cắt lỗ</span>
       </div>
       <ul>
-        {sortRows(real.rows, sort).map((r) => (
-          <Row key={r.symbol} real={r} assumed={at.get(r.symbol)} />
+        {rows.map((r) => (
+          <Row key={r.symbol} real={r} assumed={at.get(r.symbol)} readAt={readAt(r)} stopAlert={stopAlerts.has(r.symbol)} />
         ))}
       </ul>
       <Total real={real} />

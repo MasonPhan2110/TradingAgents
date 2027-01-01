@@ -16,6 +16,7 @@ Changes that need action when upgrading are listed under "Upgrading from" in the
 - The prompt for a missing API key offers to save it in the encrypted store instead of `.env`.
 - The web UI can run a re-ranking: "Xếp hạng lại" in the commands of the tasks and system screen (`POST /api/run/rank`), with its cost and a confirmation, its steps on the run screen, and its state in the task table. The re-rank signals of the home screen, its block without a plan and its first steps link to it instead of showing the terminal command.
 - `tradingagents stream [BASKET] [--portfolio tcbs|FILE]` follows the session over TCBS's websockets and keeps the latest state and a per-minute series of the listings and indices in `market.db`. `tradingagents ui` runs it in the background; `TRADINGAGENTS_MARKET_STREAM=false` turns that off.
+- The web UI now uses a fast price and index beat of about 5 seconds from `market.db`, alongside the 2-minute scan for accounts, fills and fallback prices.
 
 ### Fixed
 

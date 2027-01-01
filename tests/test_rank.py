@@ -136,7 +136,7 @@ def test_a_ranking_runs_every_tier_and_writes_its_report_and_json(ranked):
     assert list(result.debate) == ["Growth Advocate", "Value Advocate", "Portfolio Critic", "Cut-line Judge"]
 
     assert result.report_path.is_dir()
-    assert result.report_path.name.startswith("VN30_2026-") and result.report_path.parent.name == "final"
+    assert result.report_path.name.startswith(f"VN30_{datetime.now():%Y}-") and result.report_path.parent.name == "final"
     index = (result.report_path / "_index.md").read_text()
     all_text = "\n".join(p.read_text() for p in result.report_path.rglob("*.md"))
     assert "- Analysis date: 2026-10-29" in index

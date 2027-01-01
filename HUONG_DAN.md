@@ -539,7 +539,7 @@ tradingagents ui --open                                 # http://127.0.0.1:8700
 
 Mở trang không kèm đường dẫn (hoặc đường dẫn lạ) thì vào **Hôm nay**.
 
-Trong phiên, `ui` còn chạy nền luồng websocket của TCBS và ghi bảng giá, khớp lệnh, cung cầu theo phút vào `market.db` ([mục 3i-2](#3i-2-theo-dõi-trong-phiên-qua-websocket-stream)); tắt bằng `TRADINGAGENTS_MARKET_STREAM=false`.
+Trong phiên, `ui` còn chạy nền luồng websocket của TCBS và ghi bảng giá, khớp lệnh, cung cầu theo phút vào `market.db` ([mục 3i-2](#3i-2-theo-dõi-trong-phiên-qua-websocket-stream)); tắt bằng `TRADINGAGENTS_MARKET_STREAM=false`. Nhịp nhanh của giao diện chỉ đọc các bảng giá mới nhất trong kho này, không mở thêm websocket.
 
 **Cài đặt qua web** (`GET`, `PUT`, `DELETE /api/settings`): đọc thì masked (khóa bí mật chỉ hiện dạng che, không bao giờ rõ). Ghi (`PUT`/`DELETE /api/settings/<TÊN>`) chỉ được từ chính máy chạy dịch vụ (127.0.0.1 / localhost), kèm header `X-TradingAgents-Settings: 1`; qua tên miền công khai (kể cả đã qua Cloudflare Access) sẽ bị từ chối 403. Muốn cho phép ghi từ xa phải đặt rõ `TRADINGAGENTS_UI_SETTINGS_REMOTE_WRITES` (mặc định tắt). Khóa đang được đặt trong `.env` hoặc biến môi trường thì không sửa được từ web (409): hãy xóa nó khỏi `.env` (hoặc môi trường) trước.
 
@@ -588,11 +588,12 @@ Bấm vào một mã ở bất kỳ đâu thì mở màn **Chi tiết một mã*
 - Mũi tên lên/xuống để chọn, Enter để mở. Escape, nút "Đóng" hoặc bấm ra ngoài để đóng hộp.
 - Không khớp thì hiện "Không tìm thấy màn hay mã nào."
 
-**Dòng đầu màn**, ví dụ: `Thứ Ba 22/12/2026, trong phiên · Giá đang khớp, quét lúc 10:42 · TCBS còn 6 giờ 20 phút`.
+**Dòng đầu màn**, ví dụ: `Thứ Ba 22/12/2026, trong phiên · Giá đang khớp, cập nhật lúc 10:42 · TCBS còn 6 giờ 20 phút`.
 
 - Ngày và phiên (giờ Hà Nội): trước phiên (trước 09:00), trong phiên (09:00–15:00), sau phiên (từ 15:00), không có phiên (cuối tuần, ngày lễ).
 - Giá:
-  - "Giá đang khớp, quét lúc …": hôm nay đã quét, chưa tới 15:00.
+  - "Giá đang khớp, cập nhật lúc …": hôm nay có số mới; nhịp nhanh đọc giá khoảng 5 giây một lần khi websocket còn phục vụ mã đó.
+  - Khi websocket không có giá, giá quá 60 giây, hoặc đang nghỉ giữa phiên, mã dùng nhịp chậm dự phòng khoảng 2 phút một lần; dòng giá chỉ hiện giờ đọc thực tế của giá.
   - "Giá quét cuối phiên …": đã qua 15:00, chưa có báo cáo chiều.
   - "Giá đóng cửa dd/mm": giá của báo cáo chiều. Báo cáo chiều chạy trước 15:00 hoặc vào cuối tuần chỉ là bản tạm, không được tính.
   - "Số cũ, quét lúc …" (màu cảnh báo): giá trong phiên đã không còn mới.
@@ -617,7 +618,7 @@ Bấm vào một mã ở bất kỳ đâu thì mở màn **Chi tiết một mã*
 
 ### Màn Hôm nay (`#/`)
 
-Mở trang là thấy: có việc gì cần xử lý, mã nào sát cắt lỗ hoặc vào vùng mua, hôm nay lãi hay lỗ. Màn chỉ đọc: không có nút mua, bán hay đặt lệnh. Số tự cập nhật sau mỗi lần quét, khi phiên mở hoặc đóng, và khi có báo cáo hay bản xếp hạng mới; không cần tải lại trang.
+Mở trang là thấy: có việc gì cần xử lý, mã nào sát cắt lỗ hoặc vào vùng mua, hôm nay lãi hay lỗ. Màn chỉ đọc: không có nút mua, bán hay đặt lệnh. Trong phiên, giá và cảnh báo đổi theo nhịp nhanh khoảng 5 giây khi websocket phục vụ mã đó; tài khoản, lệnh khớp và mã dự phòng đổi theo nhịp chậm khoảng 2 phút. Ngoài ra số đổi khi có báo cáo hay bản xếp hạng mới; không cần tải lại trang.
 
 Màn rộng từ 1200px: việc ở bên trái, số ở bên phải. Hẹp hơn thì phần số xuống dưới. Điện thoại có thêm hai số "Hôm nay" và "Lãi/lỗ chưa chốt" ngay dưới tiêu đề.
 
@@ -698,7 +699,7 @@ Nếu trang mới nhưng máy chủ còn là bản cũ (chưa khởi động l�
 - **Chi tiết từng mã đang giữ**: số lượng (bán được, đang về), giá vốn, giá, kết quả ngày, lãi/lỗ, giá trị, tỷ trọng. Trên điện thoại bảng thành danh sách.
 - **Giả định giá**: bấm nút, rồi kéo thanh cho cả danh mục hoặc từng mã, từ −10% tới +10%. Băng "Đang giả định giá. Các số bên dưới không phải số thật." hiện suốt lúc đó, và số thật ghi ngay cạnh số giả định. Bấm "Về số thật" hoặc rời màn là hết. Có giá mới thì tính lại, thanh giữ nguyên. Thiếu giá một mã thì chưa giả định được.
 
-Mọi số ở màn này lấy từ cùng một lần đọc tài khoản. Khi hôm nay chưa đọc được tài khoản, giá ở đây là của phiên trước (có ghi ngày), trong khi màn Hôm nay có thể đã có giá mới hơn. Màn tự cập nhật sau mỗi lần quét, không cần tải lại.
+Tài khoản và lệnh khớp ở màn này lấy từ lần đọc tài khoản gần nhất. Giá và cảnh báo đổi theo nhịp nhanh khoảng 5 giây khi websocket phục vụ mã đó; mã dự phòng, tài khoản và lệnh khớp đổi theo nhịp chậm khoảng 2 phút. Khi hôm nay chưa đọc được tài khoản, giá vẫn có thể là số mới hơn từ websocket; giờ đọc giá được hiển thị riêng và không cần tải lại trang.
 
 ### Màn Tác vụ và hệ thống (`#/control`)
 
@@ -828,9 +829,15 @@ Các tham số kết hợp được bằng `&`, ví dụ `#/reports?filter=ranki
 
 ### Dữ liệu và vận hành
 
-Trong phiên (09:00–15:00, thứ Hai đến thứ Sáu), giao diện tự chạy `scan` mỗi 2 phút (không gọi model), đọc tài khoản TCBS và đẩy số mới lên trang. Cảnh báo, giá và lệnh khớp trong ngày được ghi vào nhật ký như khi bạn chạy `scan`. Ngoài phiên, trang đọc số của `morning`/`evening`. Mỗi số có nhãn "giá đang khớp", "giá quét cuối phiên" (sau 15:00 trước khi `evening` chạy), hoặc "giá đóng cửa" và giờ.
+Trong phiên (09:00–15:00, thứ Hai đến thứ Sáu), giao diện có hai nhịp. Nhịp nhanh khoảng 5 giây chỉ đọc giá và chỉ số mới nhất từ `market.db`, tính lại cảnh báo giá/chỉ số và đẩy màn hình; không gọi TCBS, model hay nguồn mạng khác. Websocket ghi số khoảng mỗi 3 giây nên một giá khớp có thể tới màn hình sau khoảng 10 giây. Nhịp nhanh nghỉ 11:30–13:00, ngoài phiên và ngày không có phiên.
 
-- **Biểu đồ mã**: xem mục "Màn Chi tiết một mã" ở trên. Trong phiên, nến hôm nay cập nhật mỗi 2 phút theo giá quét; ngoài phiên dùng nến 1 phút đã thu thập.
+Nhịp chậm khoảng 2 phút đọc tài khoản TCBS, lệnh khớp và các mã websocket không phục vụ được, rồi tính phần còn lại. Nếu websocket mất, tắt, giá quá 60 giây, thiếu số hoặc thiếu mức tham chiếu thì mã đó dùng giá dự phòng này; **giờ đọc** hiển thị là giờ giá thực sự được đọc, không phải giờ đẩy lên trang. Sau lần quét chậm tốt đầu tiên của ngày, nhịp nhanh dùng cùng tài khoản, kế hoạch và mức cắt lỗ cho tới lần quét chậm kế tiếp.
+
+Cảnh báo giá/chỉ số mới xuất hiện ngay, nhưng sau khi giá hồi chúng có thể ở lại tối đa 2 phút trước khi biến mất. Cảnh báo **lực bán 30 phút**, **khối ngoại**, **bên mua cạn** và **không đọc được giá** chỉ do nhịp chậm quyết định. Thanh báo ở đầu màn hình gom cảnh báo mới, dẫn tới đúng dòng mã hoặc khu vực chỉ số và giữ nguyên cho tới khi bấm **Đóng**; mỗi cảnh báo chỉ báo mới một lần trong ngày.
+
+Cảnh báo, giá và lệnh khớp trong ngày được ghi vào nhật ký như khi bạn chạy `scan`; nhịp nhanh không thêm điểm hay một lần chạy mới. Ngoài phiên, trang đọc số của `morning`/`evening`. Mỗi số có nhãn "giá đang khớp", "giá quét cuối phiên" (sau 15:00 trước khi `evening` chạy), hoặc "giá đóng cửa" và giờ.
+
+- **Biểu đồ mã**: xem mục "Màn Chi tiết một mã" ở trên. Trong phiên, giá và nến hôm nay đổi theo nhịp nhanh khi mã được phục vụ; mã dự phòng đổi theo nhịp chậm. Ngoài phiên dùng nến 1 phút đã thu thập.
 - **Làm dừng**: Ctrl+C dừng server trong vài giây, kể cả khi trang đang mở.
 - **An toàn**: trang chỉ nghe trên 127.0.0.1 hoặc localhost, từ chối yêu cầu từ máy khác.
 - **An toàn khi chạy lệnh**: lệnh chỉ chạy khi bấm từ trang TradingAgents hoặc gọi bằng script; trang web khác đang mở trong trình duyệt gửi lệnh tới thì bị từ chối.

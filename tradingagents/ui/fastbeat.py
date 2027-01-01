@@ -135,7 +135,16 @@ def _latest(old: datetime | None, new: datetime) -> datetime:
 
 
 def _newer(old: Reading | IndexReading | None, new: Reading | IndexReading) -> bool:
-    return old is None or _later(new.read_at, old.read_at)
+    if old is None or _later(new.read_at, old.read_at):
+        return True
+    left, right = _timestamps(new.read_at, old.read_at)
+    if left != right:
+        return False
+    if isinstance(old, Reading) and isinstance(new, Reading):
+        return (new.price, new.ref, new.ceil, new.floor) != (old.price, old.ref, old.ceil, old.floor)
+    if isinstance(old, IndexReading) and isinstance(new, IndexReading):
+        return (new.last, new.prev, new.change, new.date) != (old.last, old.prev, old.change, old.date)
+    return False
 
 
 def _plan_stops(watch: rank.Watch | None, prices: dict[str, float] | None = None) -> dict[str, float | None]:

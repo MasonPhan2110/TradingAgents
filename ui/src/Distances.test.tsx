@@ -37,6 +37,17 @@ test("UX-17: a price tick after a slow scan that left the account as it was keep
   expect(order()).toEqual(before);
 });
 
+test("UX-18: pressing the selected sort recomputes after a fast price change", () => {
+  const scanned = { ...overview, scan: { ...overview.scan, last_ok: "13:14" } };
+  const view = render(<Distances real={held} assumed={null} overview={scanned} />);
+  const live = patch("HPG", { price: 24800 });
+  view.rerender(<Distances real={live} assumed={null} overview={scanned} />);
+
+  fireEvent.click(screen.getByRole("button", { name: "Gần cắt lỗ trước" }));
+
+  expect(order()[0]).toBe("HPG");
+});
+
 test("UX-23: a fallback row says \"lúc HH:MM\", as design 2.5 words it", () => {
   const real = patch("VCB", { served: false, as_of: "2026-11-06 13:12" });
   render(<Distances real={real} assumed={null} overview={{ ...overview, scan: { ...overview.scan,

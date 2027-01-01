@@ -68,6 +68,7 @@ function Total({ real }: { real: Account }) {
 
 export default function Distances({ real, assumed, overview }: { real: Account; assumed: Account | null; overview?: Overview | null }) {
   const [sort, setSort] = useState<SortKey>("stop");
+  const [, refreshOrder] = useState(0);
   const at = new Map(assumed?.rows.map((r) => [r.symbol, r]));
   const someServed = ((overview?.scan.fast?.listings?.served ?? 0) + (overview?.scan.fast?.indices?.served ?? 0)) > 0;
   // the time of a fallback price, only when it has one and it is today's: a record's ``as_of`` may be a date alone
@@ -78,6 +79,11 @@ export default function Distances({ real, assumed, overview }: { real: Account; 
   const symbolKey = real.rows.map((r) => r.symbol).join(",");
   const order = useRef<{ scanKey: string; symbolKey: string; sort: SortKey; before: Account | null; symbols: string[] } | null>(null);
   const sorted = () => ({ scanKey, symbolKey, sort, before: null, symbols: sortRows(real.rows, sort).map((r) => r.symbol) });
+  const pressSort = (key: SortKey) => {
+    setSort(key);
+    order.current = { scanKey, symbolKey, sort: key, before: null, symbols: sortRows(real.rows, key).map((r) => r.symbol) };
+    refreshOrder((value) => value + 1);
+  };
   if (!order.current || order.current.sort !== sort || order.current.symbolKey !== symbolKey) {
     order.current = sorted();
   } else if (order.current.scanKey !== scanKey) {
@@ -94,7 +100,7 @@ export default function Distances({ real, assumed, overview }: { real: Account; 
         <h2>Khoảng cách tới các mức giá</h2>
         <div role="group" aria-label="Sắp xếp">
           {SORTS.map(([key, name]) => (
-            <button key={key} type="button" className="btn" aria-pressed={sort === key} onClick={() => setSort(key)}>{name}</button>
+            <button key={key} type="button" className="btn" aria-pressed={sort === key} onClick={() => pressSort(key)}>{name}</button>
           ))}
         </div>
       </div>

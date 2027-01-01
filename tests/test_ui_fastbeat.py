@@ -103,7 +103,7 @@ def test_a_timestamp_only_change_does_not_increment_revision():
 
 def test_newer_slow_scan_does_not_overwrite_a_newer_fast_reading():
     state = fastbeat.FastState.empty(DAY, basis())
-    state = fastbeat.beat(state, {"HDB": quote(price=98)}, {}, NOW + timedelta(seconds=30))
+    state = fastbeat.beat(state, {"HDB": quote(at=NOW + timedelta(seconds=30), price=98)}, {}, NOW + timedelta(seconds=30))
     result = scan.Scan("VN30", DAY, "10:00", {}, {}, [], [], [], basis=basis())
     result.quotes = {"HDB": {"price": 97, "ref": 100, "ceil": 110, "floor": 90, "source": "rest"}}
     merged = fastbeat.merge_scan(state, result, NOW, None, set(), [])

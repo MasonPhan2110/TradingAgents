@@ -25,6 +25,7 @@ class Reading:
     floor: float | None
     read_at: datetime
     source: str
+    seen_at: datetime | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -35,6 +36,7 @@ class IndexReading:
     date: str
     read_at: datetime
     source: str
+    seen_at: datetime | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -114,7 +116,7 @@ def _quote(row: dict, now: datetime) -> Reading | None:
     if quote is None:
         return None
     return Reading(quote["price"], quote.get("ref"), quote.get("ceil"), quote.get("floor"), _at(row, now),
-                   quote.get("source", "websocket"))
+                   quote.get("source", "websocket"), now)
 
 
 def _index(row: dict, previous: float | None, day: str, now: datetime) -> IndexReading | None:
@@ -122,7 +124,7 @@ def _index(row: dict, previous: float | None, day: str, now: datetime) -> IndexR
     if value is None:
         return None
     return IndexReading(value["last"], value.get("prev"), value.get("change"), value["date"], _at(row, now),
-                        value.get("source", "websocket"))
+                        value.get("source", "websocket"), now)
 
 
 def _later(left: datetime, right: datetime) -> bool:
@@ -135,7 +137,21 @@ def _latest(old: datetime | None, new: datetime) -> datetime:
 
 
 def _newer(old: Reading | IndexReading | None, new: Reading | IndexReading) -> bool:
-    return old is None or _later(new.read_at, old.read_at)
+    if old is None or _later(new.read_at, old.read_at):
+        return True
+    left, right = _timestamps(new.read_at, old.read_at)
+    if left != right:
+        return False
+    if old.seen_at is not None and new.seen_at is not None:
+        if _later(new.seen_at, old.seen_at):
+            return True
+        if _later(old.seen_at, new.seen_at):
+            return False
+    if isinstance(old, Reading) and isinstance(new, Reading):
+        return (new.price, new.ref, new.ceil, new.floor) != (old.price, old.ref, old.ceil, old.floor)
+    if isinstance(old, IndexReading) and isinstance(new, IndexReading):
+        return (new.last, new.prev, new.change, new.date) != (old.last, old.prev, old.change, old.date)
+    return False
 
 
 def _plan_stops(watch: rank.Watch | None, prices: dict[str, float] | None = None) -> dict[str, float | None]:
@@ -279,7 +295,7 @@ def merge_scan(state: FastState, result, now: datetime, book, recorded, points) 
         if quote.get("price") is None:
             continue
         item = Reading(quote["price"], quote.get("ref"), quote.get("ceil"), quote.get("floor"), read_time(symbol),
-                       quote.get("source", "rest"))
+                       quote.get("source", "rest"), read_time(symbol))
         current = readings.get(symbol)
         if (_newer(current, item) or
                 (current is not None and current.source == "rest" and current.read_at == item.read_at)):
@@ -291,7 +307,7 @@ def merge_scan(state: FastState, result, now: datetime, book, recorded, points) 
         if item.get("last") is None or symbol in served_indices_at_scan or symbol in earlier_bars:
             continue
         reading = IndexReading(item["last"], item.get("prev"), item.get("change"), item.get("date", state.day),
-                               read_time(symbol), "rest")
+                               read_time(symbol), "rest", read_time(symbol))
         current = indices.get(symbol)
         if _newer(current, reading) or (current is not None and current.read_at == reading.read_at):
             indices[symbol] = reading

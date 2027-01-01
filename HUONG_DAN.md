@@ -593,7 +593,7 @@ Bấm vào một mã ở bất kỳ đâu thì mở màn **Chi tiết một mã*
 - Ngày và phiên (giờ Hà Nội): trước phiên (trước 09:00), trong phiên (09:00–15:00), sau phiên (từ 15:00), không có phiên (cuối tuần, ngày lễ).
 - Giá:
   - "Giá đang khớp, cập nhật lúc …": hôm nay có số mới; nhịp nhanh đọc giá khoảng 5 giây một lần khi websocket còn phục vụ mã đó.
-  - Khi websocket không có giá, giá quá 60 giây, hoặc đang nghỉ giữa phiên, mã dùng nhịp chậm dự phòng khoảng 2 phút một lần; dòng giá giữ đúng giờ lần đọc REST gần nhất và nói rõ giá đã cũ.
+  - Khi websocket không có giá, giá quá 60 giây, hoặc đang nghỉ giữa phiên, mã dùng nhịp chậm dự phòng khoảng 2 phút một lần; dòng giá chỉ hiện giờ đọc thực tế của giá.
   - "Giá quét cuối phiên …": đã qua 15:00, chưa có báo cáo chiều.
   - "Giá đóng cửa dd/mm": giá của báo cáo chiều. Báo cáo chiều chạy trước 15:00 hoặc vào cuối tuần chỉ là bản tạm, không được tính.
   - "Số cũ, quét lúc …" (màu cảnh báo): giá trong phiên đã không còn mới.
@@ -618,7 +618,7 @@ Bấm vào một mã ở bất kỳ đâu thì mở màn **Chi tiết một mã*
 
 ### Màn Hôm nay (`#/`)
 
-Mở trang là thấy: có việc gì cần xử lý, mã nào sát cắt lỗ hoặc vào vùng mua, hôm nay lãi hay lỗ. Màn chỉ đọc: không có nút mua, bán hay đặt lệnh. Số tự cập nhật sau mỗi lần quét, khi phiên mở hoặc đóng, và khi có báo cáo hay bản xếp hạng mới; không cần tải lại trang.
+Mở trang là thấy: có việc gì cần xử lý, mã nào sát cắt lỗ hoặc vào vùng mua, hôm nay lãi hay lỗ. Màn chỉ đọc: không có nút mua, bán hay đặt lệnh. Trong phiên, giá và cảnh báo đổi theo nhịp nhanh khoảng 5 giây khi websocket phục vụ mã đó; tài khoản, lệnh khớp và mã dự phòng đổi theo nhịp chậm khoảng 2 phút. Ngoài ra số đổi khi có báo cáo hay bản xếp hạng mới; không cần tải lại trang.
 
 Màn rộng từ 1200px: việc ở bên trái, số ở bên phải. Hẹp hơn thì phần số xuống dưới. Điện thoại có thêm hai số "Hôm nay" và "Lãi/lỗ chưa chốt" ngay dưới tiêu đề.
 
@@ -699,7 +699,7 @@ Nếu trang mới nhưng máy chủ còn là bản cũ (chưa khởi động l�
 - **Chi tiết từng mã đang giữ**: số lượng (bán được, đang về), giá vốn, giá, kết quả ngày, lãi/lỗ, giá trị, tỷ trọng. Trên điện thoại bảng thành danh sách.
 - **Giả định giá**: bấm nút, rồi kéo thanh cho cả danh mục hoặc từng mã, từ −10% tới +10%. Băng "Đang giả định giá. Các số bên dưới không phải số thật." hiện suốt lúc đó, và số thật ghi ngay cạnh số giả định. Bấm "Về số thật" hoặc rời màn là hết. Có giá mới thì tính lại, thanh giữ nguyên. Thiếu giá một mã thì chưa giả định được.
 
-Mọi số ở màn này lấy từ cùng một lần đọc tài khoản. Khi hôm nay chưa đọc được tài khoản, giá ở đây là của phiên trước (có ghi ngày), trong khi màn Hôm nay có thể đã có giá mới hơn. Màn tự cập nhật sau mỗi lần quét, không cần tải lại.
+Tài khoản và lệnh khớp ở màn này lấy từ lần đọc tài khoản gần nhất. Giá và cảnh báo đổi theo nhịp nhanh khoảng 5 giây khi websocket phục vụ mã đó; mã dự phòng, tài khoản và lệnh khớp đổi theo nhịp chậm khoảng 2 phút. Khi hôm nay chưa đọc được tài khoản, giá vẫn có thể là số mới hơn từ websocket; giờ đọc giá được hiển thị riêng và không cần tải lại trang.
 
 ### Màn Tác vụ và hệ thống (`#/control`)
 

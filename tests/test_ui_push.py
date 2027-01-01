@@ -6,10 +6,12 @@ from pathlib import Path
 
 import pytest
 
-from tests.test_ui_views import DAY
-from tests.test_ui_views_fast_criteria import _World
-from tradingagents import collect, daily, rank
-from tradingagents.ui import app as ui_app, views
+pytest.importorskip("fastapi")
+
+from tests.test_ui_views import DAY  # noqa: E402
+from tests.test_ui_views_fast_criteria import _World  # noqa: E402
+from tradingagents import collect, daily, rank  # noqa: E402
+from tradingagents.ui import app as ui_app, views  # noqa: E402
 
 
 @pytest.mark.unit

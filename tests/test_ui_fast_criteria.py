@@ -8,12 +8,14 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-from fastapi.testclient import TestClient
 
-from tradingagents import collect, daily, market_stream, rank, scan
-from tradingagents.market_stream import Store
-from tradingagents.ui import app as ui_app
-from tradingagents.ui.scanloop import ScanLoop
+pytest.importorskip("fastapi")
+from fastapi.testclient import TestClient  # noqa: E402
+
+from tradingagents import collect, daily, market_stream, rank, scan  # noqa: E402
+from tradingagents.market_stream import Store  # noqa: E402
+from tradingagents.ui import app as ui_app  # noqa: E402
+from tradingagents.ui.scanloop import ScanLoop  # noqa: E402
 
 DAY = "2026-11-09"
 NOW = datetime(2026, 11, 9, 9, 0, tzinfo=rank.HANOI)

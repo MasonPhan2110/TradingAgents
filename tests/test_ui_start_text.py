@@ -2,10 +2,13 @@
 
 import socket
 
-import uvicorn
+import pytest
 from typer.testing import CliRunner
 
-from cli import main
+pytest.importorskip("fastapi")
+uvicorn = pytest.importorskip("uvicorn")
+
+from cli import main  # noqa: E402
 
 
 def test_ui_help_names_both_beats():

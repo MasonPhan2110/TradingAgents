@@ -51,6 +51,11 @@ def test_docs_do_not_claim_all_ui_prices_update_only_every_two_minutes():
     assert [phrase for text in texts for phrase in forbidden if phrase in text] == []
 
 
+def test_guide_does_not_say_the_screens_update_only_after_a_scan():
+    # AC-55: the fast beat updates Hôm nay and the account screen between scans.
+    assert "tự cập nhật sau mỗi lần quét" not in _text("HUONG_DAN.md")
+
+
 def test_changelog_mentions_the_two_ui_beats():
     changelog = _text("CHANGELOG.md")
     assert "fast price and index beat" in changelog

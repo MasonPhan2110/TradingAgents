@@ -1687,30 +1687,30 @@ Every class (with its public methods) and top-level function: `L<line>` and its 
 ## tradingagents/ui/fastbeat.py
 
 - L21 `class Reading`
-- L31 `class IndexReading`
-- L41 `class FastState`
-  - L60 `.empty(day, basis, *, recorded, points)`
-  - L71 `.serving(now)`
-- L83 `def time_in_lunch(now)`
-- L87 `def _age(read_at, now)`
-- L92 `def _timestamps(left, right)`
-- L100 `def _at(row, now)`
-- L112 `def _quote(row, now)`
-- L120 `def _index(row, previous, day, now)`
-- L128 `def _later(left, right)`
-- L133 `def _latest(old, new)`
-- L137 `def _newer(old, new)`
-- L141 `def _plan_stops(watch, prices)` The plan's first stop level of each pick; ``None`` when the plan gives none.
-- L150 `def _evaluate(state, now, served, served_indices)`
-- L174 `def _finish(old, new, *, force_changed)` ``new`` with its revision: one up when what a screen shows differs from ``old``; a time alone does not count.
-- L184 `def _readings_view(readings)`
-- L188 `def _indices_view(indices)`
-- L192 `def _alerts_view(alerts)`
-- L196 `def beat(state, rows, index_rows, now)` Apply one market-store read.
-- L259 `def merge_scan(state, result, now, book, recorded, points)` Merge a completed slow scan without discarding a newer fast reading.
-- L336 `def _record_new(recorded, unwritten, alerts, now)`
-- L347 `def _parse_at(value, now)`
-- L361 `def _scan_time(result, now)`
+- L32 `class IndexReading`
+- L43 `class FastState`
+  - L62 `.empty(day, basis, *, recorded, points)`
+  - L73 `.serving(now)`
+- L85 `def time_in_lunch(now)`
+- L89 `def _age(read_at, now)`
+- L94 `def _timestamps(left, right)`
+- L102 `def _at(row, now)`
+- L114 `def _quote(row, now)`
+- L122 `def _index(row, previous, day, now)`
+- L130 `def _later(left, right)`
+- L135 `def _latest(old, new)`
+- L139 `def _newer(old, new)`
+- L157 `def _plan_stops(watch, prices)` The plan's first stop level of each pick; ``None`` when the plan gives none.
+- L166 `def _evaluate(state, now, served, served_indices)`
+- L190 `def _finish(old, new, *, force_changed)` ``new`` with its revision: one up when what a screen shows differs from ``old``; a time alone does not count.
+- L200 `def _readings_view(readings)`
+- L204 `def _indices_view(indices)`
+- L208 `def _alerts_view(alerts)`
+- L212 `def beat(state, rows, index_rows, now)` Apply one market-store read.
+- L275 `def merge_scan(state, result, now, book, recorded, points)` Merge a completed slow scan without discarding a newer fast reading.
+- L352 `def _record_new(recorded, unwritten, alerts, now)`
+- L363 `def _parse_at(value, now)`
+- L377 `def _scan_time(result, now)`
 
 ## tradingagents/ui/fastlog.py
 

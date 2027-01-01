@@ -160,3 +160,19 @@ def test_same_board_time_websocket_quote_in_slow_scan_replaces_the_stored_price(
     merged = fastbeat.merge_scan(state, result, NOW.replace(second=5), object(), set(), [])
 
     assert merged.readings["HDB"].price == 99
+
+
+def test_a_late_slow_scan_does_not_bring_back_an_older_price_of_the_same_board_time():
+    # With the price board's stream lost, ``board_at`` stands still while the match history moves the price.
+    basis = scan.Basis(None, {"HDB": {"shares": 1, "cost": 100}}, 0, {"HDB": {"stop": 100}},
+                       ["HDB"], {}, {"HDB": NOW.isoformat()})
+    row = {**quote(103), "reference": 103, "ceiling": 110, "floor": 90}
+    state = fastbeat.beat(fastbeat.FastState.empty(DAY, basis), {"HDB": row}, {}, NOW)
+    # the scan reads 103 here and is still running when the next beat reads 99
+    result = scan.Scan("VN30", DAY, "10:00", {}, {}, [], [], [], basis=basis)
+    result.quotes = {"HDB": {"price": 103, "ref": 103, "ceil": 110, "floor": 90, "source": "websocket"}}
+    state = fastbeat.beat(state, {"HDB": {**row, "price": 99}}, {}, NOW.replace(second=5))
+
+    merged = fastbeat.merge_scan(state, result, NOW.replace(second=10), object(), set(), [])
+
+    assert merged.readings["HDB"].price == 99
